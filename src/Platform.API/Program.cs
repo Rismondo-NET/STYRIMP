@@ -215,6 +215,7 @@ builder.Services.Configure<LicenseOptions>(options =>
 builder.Services.AddScoped<SyncScheduledAutopilotPartnerCenterDevicesJob>();
 builder.Services.AddSingleton<InventoryRefresh>();
 builder.Services.AddScoped<LicenseSyncJob>();
+builder.Services.AddScoped<FirstCustomerSync>();
 builder.Services.AddScoped<IIdentityAccessService, IdentityAccessService>();
 builder.Services.AddScoped<CustomerAdminService>();
 builder.Services.AddScoped<ICustomerAdminService>(sp => sp.GetRequiredService<CustomerAdminService>());
@@ -1171,6 +1172,8 @@ app.MapPost("/api/admin/customers", async (HttpContext context, CreateCustomerRe
     try
     {
         var customer = await customerAdminService.CreateCustomerAsync(request.Name, request.TenantId, null, ToActorContext(requestContext), cancellationToken, request.LicenseBilling, request.AzureBilling);
+        // The customer is saved. Queueing the first read never turns the add into an error. Setup shows what happened.
+        await context.RequestServices.GetRequiredService<FirstCustomerSync>().StartAsync(customer.Id, requestContext.UserId, CancellationToken.None);
         return Results.Ok(customer);
     }
     catch (InvalidOperationException ex)

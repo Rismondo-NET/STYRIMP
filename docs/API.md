@@ -1696,6 +1696,30 @@ true for recorded evidence, false for an open step and null when its source coul
 The checklist closes when `connected`, `customer`, `synced` and `backup` are true and no expiry date is known to be missing.
 Sign-in settings describe configuration only. Access holds and role checks still apply.
 
+The response also has an optional object `first`. It never changes when the checklist closes. Clients must treat a
+missing `first` (an older API) or a missing or null field as unknown.
+
+| Field | Evidence |
+| --- | --- |
+| `first.jobsEnabled` | Whether this installation runs background jobs. When false, nothing starts by itself |
+| `first.modulesChosen` | A customer has more than the default Devices module, or somebody changed a module list. A recorded decision, not a review |
+| `first.pendingRequests` | Requests from people waiting for approval at active customers |
+| `first.backupEnabled` | The daily backup schedule on the host is on. Null if the host did not answer |
+| `first.sync` | Null if it could not be read. Otherwise `state`, `customerId`, `startedAt` and `waitUntil` |
+
+`first.sync.state` is `none` before the first sync was queued, `queued` while no result exists, `waiting` while Partner Center
+asked this API process to wait (`waitUntil` then holds the time), `failed` after a failed read that no later success
+followed, and `done` once `synced` is true. A wait takes precedence over a failure that it caused. The wait is held in memory
+by this process, so a restart forgets it.
+
+After `POST /api/admin/customers` saved the **first** customer of an installation, the API queues the existing
+read-only jobs once through Hangfire, without changing their signatures or calling anything else: the device
+sync when Devices is on and its sync switch is on, and the license sync when Licenses is on and its sync switch is on.
+The audit event `setup.first_sync.started` records it and makes it happen once, even when two administrators add customers at the same moment
+(a PostgreSQL advisory lock guards the check). Nothing is queued or recorded while background jobs are off, when the
+customer is not active, when an earlier customer exists, or when no module is on. A failure to queue it never fails the add.
+The add response is unchanged. Sync reads only. Nothing is written to Partner Center.
+
 ## Customer access recovery
 
 The following routes under `/api/v1/admin/access-recovery` always require exact

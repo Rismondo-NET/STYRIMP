@@ -1,14 +1,32 @@
-import { formatDate, viennaDayNumber } from "./datetime.ts"
+import { formatDate, formatDateTime, viennaDayNumber } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
 import { attentionOrder, recoveryAttention, storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
-export type Setup = Record<"connected" | "customer" | "synced" | "prices" | "backup" | "signIn" | "approved", boolean | null> & { configured: boolean; missingExpiry?: boolean | null }
+export type SyncProgress = { state: "none" | "queued" | "waiting" | "failed" | "done"; customerId?: string | null; startedAt: string | null; waitUntil: string | null }
+/** Optional detail of the setup read. An answer of an older API has none, and a null value means that it could not be read. */
+export type SetupDetail = {
+  jobsEnabled?: boolean | null
+  modulesChosen?: boolean | null
+  pendingRequests?: number | null
+  backupEnabled?: boolean | null
+  sync?: SyncProgress | null
+}
+export type Setup = Record<"connected" | "customer" | "synced" | "prices" | "backup" | "signIn" | "approved", boolean | null> & { configured: boolean; missingExpiry?: boolean | null; first?: SetupDetail | null }
 export type StoredOverview = Parameters<typeof storedAttention>[0]
 
 export function needsSetup(setup: Setup) {
   return setup.missingExpiry === true || ![setup.connected, setup.customer, setup.synced, setup.backup].every(value => value === true)
+}
+
+/** Where a step stands. A step that could not be read is unknown, and one that waits names who it waits for. */
+export type StepState = "done" | "next" | "waiting" | "unknown"
+
+/** Adds the mark that lets the page you open offer the way back to Overview. */
+export function fromOverview(href: string) {
+  const [path, hash] = href.split("#", 2)
+  return `${path}${path.includes("?") ? "&" : "?"}from=overview${hash === undefined ? "" : "#" + hash}`
 }
 
 export type OptionalStep = {
@@ -16,6 +34,9 @@ export type OptionalStep = {
   label: string
   note: string
   done: boolean | null
+  state: StepState
+  /** Who the step waits for, when it waits. */
+  who?: string
   action: string
   href: string
   /** A second place to go for the same step. */
@@ -26,22 +47,129 @@ export type OptionalStep = {
 
 type OptionalLinks = Pick<ReturnType<typeof buildLinks>, "priceLists" | "markup" | "customerSignIn" | "accessRequests" | "notifications">
 
+const stateOf = (done: boolean | null): StepState => done ? "done" : done === null ? "unknown" : "next"
+
 /** The steps after the required ones. Setup and the Next steps panel describe them in the same words. */
 export function optionalSteps(setup: Setup, links: OptionalLinks): OptionalStep[] {
   const blocked = setup.configured ? setup.signIn === false ? "Turn on customer sign-in first." : undefined : "Set up STYRIMP - Customer Portal first."
+  const asked = setup.first?.pendingRequests
+  // With sign-in on, nobody to approve means that a person at the customer has not asked yet.
+  const waiting = setup.approved === false && !blocked && setup.signIn === true && asked === 0
   return [
-    { id: "prices", label: "Upload a price list", done: setup.prices, href: links.priceLists, action: "Upload price list",
-      note: "Optional. Customers see prices after you upload a list and set a markup.", also: { label: "Set markup", href: links.markup } },
-    { id: "sign-in", label: "Let customer staff sign in", done: setup.signIn, href: links.customerSignIn,
+    { id: "prices", label: "Upload a price list", done: setup.prices, state: stateOf(setup.prices), href: fromOverview(links.priceLists), action: "Upload price list",
+      note: "Optional. Customers see prices after you upload a list and set a markup.", also: { label: "Set markup", href: fromOverview(links.markup) } },
+    { id: "sign-in", label: "Let customer staff sign in", done: setup.signIn, state: stateOf(setup.signIn), href: fromOverview(links.customerSignIn),
       action: setup.configured ? "Turn on sign-in" : "Set up customer app", note: "Optional. Without it, only partner staff use STYRIMP." },
-    { id: "approve", label: "Approve the first request", done: setup.approved, href: links.accessRequests, action: "Review requests", blocked,
-      note: "Optional. A request appears when a person signs in. Notifications can email you.", also: { label: "Open notifications", href: links.notifications } },
+    { id: "approve", label: "Approve the first request", done: setup.approved, state: setup.approved === false && waiting ? "waiting" : stateOf(setup.approved),
+      who: waiting ? "a person at the customer" : undefined, href: fromOverview(links.accessRequests), action: "Review requests", blocked,
+      note: waiting ? "Optional. Nobody has asked yet. Ask someone at the customer to sign in to the portal. STYRIMP sends no email about it."
+        : typeof asked === "number" && asked > 0 && setup.approved === false ? `Optional. ${asked === 1 ? "One person has" : `${asked} people have`} asked for access. Check the account and organisation, then choose a role.`
+        : "Optional. A request appears when a person signs in. Notifications can email you.", also: { label: "Open notifications", href: fromOverview(links.notifications) } },
   ]
 }
 
 /** What the Next steps panel offers once setup is finished. A step that could not be checked is left out, never shown as open, and a step that waits for another one is not listed before it. */
 export function nextSteps(setup: Setup, links: OptionalLinks) {
   return optionalSteps(setup, links).filter(step => step.done === false && !step.blocked)
+}
+
+/** What the page of a customer who was just added says about the first read, from the stored record. */
+export function addedNotice(setup: Setup | null | undefined, customerId: string) {
+  const lead = "Adding a customer gives nobody portal access."
+  const sync = setup?.first?.sync
+  if (!setup || !setup.first || !sync) return `${lead} Could not check whether the first sync started. Check the last sync time under Sync with Partner Center.`
+  if (sync.state !== "none" && sync.customerId === customerId) {
+    if (sync.state === "queued") return `${lead} STYRIMP queued the first read of devices. It reads only and changes nothing at Microsoft. Reload this page in a minute.`
+    if (sync.state === "waiting") return `${lead} Partner Center asked STYRIMP to wait${sync.waitUntil ? ` until ${formatDateTime(sync.waitUntil)} Vienna time` : ""}. The sync continues by itself.`
+    if (sync.state === "failed") return `${lead} The first read did not finish. Check the last sync under Sync with Partner Center and sync again.`
+    return `${lead} The first read finished. Review permissions below.`
+  }
+  if (setup.first.jobsEnabled === false) return `${lead} Background jobs are off, so nothing was synced. Turn them on in Settings > General, or choose Sync now under Sync with Partner Center.`
+  return `${lead} Review permissions, then sync permitted services. The hourly sync also reads this customer.`
+}
+
+export type SetupStep = {
+  id: string
+  label: string
+  state: StepState
+  who?: string
+  /** What is known and what to do about it. */
+  note?: string
+  action: string
+  href: string
+  also?: { label: string; href: string }
+  /** Why the step cannot be started yet. */
+  blocked?: string
+  /** Counts toward closing the checklist. */
+  required: boolean
+  backup?: boolean
+}
+
+type SetupContext = {
+  links: ReturnType<typeof buildLinks>
+  accessRequests: string
+  /** The active customer to open for the steps on its page. */
+  target?: { id: string; name: string }
+  customerLink?: (id: string) => string
+  hasCustomers: boolean
+  hasActive: boolean
+}
+
+/** The whole checklist from the first sign-in to a customer in service, built only from what the server read. */
+export function setupSteps(setup: Setup, ctx: SetupContext): SetupStep[] {
+  const { links, target } = ctx
+  const first = setup.first ?? null
+  const add = links.customers + "?add=1"
+  const customerHere = (hash: string) => target && ctx.customerLink ? ctx.customerLink(target.id) + hash : undefined
+  const noCustomer = setup.customer === false || (!ctx.hasCustomers && setup.customer !== true) ? "Add a customer first."
+    : ctx.hasCustomers && !ctx.hasActive ? "Every customer is suspended. Reactivate one on its Customers page." : undefined
+  const optional = optionalSteps(setup, { ...links, accessRequests: ctx.accessRequests })
+  const [prices, signIn, approve] = optional
+
+  const suspended = ctx.hasCustomers && !ctx.hasActive && setup.customer !== false
+  const reactivate = suspended ? { label: "Open customers", href: fromOverview(links.customers) } : undefined
+  const sync = ((): Pick<SetupStep, "state" | "who" | "note" | "action" | "also"> => {
+    const progress = first?.sync
+    const open = customerHere("#sync") ? "Open sync" : "Choose customer"
+    if (setup.synced === true) return { state: "done", action: open }
+    if (setup.synced === null && progress?.state !== "queued" && progress?.state !== "waiting")
+      return { state: "unknown", action: open, note: "Open the customer to see the time of the last sync." }
+    if (progress?.state === "queued") return { state: "waiting", who: "STYRIMP", action: open,
+      note: "The first read is queued on the background job server. It reads only and changes nothing at Microsoft. Reload Overview in a minute." }
+    if (progress?.state === "waiting") return { state: "waiting", who: "Partner Center", action: open,
+      note: `Partner Center asked STYRIMP to wait${progress.waitUntil ? ` until ${formatDateTime(progress.waitUntil)} Vienna time` : ""}. STYRIMP tries again by itself.` }
+    if (progress?.state === "failed") return { state: "next", action: open, note: "The first read did not finish. Open the customer to see why, then sync again." }
+    if (first?.jobsEnabled === false) return { state: "next", action: open, also: { label: "Open general settings", href: fromOverview(links.general) },
+      note: "Background jobs are off, so nothing started by itself. Turn them on in Settings > General, or sync now." }
+    return { state: "next", action: open, note: "Reads only. Nothing is ordered or changed at Microsoft." }
+  })()
+
+  const services: SetupStep = { id: "services", label: "Choose what the customer may use", required: false,
+    state: noCustomer ? "next" : stateOf(first?.modulesChosen ?? null), blocked: noCustomer, also: noCustomer ? reactivate : undefined,
+    href: fromOverview(customerHere("#portal-access") ?? links.customers), action: target ? "Review permissions" : "Choose customer",
+    note: noCustomer ? undefined : first?.modulesChosen === false ? "Optional. A new customer starts with Devices only. Turn on Licenses, Azure or billing views if it needs them."
+      : first?.modulesChosen == null ? "Open the customer to see which areas are on." : undefined }
+  const steps: SetupStep[] = [
+    { id: "partner-center", label: "Connect Partner Center", required: true, state: stateOf(setup.connected), href: fromOverview(add), action: "Find customers",
+      note: setup.connected === null ? "Choose Find customers to read the list from Partner Center." : "Read the customer list from Partner Center." },
+    { id: "customer", label: "Add your first customer", required: true, state: stateOf(setup.customer), href: fromOverview(add), action: "Add customer",
+      note: setup.customer === null ? "Open Customers to see the list." : "Adding a customer gives nobody portal access." },
+    services,
+    { id: "sync", label: "Sync permitted services", required: true, ...sync, blocked: noCustomer, also: noCustomer ? reactivate : sync.also, href: fromOverview(customerHere("#sync") ?? links.customers),
+      note: noCustomer ? undefined : sync.note },
+    ...(setup.missingExpiry ? [{ id: "expiry", label: "Record the expiry date", required: true, state: "next" as const, href: fromOverview(links.clientSecrets), action: "Open app registrations",
+      note: "Add missing dates to get reminders 30 days before expiry." }] : []),
+    { id: "sign-in", label: signIn.label, required: false, state: signIn.state, href: signIn.href, action: signIn.action, note: signIn.state === "unknown" ? "Open the page to see whether sign-in is on." : signIn.note },
+    { id: "approve", label: approve.label, required: false, state: approve.state, who: approve.who, href: approve.href, action: approve.action, blocked: approve.blocked,
+      note: approve.state === "unknown" ? "Open the requests to see who is waiting." : approve.note, also: approve.blocked ? undefined : approve.also },
+    { id: "prices", label: prices.label, required: false, state: prices.state, href: prices.href, action: prices.action, also: prices.also,
+      note: prices.state === "unknown" ? "Open the page to see whether a list is active." : prices.note },
+    { id: "backup", label: "Back up the workspace", required: true, state: stateOf(setup.backup), href: fromOverview(links.backups), action: "Open backups", backup: true,
+      note: setup.backup === null ? "Open Backups to see what the host lists."
+        : first?.backupEnabled === false ? "Run one backup and let it finish verification. Daily backups are off, so turn them on in Settings > Backups."
+        : "Run one backup and let it finish verification. It uses your backup settings." },
+  ]
+  return steps
 }
 
 export function prioritize(items: AttentionItem[], readAt?: string) {

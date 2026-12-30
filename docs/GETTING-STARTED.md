@@ -97,13 +97,22 @@ Open the console address printed by setup at `/msp/login` and choose **Sign in w
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again. For the first administrator: **Enterprise apps > STYRIMP - MSP > Users and groups**, add your account with **Partner Admin**. The page shows these steps too |
 | "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [the usual errors](APP-MSP.md#usual-errors) |
 
-On **Overview**, partner administrators see **Finish setup**. Choose **Find customers** to open the Partner Center list. You can also use **Customers > Add customer**. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
+On **Overview**, partner administrators see **Finish setup**. It is the one list that takes you from this first sign-in to a customer in service. Each step shows what STYRIMP read, never what you clicked:
 
-The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup. Overview then shows **Next steps** for what is still open: **Upload price list**, **Set markup**, **Turn on sign-in** and **Review requests**. A step appears only when STYRIMP could check it and it can be done. Choose **Hide next steps** to remove the panel in this browser. It returns when another step opens.
+| Shown | Meaning |
+| --- | --- |
+| **Done** | STYRIMP found the evidence, for example a stored sync or a verified backup |
+| **Waiting for** STYRIMP, Partner Center or a person at the customer | Nothing for you to do yet. The step says what it waits for |
+| A button or link | The next thing for you. The one filled button is the first required step that is ready |
+| **Could not check** | STYRIMP could not read it. The step says where to look |
+
+The steps are **Connect Partner Center**, **Add your first customer**, **Choose what the customer may use**, **Sync permitted services**, **Let customer staff sign in**, **Approve the first request**, **Upload a price list** and **Back up the workspace**. The steps for the services, sign-in, approval and price list are optional and never keep the list open. Each link opens the exact page, and the page offers **Back to Overview**. Opening Overview itself only checks saved results.
+
+The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup, and an installation that already finished setup does not see it again. Overview then shows **Next steps** for what is still open: **Upload price list**, **Set markup**, **Turn on sign-in** and **Review requests**. A step appears only when STYRIMP could check it and it can be done. Choose **Hide next steps** to remove the panel in this browser. It returns when another step opens.
 
 ## 5. Turn on backups
 
-Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. Then copy the backup to another computer and test a restore, as shown below.
+Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. **Finish setup** has the same **Back up now** button. It uses the settings you already saved, never changes them, and starts only when you choose it. The step turns to **Done** only when the host lists a verified backup. Then copy the backup to another computer and test a restore, as shown below.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/backups-dark.png">
@@ -139,7 +148,7 @@ Type `restore` when asked. When the restore finishes, review access as described
 
 ## 6. Add the first customer
 
-Open **Customers** and choose **Add customer**. STYRIMP lists your customers from Partner Center and marks those already added and possible duplicates. Choose **Select**, then **Verify tenant**. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Add customer**. Nothing changes at Microsoft, and nobody gets portal access by this. STYRIMP then opens the new customer, where you review the permissions and start the first sync.
+Open **Customers** and choose **Add customer**. STYRIMP lists your customers from Partner Center and marks those already added and possible duplicates. Choose **Select**, then **Verify tenant**. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Add customer**. Nothing changes at Microsoft, and nobody gets portal access by this. STYRIMP then opens the new customer. For the **first** customer, STYRIMP starts the read of its devices by itself, once, with the same read-only job that runs every hour, and the page says whether it was queued. Licenses are read the same way when that area is on for the customer. Nothing is ordered or changed at Microsoft. If background jobs are off, nothing starts: turn them on in **Settings > General** or choose **Sync now** on the customer. If Partner Center asks STYRIMP to wait, the page says until when and STYRIMP tries again by itself. New customers start with Devices only. Under **Portal permissions** switch on what the customer may use.
 
 If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects STYRIMP - Partner Center, the page says so. See [the usual errors](APP-PARTNER-CENTER.md#usual-errors).
 

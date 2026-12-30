@@ -1,0 +1,2 @@
+.back { display: flex; align-items: center; min-height: 44px; margin: 0 0 8px; }
+.back a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }

@@ -4,6 +4,12 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ## 0.4.20 · unreleased
 
+### New
+
+- **One setup list to the first customer.** **Finish setup** on Overview now runs from Partner Center to the first backup: find and add the customer, choose what the customer may use, read devices and licenses, turn on customer sign-in, approve the first person and back up. Each step shows **Done**, **Waiting for** somebody (STYRIMP, Partner Center or a person at the customer), a next action, or **Could not check** with where to look. A step is done only when STYRIMP read the evidence. Every link opens the exact page, which offers **Back to Overview**. Installations that finished setup do not see it again, and **Hide next steps** works as before. The update changes no stored data.
+- **The first customer is read by itself.** After the first customer is added, STYRIMP queues the existing read-only device and license syncs once for the areas that are on. Two administrators adding customers together start it once. If background jobs are off or Partner Center asks to wait, the customer page and the list say so. It reads only.
+- **Back up now in Finish setup.** One button runs a backup with your saved backup settings, waits for the host and closes the step only when the host lists a verified backup. It never starts by itself and never changes the schedule.
+
 ### Changed
 
 - **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.

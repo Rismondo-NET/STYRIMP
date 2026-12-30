@@ -38,6 +38,7 @@ const attentionPanel = load("../components/AttentionPanel.tsx", {
 const shellModule = load("../components/PortalShell.tsx", {
   "@/components/AlertProvider": load("../components/AlertProvider.tsx", attentionModules),
   "@/components/RememberCustomer": stub("data-remember-customer"),
+  "@/components/ReturnToOverview": { __esModule: true, default: ({ href }) => createElement("a", { "data-return": href }) },
   "@/components/ConsoleCustomerSwitcher": { __esModule: true, default: ({ customers, customerId, allCustomers }) =>
     createElement("button", { "data-switcher": customers.find(item => item.id === customerId)?.name ?? (allCustomers ? "All customers" : "none") }) },
   "@/components/nav-icons": load("../components/nav-icons.ts", {}),
@@ -85,6 +86,13 @@ test("Azure navigation needs explicit access in the customer portal and keeps pa
   assert.match(shell(["Customer.Viewer"], { ...viewer, azureEnabled: true }), /href="\/azure" aria-current="page"/)
   assert.doesNotMatch(shell(["Partner.DeviceOperator"], { customerId: "a" }), /portal-nav-rest|Licenses|Orders|Billing/)
   assert.match(shell(["Partner.Admin"], { active: "azure", customerId: "a" }), /href="\/msp\/azure\?customerId=a" aria-current="page"/)
+})
+
+test("only a partner administrator is offered the way back to Overview, and never on Overview itself", () => {
+  assert.match(shell(["Partner.Admin"]), /data-return="\/msp\/overview\?customerId=all"/)
+  assert.doesNotMatch(shell(["Partner.Admin"], { active: "overview" }), /data-return/)
+  assert.doesNotMatch(shell(["Partner.DeviceOperator"]), /data-return/)
+  assert.doesNotMatch(shell(["Customer.Admin"], { variant: "customer" }), /data-return/)
 })
 
 test("customer scope stays in the partner shell on global pages and only validated choices are remembered", () => {

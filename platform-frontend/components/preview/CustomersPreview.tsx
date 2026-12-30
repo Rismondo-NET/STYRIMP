@@ -14,6 +14,7 @@ import { buildClientSecretsFixture } from "./client-secrets-request"
 import { signInPath } from "@/lib/access-requests"
 import { discoveryPage } from "./discovery-page"
 import { createCustomerFixtureRequest } from "./customer-request"
+import { addedNotice, type Setup } from "@/lib/partner-overview"
 import { autopilotCustomers, customerUsers, previewScope, softwareCustomers } from "./fixtures"
 
 const settings: Settings = { market: "AT", currency: "EUR", markupPercent: 12.5, azureMarkupPercent: 10, month: "2026-12-01", countries: { AT: "Austria", DE: "Germany", FR: "France" } }
@@ -27,6 +28,8 @@ const galleryCustomers = softwareCustomers.map((customer, index) => ({
   ...customer, autopilotPartnerCenterDeviceCount: [16, 8, 23, 26, 12][index] ?? customer.autopilotPartnerCenterDeviceCount,
   allowedModules: index === 1 ? ["autopilot"] : index === 2 ? ["autopilot", "licenses", "costs", "prices"] : customer.allowedModules,
 }))
+
+const addedSetup: Setup = { connected: true, customer: true, synced: false, prices: false, backup: false, signIn: false, approved: false, configured: false }
 
 export default function CustomersPreview({ customerId, state, single, discovery }: { discovery?: boolean; customerId?: string; state?: string; single?: boolean }) {
   const [created, setCreated] = useState<CustomerListItem>()
@@ -79,7 +82,7 @@ export default function CustomersPreview({ customerId, state, single, discovery 
   const price = created ? { ...pricing[0], id: created.id, name: created.name } : pricing.find(item => item.id === customer?.id)
   return <PortalShell preview variant="admin" active="customers" me={me} {...scope} customers={(state === "inventory" || state === "gallery") && !single ? rows : scope.customers}>
     {discovery && !created ? <PartnerCenterCustomers preview userId={me.userId} request={send} onAdded={setCreated} />
-      : (single || created) && customer ? <CustomerPage key={customer.id} added={!!created} preview failPriceSave={state === "price-error" ? "The prices could not be saved. Try again in a few minutes." : undefined} request={send} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: people }}
+      : (single || created) && customer ? <CustomerPage key={customer.id} added={!!created && addedNotice({ ...addedSetup, first: { jobsEnabled: true, sync: { state: "queued", customerId: created.id, startedAt: "2026-04-20T18:00:00Z", waitUntil: null } } }, created.id)} preview failPriceSave={state === "price-error" ? "The prices could not be saved. Try again in a few minutes." : undefined} request={send} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: people }}
       pricing={state === "no-prices" || !price ? null : { settings, customer: price }}
       schedule={{ jobsEnabled: state !== "jobs-off", nextRunAt: "2026-04-21T02:30:00Z" }} />
       : single ? <p role="status">{customerId ? "This customer is no longer available." : "Choose a customer."}{" "}

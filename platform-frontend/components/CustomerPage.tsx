@@ -42,7 +42,8 @@ type Props = {
   preview?: boolean
   /** Preview only: saving the prices fails with this text. */
   failPriceSave?: string
-  added?: boolean
+  /** The text for a customer that was just added, read by the server. */
+  added?: string | false
 }
 
 function Panel({ id, title, note, wide, children }: { id?: string; title: string; note?: ReactNode; wide?: boolean; children: ReactNode }) {
@@ -206,7 +207,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
         {customer.status === "active" || suspended ? <Button type="button" variant="outline" className={suspended ? undefined : "customers-danger-action"} disabled={busy} onClick={() => setConfirming(true)}>{accessLabel}</Button> : null}
       </header>
     </div>
-    {added && <p className="notice-banner notice-banner-info">Adding a customer gives nobody portal access. Review permissions, then <a className="summary-link" href="#sync">sync permitted services</a>.</p>}
+    {added && <p className="notice-banner notice-banner-info" role="status">{added} <a className="summary-link" href="#sync">Open sync</a></p>}
     {notice ? <p className={notice.tone === "success" ? "notice-banner notice-banner-success" : notice.tone === "info" ? "notice-banner notice-banner-info" : "notice-banner notice-banner-error"} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}{" "}
       {notice.refresh && <Button variant="outline" disabled={busy} onClick={() => void run("refresh", async () => {
         await reload()
