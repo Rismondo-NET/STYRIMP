@@ -612,6 +612,15 @@ Path.lstat = different_owner
             self.assertIn("Machine installed", out)
             self.assertFalse((self.root / ".deleting").exists())
 
+    def test_a_state_change_before_the_lock_stops_setup(self):
+        self.assertIn("Installation state changed", self.invoke(args=AUTO, block="appeared", ok=False))
+        (self.private / "install-journal").rmdir()
+        self.private.rmdir()
+        self.invoke(args=AUTO, block="build", ok=False)
+        self.calls.write_text("")
+        self.assertIn("Installation state changed", self.invoke(args=AUTO, block="vanished", ok=False))
+        self.assertNotIn("token", self.calls.read_text())
+
     def test_a_first_setup_stops_when_a_deletion_failed_meanwhile(self):
         self.assertIn("Deletion stopped", self.invoke(args=AUTO, block="deleting", ok=False))
         self.assertFalse(self.env.exists())

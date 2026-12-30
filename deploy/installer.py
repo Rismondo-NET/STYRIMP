@@ -301,12 +301,13 @@ def copy_release(version):
 def install(args):
     # A retry decides from saved state. Hold the lock from the first read until the services run,
     # so that no other setup or removal can change that state in between.
-    resume = not args.check and (JOURNAL.is_dir() or REMOVED.exists())
-    with locked() if resume else contextlib.nullcontext():
-        setup(args, contextlib.nullcontext if resume else locked)
+    resume = JOURNAL.is_dir() or REMOVED.exists()
+    held = resume and not args.check
+    with locked() if held else contextlib.nullcontext():
+        setup(args, resume, contextlib.nullcontext if held else locked)
 
 
-def setup(args, lock):
+def setup(args, resume, lock):
     global STEP
     version = (SOURCE / "VERSION").read_text().strip()
     if not re.fullmatch(INSTALLED, version):
@@ -314,7 +315,9 @@ def setup(args, lock):
     if DELETING.exists():
         raise Problem(f"Deletion stopped at {DELETING}. Run {UNINSTALL} --delete-data.")
     retained = REMOVED.exists()
-    resume = JOURNAL.is_dir() or retained
+    # Another run finished a step since the lock was chosen. This run holds the wrong lock for the new state.
+    if resume != (JOURNAL.is_dir() or retained):
+        raise Problem("Installation state changed. Check status and retry.")
     if args.prepare and resume:
         raise Problem(f"Setup already has a saved configuration. Run {INSTALL} to resume.")
     previous = "release copy"
