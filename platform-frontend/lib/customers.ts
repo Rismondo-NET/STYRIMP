@@ -41,9 +41,12 @@ export function deviceSyncFailed({ autopilotPartnerCenterLastFailedAt: failed, a
 export const licenseSyncFailed = ({ licensesLastSyncStatus }: Pick<CustomerSummary, "licensesLastSyncStatus">) =>
   ["failed", "error"].includes(licensesLastSyncStatus?.trim().toLowerCase() ?? "")
 
-export function matchesCustomer(customer: CustomerSummary, search: string, ordering: string, sync: string, module: string) {
+export function matchesCustomer(customer: CustomerSummary & { tags?: string[] }, search: string, ordering: string, sync: string, module: string,
+  tags: readonly string[] = [], untagged = false) {
   const needle = search.trim().toLowerCase()
-  return (!needle || [customer.name, customer.tenantId].some(text => text?.toLowerCase().includes(needle))) &&
+  const own = customer.tags ?? []
+  return (!needle || [customer.name, customer.tenantId, ...own].some(text => text?.toLowerCase().includes(needle))) &&
+    (!tags.length && !untagged || untagged && !own.length || own.some(tag => tags.some(entry => entry.toLowerCase() === tag.toLowerCase()))) &&
     (!ordering || customer.licensesCommerceMode === ordering) &&
     (!module || visibleModules(customer.allowedModules).some(key => key === module)) &&
     (!sync || (sync === "failed" ? deviceSyncFailed(customer) || licenseSyncFailed(customer)

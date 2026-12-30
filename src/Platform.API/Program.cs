@@ -911,6 +911,7 @@ app.MapChangeRequestRoutes(JsonMessage);
 app.MapInventoryRoutes(HasPartnerRole);
 app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
 app.MapCustomerListRoutes(JsonMessage);
+app.MapCustomerTagRoutes(JsonMessage);
 app.MapCustomerPickerRoutes(JsonMessage);
 app.MapRequestRoutes(HasPartnerRole, JsonMessage);
 app.MapAzureRoutes(HasPartnerRole, JsonMessage);
@@ -928,6 +929,7 @@ app.MapAppReplacementRoutes((status, code, message) => JsonError(status, code, m
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
 app.MapSetupRoutes();
+app.MapSecurityCheckRoutes();
 app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();

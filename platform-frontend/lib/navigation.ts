@@ -86,6 +86,7 @@ export function buildLinks({ variant, customerId = null, unavailableId, preview 
     general: preview ? "/preview/general" : `${ADMIN_PREFIX}/settings/general`,
     region: preview ? "/preview/region" : `${ADMIN_PREFIX}/settings/region`,
     notifications: preview ? "/preview/notifications" : `${ADMIN_PREFIX}/settings/notifications`,
+    securityChecks: preview ? "/preview/security-checks" : `${ADMIN_PREFIX}/settings/security-checks`,
     backups: preview ? "/preview/backups" : `${ADMIN_PREFIX}/settings/backups`,
     updates: preview ? "/preview/platform-updates" : `${ADMIN_PREFIX}/settings/updates`,
     api: preview ? "/preview/api-access" : `${ADMIN_PREFIX}/settings/api`,
@@ -98,7 +99,7 @@ export function buildConsoleLinks(input: NavigationInput) {
   const links = buildLinks(input)
   const customerId = input.customerId ?? input.unavailableId
   if (input.variant === "admin" && customerId) {
-    for (const key of ["customers", "settings", "customerSignIn", "recovery", "accounting", "flytimp", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
+    for (const key of ["customers", "settings", "customerSignIn", "recovery", "accounting", "flytimp", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "securityChecks", "backups", "api", "certificate"] as const)
       links[key] = withQuery(links[key], { customerId })
   }
   return links

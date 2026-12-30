@@ -37,6 +37,10 @@ public class Customer
     [System.Text.Json.Serialization.JsonIgnore, Column("disabled_modules")]
     public string[] DisabledModules { get; set; } = [];
 
+    /// <summary>Labels that staff use to organise customers. Never part of an answer to a customer.</summary>
+    [System.Text.Json.Serialization.JsonIgnore, Column("tags")]
+    public string[] Tags { get; set; } = [];
+
     [Column("autopilot_partner_center_sync_enabled")]
     public bool AutopilotPartnerCenterSyncEnabled { get; set; } = true;
 

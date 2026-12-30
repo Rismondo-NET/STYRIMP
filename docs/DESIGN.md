@@ -280,6 +280,10 @@ Azure requests in both portals use the shared inventory table. On Customers, fil
 or portal access. The details drawer holds both billing switches. Open customer goes to the full page.
 Azure subscriptions appear together across plans. With multiple plans, Add filter offers Plan.
 Plans with no subscriptions remain visible below the list.
+Customers can carry partner-only tags. Show them as small neutral labels in an optional Tags column and
+in the details drawer with Edit tags. Add filter offers Tag as a list of checkboxes (any of the chosen
+tags, plus No tags). The tag editor suggests tags in use, never lists them in the customer portal and
+adds nothing for customers anywhere. The export bar sits above the table and exports all matches.
 The Subscriptions tab defaults to Active.
 The All, Active, Suspended and Deleted or unlisted counts reflect the search and renewal filter.
 Use Add filter for renewal dates. Remove individual filters with their chips or use Clear filters.

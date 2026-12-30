@@ -136,6 +136,12 @@ Open **Customers** and choose **Add customer**. STYRIMP lists your customers fro
 
 If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects STYRIMP - Partner Center, the page says so. See [the usual errors](APP-PARTNER-CENTER.md#usual-errors).
 
+### Label customers with tags
+
+Tags are your own labels, for example a region, a contract or a status. Only partner administrators see them. Customers never do. In **Customers**, choose **Columns** and add **Tags** to see them in the list. Open a customer and choose **Edit tags**, type a tag and press Enter, or choose one already in use. Choose **Save tags**. Up to 10 tags of 32 characters each. A tag spelled differently on another customer takes the existing spelling. Remove a tag in the same editor to undo it. A tag nobody uses disappears from the suggestions.
+
+**Add filter > Tag** shows customers with any of up to five chosen tags, or **No tags**. Search also finds tags. **Export all matching** saves a CSV of the customers that match your search and filters, with the columns you chose.
+
 ### Find a customer's tenant ID
 
 In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**, select the customer and open **Account**. The **Microsoft ID** is the tenant ID: a GUID such as `11111111-2222-3333-4444-555555555555`. Do not use the domain name. Source: [Get a customer by ID](https://learn.microsoft.com/partner-center/developer/get-a-customer-by-id). The label can change.
@@ -340,6 +346,14 @@ making any further changes. Active operations refresh automatically every ten se
 | Renew the certificate | **Settings > Certificate** or [on the server](INSTALL.md#certificates) |
 | Replace a client secret | **Settings > App registrations**, without downtime: see the rotation section of [STYRIMP - MSP](APP-MSP.md#rotate-the-secret-without-downtime), [STYRIMP - Partner Center](APP-PARTNER-CENTER.md#rotate-the-secret-without-downtime) or [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md#rotate-the-secret-without-downtime). The console warns 30 days before a known expiry date. If no partner administrator can sign in, [recover over SSH](APP-MSP.md#recover-over-ssh) |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |
+
+### Review security checks
+
+As a partner administrator, open **Settings > Security checks**. This reviews the installation and local customer access.
+It does not inspect Microsoft tenants. Choose a result or search for a check, then open a row for the evidence,
+time, scope and a link to the next step. **Not known** means the available records cannot answer the question.
+For example, a backup run older than 48 hours needs a fresh result. [Test a restore](#test-a-restore) separately.
+Reload after making changes to see the new results.
 
 ## If something does not work
 
