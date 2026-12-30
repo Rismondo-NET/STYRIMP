@@ -44,9 +44,9 @@ Microsoft documents one way to enable Partner Center API access: an app in Partn
    | What **App management** shows | What to do |
    | --- | --- |
    | No web app yet | Choose **Add new web app**. You see an **App ID**, an **Account ID** and a **Key**. Copy the App ID and the Key now. Microsoft shows the key once. The Account ID is not needed |
-   | A web app already exists | It is shared: other integrations of your company may use it. Find out first who owns it and what else uses it, for example under **Enterprise apps > the app > Sign-in logs** in Entra, and agree with its owners. Then choose **Add key** for that app and copy the App ID and the new Key. Do not create a second app on a guess and do not touch existing keys |
+   | A web app already exists | It is shared: other integrations of your company may use it. Find out first who owns it and what else uses it, for example under **Enterprise apps > the app > Sign-in logs** in Entra, and agree with its owners. Next, before **Add key**, find the app in Entra as in step 3 and note which rows **Certificates & secrets > Client secrets** already lists. Then choose **Add key** for that app and copy the App ID and the new Key. Do not create a second app on a guess and do not touch existing keys |
 
-   Before you add the key, open the app in Entra under **Certificates & secrets > Client secrets** (see step 3) and note which rows already exist. The row that appears after **Add key** is STYRIMP's. Note its description and **Secret ID**. You need them to delete exactly this key later.
+   Then open the app in Entra under **Certificates & secrets > Client secrets** (see step 3). For a new web app the only row is STYRIMP's. For an existing app it is the row that was not there before **Add key**. Note its description and **Secret ID**. You need them to delete exactly this key later.
 
 3. **Find it in Entra.** Open the [Microsoft Entra admin center](https://entra.microsoft.com/), **Entra ID > App registrations > All applications**, and search for the App ID.
 
@@ -86,15 +86,15 @@ Where each part belongs:
 
 | Question | Value |
 | --- | --- |
-| Partner tenant ID | **Directory (tenant) ID** from step 4. The installer proposes the tenant of STYRIMP - MSP. Keep it |
-| Partner client ID | The **App ID** from step 2. It equals **Application (client) ID** in Entra |
-| Partner secret | The **Key** from step 2 |
-| Expiry date | The date from step 4, as DD.MM.YYYY. You may skip it. STYRIMP then asks you to record it |
-| Device changes | `false`. Turn them on later in **Settings > General**, only when STYRIMP may change real devices |
+| STYRIMP - Partner Center tenant ID | **Directory (tenant) ID** from step 4. The installer proposes the tenant of STYRIMP - MSP. Keep it |
+| STYRIMP - Partner Center client ID | The **App ID** from step 2. It equals **Application (client) ID** in Entra |
+| STYRIMP - Partner Center secret | The **Key** from step 2 |
+| STYRIMP - Partner Center expiry | The date from step 4, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
+| Device changes (under **Advanced settings**) | `false`. Turn them on later in **Settings > General**, only when STYRIMP may change real devices |
 
 **Later.** Open **Settings > App registrations > STYRIMP - Partner Center**.
 
-- If the installation secret has no date, choose **Record expiry date**.
+- If the installation secret has no date, choose **Record expiry date**. After a replacement the same action is called **Correct expiry date**.
 - To use a new key, choose **Replace secret**. See [Rotate the secret without downtime](#rotate-the-secret-without-downtime).
 
 The client ID must differ from STYRIMP - MSP. The IDs can only be changed on the server.
@@ -105,8 +105,8 @@ The client ID must differ from STYRIMP - MSP. The IDs can only be changed on the
 
 1. Open **Settings > App registrations > STYRIMP - Partner Center** and choose **Check secret**. STYRIMP requests an app token for Partner Center and reads no data. It changes nothing. **Secret accepted by Microsoft** then shows the time.
 2. Add a first customer by tenant ID. STYRIMP checks it with Partner Center. A wrong key shows at once.
-3. Wait for the next hourly sync, or start one. **Access worked** shows the last successful license or device sync with its time.
-4. With Azure costs: **Access worked** shows the last successful Azure cost sync separately. Until then it says "Not seen yet". That line tells you whether the Graph permission works. The other line says nothing about it.
+3. Wait for the next hourly sync, or choose **Sync now** for a customer. Reload **Settings > App registrations**. **Last license or device sync** shows the time of the last successful sync.
+4. With Azure costs: **Last Azure cost sync** shows the last successful Azure cost sync. Until then it says "Not seen yet". That line tells you whether the Graph permission works. **Last license or device sync** says nothing about it.
 
 ## Usual errors
 
@@ -128,15 +128,15 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/secret-rotation-dark.svg">
-  <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, wait until Access worked shows a new time, delete the old secret" src="images/secret-rotation-light.svg">
+  <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, check a new sign-in or sync after the replacement, delete the old secret" src="images/secret-rotation-light.svg">
 </picture>
 
-1. **Create a second key.** In Partner Center **App management** choose **Add key** for this app. Copy it. In Entra under **Certificates & secrets**, note the description, Secret ID and expiry of the new row, as in step 2 of [Register the app](#register-the-app). The old key stays valid.
+1. **Create a second key.** First note which rows the app lists in Entra under **Certificates & secrets > Client secrets**. Then choose **Add key** for this app in Partner Center **App management** and copy the key. In Entra, note the description, Secret ID and expiry of the row that is new, as in step 2 of [Register the app](#register-the-app). The old key stays valid.
 
    - Microsoft documents **Add key** for an existing web app.
    - The code implies: a **New client secret** in Entra under **Certificates & secrets** works the same, because STYRIMP only sends it to Entra. Not confirmed by Microsoft.
 2. **Replace it in STYRIMP.** **Settings > App registrations > STYRIMP - Partner Center > Replace secret.** Paste the key and enter its expiry date. STYRIMP checks it with Microsoft first. If Microsoft refuses it, the old key stays in use. The client ID stays the same.
-3. **See that access works.** Wait for the next license or device sync, or start one. **Access worked** must show a time after the replacement. With Azure costs, wait for an Azure cost sync too.
+3. **See that access works.** Wait for the next license or device sync, or choose **Sync now** for a customer. Then reload the page. **Last license or device sync** must show a time after the replacement. With Azure costs, **Last Azure cost sync** must show a later time too.
 4. **Delete the old key** in Entra, only after step 3 worked: **Certificates & secrets > Client secrets**, the row whose description and Secret ID you noted for STYRIMP's old key, **Delete**. Never delete a row you cannot identify for certain. In a shared app other integrations depend on their own keys. If in doubt, leave the old key to expire.
 
 The way back: as long as the old installation key exists, **Use installation secret** switches back to it after a check. After step 4 that way is gone.
@@ -145,7 +145,7 @@ The way back: as long as the old installation key exists, **Use installation sec
 
 You rarely need this: sign-in does not depend on this app, so **Replace secret** in the console is the normal way. Use SSH only when the console is unreachable as well.
 
-1. Create a new key as in step 1 above.
+1. Create a new key as in step 1 of [Rotate the secret without downtime](#rotate-the-secret-without-downtime).
 2. Connect to the STYRIMP server with an interactive SSH session and set the path. The commands pass it to the script as `STYRIMP_INSTALL_ROOT`, otherwise it picks the standard folder:
 
    ```bash

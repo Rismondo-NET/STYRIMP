@@ -10,7 +10,7 @@ flowchart LR
   B --> C[Install<br>check, then guided setup]
   C --> D[Sign in<br>as Partner.Admin]
   D --> E[First use<br>backup, customer, prices, staff]
-  E --> F[Optional customer app<br>turn on sign-in, then send consent link]
+  E --> F[Optional STYRIMP - Customer Portal<br>turn on sign-in, then send consent link]
   F --> G[Review each request<br>assign a role in STYRIMP]
 ```
 
@@ -26,17 +26,17 @@ flowchart LR
 | A Microsoft partner tenant | With administrators who can register apps and grant consent |
 | A direct-bill CSP partner or indirect provider account | Partner Center API access needs it. Sign in to Partner Center with a Global Administrator account of that tenant. An indirect reseller does not qualify. Check this first |
 
-Have these values ready before you start the installer. Part 2 shows where each one comes from. Write down the expiry date of both secrets.
+Have these values ready before you start the installer. Part 2 shows where each one comes from. The installer also asks for the expiry date of both secrets, so that STYRIMP can remind you.
 
 | Value | Source | Installer question |
 | --- | --- | --- |
 | DNS name and HTTPS port | Your DNS administrator | Console DNS name, HTTPS port |
 | Certificate chain and key, or PFX and password | Your certificate authority | Certificate mode and files |
-| Sign-in tenant ID and client ID | Sign-in app, **Overview** | Sign-in tenant ID, Sign-in client ID |
-| Sign-in secret | Sign-in app, **Certificates & secrets** | Sign-in secret |
-| Partner client ID | Partner Center **App management** | Partner client ID |
-| Partner secret | Partner Center **App management** | Partner secret |
-| Partner tenant ID | The tenant ID of your partner directory, which must be the same as the sign-in tenant ID. Press Enter to keep the proposed value | Partner tenant ID |
+| Tenant ID and client ID of STYRIMP - MSP | Its **Overview** in Entra | STYRIMP - MSP tenant ID, STYRIMP - MSP client ID |
+| Secret of STYRIMP - MSP and its expiry date | **Certificates & secrets** in Entra | STYRIMP - MSP secret, STYRIMP - MSP expiry |
+| Client ID of STYRIMP - Partner Center | Partner Center **App management** | STYRIMP - Partner Center client ID |
+| Secret of STYRIMP - Partner Center and its expiry date | Partner Center **App management**, date in Entra | STYRIMP - Partner Center secret, STYRIMP - Partner Center expiry |
+| Partner tenant ID | The tenant ID of your partner directory, which must be the same as for STYRIMP - MSP. Press Enter to keep the proposed value | STYRIMP - Partner Center tenant ID |
 
 Press Enter for every other question to keep its default. STYRIMP then creates the encryption key itself.
 

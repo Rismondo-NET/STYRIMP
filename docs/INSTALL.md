@@ -65,8 +65,9 @@ Use a separate client ID for each app. Existing registrations keep their names, 
 ### Optional customer organisation sign-in
 
 For customer organisation sign-in, follow [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md).
-Open **Settings > Customer sign-in > Set up customer app** as a partner administrator.
-Copy each Web redirect URI into Entra. Enter the client ID, secret value and expiry date,
+As a partner administrator, open **Settings > Customer sign-in** and choose **Set up customer app**.
+The first step lists each Web redirect URI of this installation. Check that Entra has all of them,
+then choose **Enter app details**. Enter **Client (application) ID**, **Secret value** and **Expiry date**,
 then choose **Check and save**. STYRIMP checks the pair with Microsoft
 and uses it immediately. Changing the ID ends sessions for the previous app.
 
@@ -1173,12 +1174,17 @@ restores the installation pair or disables customer organisation sign-in if no p
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
   --client-id '<customer app ID>' --expires-at 2030-01-31T23:59:59Z --reason "Restore customer sign-in"
+```
+
+Alternatively, to remove the saved customer app:
+
+```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
   --reason "Remove saved customer app"
 ```
 
-An unreadable STYRIMP - Customer Portal registration never needs `clear all`. Remove it with the last command
-above or with **Remove app** in **Settings > App registrations**, then save it again.
+An unreadable STYRIMP - Customer Portal registration never needs `clear all`. Remove it with the command
+above or with **Remove app** in **Settings > App registrations**, then save it again under **Settings > Customer sign-in**.
 Staff and Partner Center overrides stay in place.
 
 The script leaves staff and Partner Center IDs, encryption and session signing keys unchanged.

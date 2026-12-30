@@ -59,7 +59,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
    | Admin consent description | `Sign in to STYRIMP and call its API as the signed-in user` |
    | State | Enabled |
 
-   Choose **Add scope**. You see `api://<client ID>/access_as_user` under **Scopes defined by this API**. Admins only means you grant consent once in step 8, so nobody sees a consent prompt.
+   Choose **Add scope**. You see `api://<client ID>/access_as_user` under **Scopes defined by this API**. With Admins only, users cannot consent themselves. You grant consent for the whole directory in step 8.
 
 4. **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
    - Microsoft documents: `null` and `1` issue v1.0 access tokens, `2` issues v2.0 tokens ([Access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats)).
@@ -151,14 +151,14 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 
 | Question | Value |
 | --- | --- |
-| Tenant ID | **Directory (tenant) ID** from step 1 |
-| Client ID | **Application (client) ID** from step 1 |
-| Client secret | The secret **Value** |
-| Expiry date | The date from **Expires**, as DD.MM.YYYY. You may skip it. STYRIMP then asks you to record it |
+| STYRIMP - MSP tenant ID | **Directory (tenant) ID** from step 1 |
+| STYRIMP - MSP client ID | **Application (client) ID** from step 1 |
+| STYRIMP - MSP secret | The secret **Value**, never the Secret ID |
+| STYRIMP - MSP expiry | The date from **Expires**, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
 
 **Later.** Open **Settings > App registrations > STYRIMP - MSP**.
 
-- If the installation secret has no date, choose **Record expiry date** and enter it. The secret itself stays unchanged.
+- If the installation secret has no date, choose **Record expiry date** and enter it. The secret itself stays unchanged. After a replacement the same action is called **Correct expiry date**.
 - To use a new secret, choose **Replace secret**. See [Rotate the secret without downtime](#rotate-the-secret-without-downtime).
 
 The client ID and tenant ID can only be changed on the server. STYRIMP never shows the secret.
@@ -167,12 +167,12 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 
 ## Check that it works
 
-1. Open the console and choose **Sign in**. Microsoft asks for your account. After the sign-in you see the partner console.
+1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
-   - **Configured** shows the tenant ID and client ID.
-   - **Access worked** shows your own sign-in with its time.
+   - **Tenant ID** and **Client (application) ID** match **Overview** in Entra, and **Configured** shows Yes.
+   - **This sign-in** shows when you signed in, with the time.
    - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.
-   - The expiry date shows, or **Record expiry date** is the next action.
+   - **Expiry** shows the date, or the card says "Next step · Record the expiry date." Then choose **Record expiry date**.
 
 ## Usual errors
 
@@ -196,14 +196,14 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/secret-rotation-dark.svg">
-  <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, wait until Access worked shows a new time, delete the old secret" src="images/secret-rotation-light.svg">
+  <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, check a new sign-in or sync after the replacement, delete the old secret" src="images/secret-rotation-light.svg">
 </picture>
 
 Before you start, open **Certificates & secrets > Client secrets** and find the row of the secret STYRIMP uses now. Identify it by its description and Secret ID from your notes. An app used by other software too can have secrets that are not STYRIMP's: never touch those.
 
 1. **Create a second secret** in Entra as in [Create the secret](#create-the-secret). Note its description, Secret ID and expiry. Do not delete the old one. Both are valid now.
 2. **Replace it in STYRIMP.** Open **Settings > App registrations > STYRIMP - MSP > Replace secret**. Paste the Value and enter the expiry date. STYRIMP checks the secret with Microsoft first. If Microsoft refuses it, the old secret stays in use and STYRIMP says why. The client ID stays the same.
-3. **See that access works.** Keep your current STYRIMP session open: it is your way back. Open a private browser window and sign in there. **Access worked** shows that sign-in with a time after the replacement. Running sessions renew with the new secret without a restart. If the sign-in fails, use the open session to choose **Use installation secret** or replace the secret again.
+3. **See that access works.** Keep your current STYRIMP session open: it is your way back. Open a private browser window, sign in there and open **Settings > App registrations**. On **STYRIMP - MSP**, **This sign-in** in that window shows a time after the replacement. Running sessions renew with the new secret without a restart. If the sign-in fails, use the open session to choose **Use installation secret** or replace the secret again.
 4. **Delete the old secret** in Entra, only after step 3 worked: **Certificates & secrets > Client secrets**, the row whose description and Secret ID you noted for the old secret, **Delete**. If you cannot tell for certain which row it is, leave it and let it expire.
 
 The way back: as long as the old installation secret still exists in Entra, **Use installation secret** switches back to it after a check. Once you deleted it in step 4, that way is gone, and STYRIMP keeps the new secret. A replaced secret stays in STYRIMP's encrypted store. The installation file on the server still holds the old value, which then no longer works.
@@ -231,7 +231,7 @@ Use this when no partner administrator can sign in because this app's secret is 
 
    The script asks for the Value twice without showing it. Never put the Value in the command, the shell history or the reason. STYRIMP checks the secret with Microsoft before it uses it, and writes an audit event with your reason.
 
-5. **Sign in.** Then open **Settings > App registrations** and check that **Access worked** shows your sign-in.
+5. **Sign in.** Then open **Settings > App registrations** and check that **This sign-in** on **STYRIMP - MSP** shows the time of that sign-in.
 
 ### What each clear removes
 
@@ -252,7 +252,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
 
 - Installation secrets of STYRIMP - MSP and STYRIMP - Partner Center that still exist in Entra and have not expired, or new secrets to `replace` right after.
-- For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again in **Settings > App registrations**. Approvals, roles and guest sign-in stay.
+- For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again under **Settings > Customer sign-in**. Approvals, roles and guest sign-in stay.
 - The unchanged `CLIENT_SECRETS_ENCRYPTION_KEY` in the environment file, and ideally a recent backup of the encrypted credentials ([Back up and restore encrypted credentials](INSTALL.md#back-up-and-restore-encrypted-credentials)).
 
 The script never changes a client ID or tenant ID. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.

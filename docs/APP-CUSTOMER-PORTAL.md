@@ -189,11 +189,15 @@ Keep the redirect addresses of STYRIMP - MSP as they are.
 
 ## Enter it in STYRIMP
 
-1. As a partner administrator open **Settings > App registrations > STYRIMP - Customer Portal** and choose **Set up customer app**. The same dialog is also under **Settings > Customer sign-in**.
-2. Enter the **Application (client) ID**, the secret **Value** and its expiry date (DD.MM.YYYY). The client ID must differ from STYRIMP - MSP and STYRIMP - Partner Center.
-3. Choose **Check and save**. STYRIMP checks the pair with Microsoft in your partner directory and uses it at once. No restart.
+1. As a partner administrator open **Settings > App registrations**. On the **STYRIMP - Customer Portal** card choose the link **Set up customer app**. It opens **Settings > Customer sign-in**.
+2. There choose **Set up customer app** again. The dialog opens at **1 of 2 · Register the app in Microsoft Entra**: a short version of this guide with the redirect addresses of this installation. Compare them with what you entered in Entra.
+3. Choose **Enter app details**.
+4. Fill in **Client (application) ID**, **Secret value** (the secret **Value**, never the Secret ID) and **Expiry date** (DD.MM.YYYY). The client ID must differ from STYRIMP - MSP and STYRIMP - Partner Center.
+5. Choose **Check and save**. STYRIMP checks the pair with Microsoft in your partner directory and uses it at once. No restart.
 
-You see **Sign in with your organisation** on the sign-in page, and the card shows **Configured** with the client ID.
+Later, **Manage app** on **Settings > Customer sign-in** opens the same dialog for the saved app. **Replace secret**, **Correct expiry date** and **Use another app** are on the card under **Settings > App registrations**.
+
+You see **Sign in with your organisation** on the sign-in page, and the card under **Settings > App registrations** shows **Configured** Yes with the client ID.
 
 Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` on the server: [Optional customer organisation sign-in](INSTALL.md#optional-customer-organisation-sign-in). A pair saved in the console takes precedence over the server values.
 
@@ -215,7 +219,7 @@ Until an administrator of the customer has consented, every member sees **Admini
 ## Check that it works
 
 1. After approval, the first person chooses **Check again** or signs in again and sees the portal.
-2. **Settings > App registrations > STYRIMP - Customer Portal** shows **Access worked** with the last customer sign-in.
+2. Reload **Settings > App registrations**. On **STYRIMP - Customer Portal**, **Last customer sign-in** shows the time of that sign-in.
 3. **Check secret** shows **Secret accepted by Microsoft** with the time. It requests an app token for Microsoft Graph, reads no data and changes nothing. It does not show that sign-in or consent work.
 
 ## Usual errors
@@ -237,17 +241,17 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/secret-rotation-dark.svg">
-  <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, wait until Access worked shows a new time, delete the old secret" src="images/secret-rotation-light.svg">
+  <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, check a new sign-in or sync after the replacement, delete the old secret" src="images/secret-rotation-light.svg">
 </picture>
 
 1. **Create a second secret** in Entra as in step 7, and note its description, Secret ID and expiry. The old one stays valid.
 2. **Replace it in STYRIMP.** **Settings > App registrations > STYRIMP - Customer Portal > Replace secret.** Paste the Value and enter the expiry date. STYRIMP checks it with Microsoft first. The client ID stays the same. Customers keep their sessions and need no new consent.
-3. **See that access works.** Wait for a customer sign-in, or ask one person to sign in. **Access worked** must show a time after the replacement.
+3. **See that access works.** Wait for a customer sign-in, or ask one person to sign in. Then reload **Settings > App registrations**. **Last customer sign-in** must show a time after the replacement.
 4. **Delete the old secret** in Entra, only after step 3 worked: the row whose description and Secret ID you noted for the old secret. If you cannot identify it for certain, leave it to expire.
 
 **Replace secret** is not **Use another app**. **Use another app** switches to a different client ID. It ends all customer sessions, and every customer administrator must give consent again for the new app. Use it only when you really change the app.
 
-The way back: when the server holds its own Customer Portal pair, **Use installation values** switches back to it after a check. Without such a pair there is no way back, and removing the saved app turns organisation sign-in off. Approvals, roles and guest sign-in stay.
+The way back: when the server holds its own Customer Portal pair, **Use installation values** switches back to it after a check. Without such a pair the action is called **Remove app**: there is no way back, and removing the saved app turns organisation sign-in off. Approvals, roles and guest sign-in stay.
 
 ## Recover over SSH
 

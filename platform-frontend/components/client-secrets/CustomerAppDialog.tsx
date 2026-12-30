@@ -85,13 +85,13 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
           {redirects?.length ? redirects.map(uri => <div key={uri} className={styles.address}>
             <code>{uri}</code><CopyValue value={uri} label={uri} />
           </div>) : <p role="alert">Redirect addresses are unavailable. Check Settings &gt; General and reload this page.</p>}</li>
-        <li>Under <strong>Expose an API</strong>, set <code>api://&lt;client ID&gt;</code> and add the scope <code>access_as_user</code>. Choose <strong>Admins only</strong>. Use “Use STYRIMP” as the display name and “Sign in to STYRIMP and call its API as the signed-in user” as the description. Enable the scope.</li>
+        <li>Under <strong>Expose an API</strong>, set <code>api://&lt;client ID&gt;</code> and add the scope <code>access_as_user</code>. Choose <strong>Admins only</strong>. Use “Use the customer portal” as the display name and “Sign in to the customer portal and call its API as the signed-in user” as the description. Enable the scope.</li>
         <li>In <strong>Manifest</strong>, set <code>api.requestedAccessTokenVersion</code> to <code>2</code>. Add these entries to the list <code>optionalClaims.accessToken</code>:
           <pre><code>{`{ "name": "acct", "essential": false },
 { "name": "amr", "essential": false },
 { "name": "email", "essential": false }`}</code></pre>
           If <code>optionalClaims</code> is <code>null</code>, replace it with <code>{`{ "accessToken": [ … ] }`}</code>. Keep existing entries and do not add <code>idtyp</code>. Choose <strong>Save</strong>.</li>
-        <li>Under <strong>API permissions &gt; My APIs</strong>, add this app’s delegated <code>access_as_user</code> permission. Grant admin consent for your directory.</li>
+        <li>Under <strong>API permissions</strong>, remove <code>User.Read</code>. Add the Microsoft Graph delegated <code>openid</code>, <code>profile</code>, <code>email</code> and <code>offline_access</code> under <strong>OpenId permissions</strong>. Add this app’s delegated <code>access_as_user</code> under <strong>My APIs</strong>. Grant admin consent for all five.</li>
         <li>Under <strong>Certificates &amp; secrets</strong>, create a client secret. Copy its <strong>Value</strong> and note its expiry.</li>
       </ol>
     </div>}

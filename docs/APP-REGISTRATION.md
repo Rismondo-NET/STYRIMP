@@ -60,20 +60,20 @@ Each app signs in to Microsoft with a client secret. Microsoft limits an Entra c
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/secret-rotation-dark.svg">
-  <img alt="Timeline in four steps. 1 Create a new client secret in Entra, or Add key in Partner Center, while the old one stays valid. 2 Replace secret in STYRIMP, which checks it with Microsoft before use. 3 Wait until Access worked shows a time after the replacement. 4 Delete the old secret in Entra" src="images/secret-rotation-light.svg">
+  <img alt="Timeline in four steps. 1 Create a new client secret in Entra, or Add key in Partner Center, while the old one stays valid. 2 Replace secret in STYRIMP, which checks it with Microsoft before use. 3 Check a new sign-in or sync after the replacement. 4 Delete the old secret in Entra" src="images/secret-rotation-light.svg">
 </picture>
 
 Every guide has the same two sections for this: **Rotate the secret without downtime** and **Recover over SSH**.
 
 ## What STYRIMP shows about each app
 
-Open **Settings > App registrations** as a partner administrator with the exact role `Partner.Admin`. Each app has its own card with three separate facts:
+Open **Settings > App registrations** as a partner administrator with the exact role `Partner.Admin`. Each app has its own card with three kinds of fact:
 
 | Fact | Means | Does not mean |
 | --- | --- | --- |
 | **Configured** | A tenant ID, a client ID and a secret are present | That Microsoft accepts them |
 | **Secret accepted by Microsoft** | STYRIMP itself sent this very secret to Microsoft and got an app token, at the time shown. **Check secret** does this on request: it requests a token for Microsoft Graph, or for Partner Center for that app, reads no data and changes nothing | That sign-in, consent or any permission works. A secret from the installation that STYRIMP never sent shows "Not checked by STYRIMP" |
-| **Access worked** | STYRIMP saw real work succeed with this app, at the time shown: your own sign-in, the last license or device sync, the last Azure cost sync, the last customer sign-in | Anything when it shows "Not seen yet" |
+| **This sign-in**, **Last license or device sync**, **Last Azure cost sync**, **Last customer sign-in** | STYRIMP saw real work succeed with this app, at the time shown. STYRIMP - MSP shows when your current session signed in, STYRIMP - Partner Center the last sync of each kind, STYRIMP - Customer Portal the last customer sign-in | Anything when it shows "Not seen yet". A time before a replacement says nothing about the new secret |
 
 The card also shows the client ID with **Open in Entra**, where the secret comes from (Installation, or Replaced in STYRIMP on a date), the expiry date and the next action. For STYRIMP - MSP and STYRIMP - Customer Portal it shows the exact redirect addresses of this installation.
 
@@ -90,17 +90,17 @@ Before you install:
 
 After the first sign-in, on **Settings > App registrations**:
 
-- [ ] Both required apps show **Configured**
+- [ ] Both required apps show **Configured** Yes
 - [ ] Each installation secret has an expiry date, or you recorded it
 - [ ] **Check secret** shows **Secret accepted by Microsoft** for both
 - [ ] An assigned person who is not a Global Administrator can sign in
-- [ ] STYRIMP - MSP shows **Access worked** for your sign-in. STYRIMP - Partner Center shows it after the first license or device sync
+- [ ] STYRIMP - MSP shows a time under **This sign-in**. STYRIMP - Partner Center shows a time under **Last license or device sync** after the first sync
 
 For customer sign-in:
 
 - [ ] STYRIMP - Customer Portal: multitenant, access token version 2, optional claims `acct`, `amr` and `email`, delegated permissions with consent in your directory
 - [ ] Saved in STYRIMP with its expiry date
-- [ ] Consent given in each customer directory, first person approved, **Access worked** shows a customer sign-in
+- [ ] Consent given in each customer directory, first person approved, **Last customer sign-in** shows a time
 
 ## How to read the guides
 
