@@ -208,6 +208,8 @@ Microsoft's wording and codes can change. Use them as a hint.
 
 Use **Replace secret** when only the secret changes. For a different client ID, keep the current app and its secret working and keep SSH access available.
 
+Ask all staff to sign in once after upgrading to 0.4.20 and before switching apps, or they will get a new user record without their saved views and favourites.
+
 1. Set up a second single-tenant app in the same partner directory using the steps above. Check the Application ID URI, `access_as_user`, the `acct` access token claim, both staff roles, delegated permissions, admin consent and every staff Web redirect. In **Enterprise apps > Users and groups**, assign yourself Partner Admin and assign each staff member their role. STYRIMP cannot see assignments.
 2. In **Settings > App registrations > STYRIMP - MSP > Replace app**, enter the new client ID, secret **Value** and expiry date. Choose **Check app**. The current app stays active. Check the proposed manifest and review the impact. **Discard preparation** cancels the change.
 3. Choose **Start trial sign-in** and use your current member account. This verifies the current host only. Check the other redirects separately, including any external application proxy address. If Microsoft shows an error page, return to the console, correct the registration and start again. The trial creates no session.

@@ -11,7 +11,7 @@ const { outputText } = ts.transpileModule(readFileSync(new URL("../lib/auth.ts",
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 })
 const tenant = "00000000-0000-4000-8000-000000000001"
-const member = { tid: tenant, acct: "0" }
+const member = { tid: tenant, acct: "0", oid: "00000000-0000-4000-8000-000000000003" }
 const syncs = []
 let configure, mode = null, refreshed
 vm.runInNewContext(outputText, {
@@ -41,7 +41,10 @@ for (const host of [null, "admin", "customer"]) test(`MSP roles at callback, coo
       .map(roles => [roles, member, false]),
     ...[["Partner.Admin"], ["Partner.DeviceOperator"]].flatMap(roles => [
       [roles, member, true], [roles, { ...member, acct: 0, idp: home }, true],
+      [roles, { ...member, oid: undefined, "http://schemas.microsoft.com/identity/claims/objectidentifier": member.oid }, true],
       ...[{}, { tid: tenant }, { acct: "0" }, { ...member, tid: "other" },
+        ...[undefined, "invalid", "00000000-0000-0000-0000-000000000000", [member.oid]].map(oid => ({ ...member, oid, sub: member.oid })),
+        { ...member, "http://schemas.microsoft.com/identity/claims/objectidentifier": member.oid },
         ...["1", "00", 2, null, ["0", "0"], ["0", "1"]].map(acct => ({ ...member, acct })),
         ...[foreign, "live.com", [home, foreign], [home, home]].map(idp => ({ ...member, idp })),
         { ...member, "http://schemas.microsoft.com/identity/claims/identityprovider": foreign },
@@ -51,7 +54,7 @@ for (const host of [null, "admin", "customer"]) test(`MSP roles at callback, coo
   for (const [roles, claims, valid] of cases) {
     const allowed = host !== "customer" && valid
     const accessToken = jwt({ ...claims, roles })
-    const account = { id_token: jwt({ ...member, oid: "user", roles: ["Partner.Admin"] }), access_token: accessToken, expires_at: expires / 1000 }
+    const account = { id_token: jwt({ ...member, sub: "subject", roles: ["Partner.Admin"] }), access_token: accessToken, expires_at: expires / 1000 }
     const entry = callbacks.signIn({ account })
     if (host === "customer" || valid) assert.equal(entry, true)
     else assert.match(entry, /^\/msp\/login\?error=Staff(Membership|Guest|Access)$/)
@@ -71,7 +74,7 @@ for (const host of [null, "admin", "customer"]) test(`MSP roles at callback, coo
     }
     if (allowed) {
       const session = await callbacks.session({ session: { user: {} }, token })
-      assert.equal(session.user.oid, "user")
+      assert.equal(session.user.oid, member.oid)
       assert.deepEqual([...session.user.roles], roles)
     }
   }
@@ -95,4 +98,19 @@ test("a refused staff sign-in names its cause and nothing from the token", async
   }
   for (const url of ["/msp/login?error=Other", "/msp/login?error=StaffGuest&returnTo=/msp", "https://elsewhere.test/msp/login?error=StaffGuest"])
     assert.equal(callbacks.redirect({ baseUrl, url }), baseUrl + "/signed-in?staff=1")
+})
+
+test("staff sessions follow the directory ID on reuse and renewal, never the subject", async () => {
+  mode = "admin"
+  const { callbacks } = await configure()
+  const claims = { ...member, roles: ["Partner.Admin"] }
+  const token = { accessToken: jwt({ ...claims, sub: "first" }), oid: "first", accessTokenExpiresAt: expires }
+  assert.equal((await callbacks.jwt({ token })).oid, member.oid)
+  const renew = oid => {
+    refreshed = { access_token: jwt({ ...claims, sub: "second", oid }), expires_in: 3600 }
+    return callbacks.jwt({ token: { ...token, accessTokenExpiresAt: 1, refreshToken: "test" } })
+  }
+  assert.equal((await renew(member.oid)).oid, member.oid)
+  assert.equal(await renew(tenant), null)
+  assert.equal(await renew(undefined), null)
 })

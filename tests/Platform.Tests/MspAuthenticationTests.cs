@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Platform.Core.Services;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,6 +13,165 @@ namespace Platform.Tests;
 
 public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCustomerAuthentication(database), IClassFixture<DatabaseFactory>
 {
+    private const string Sync = "/api/auth/sync-login";
+    private const string MappedOid = "http://schemas.microsoft.com/identity/claims/objectidentifier";
+
+    private string StaffToken(string subject, Action<Dictionary<string, object>>? edit = null) =>
+        Jwt(Partner, c =>
+        {
+            c["azp"] = c["aud"] = Staff;
+            c["sub"] = subject;
+            edit?.Invoke(c);
+        });
+
+    private Task<Guid> SeedAsync(string key, string home = Partner) => db.UseDatabaseAsync(async d =>
+    {
+        var user = new User { Id = Guid.NewGuid(), EntraOid = key, HomeTenantId = home, DisplayName = "Existing staff",
+            CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
+        d.Users.Add(user);
+        await d.SaveChangesAsync(Token);
+        return user.Id;
+    });
+
+    private static async Task<JsonElement> SyncAsync(HttpClient client)
+    {
+        using var response = await client.PostAsync(Sync, null, Token);
+        Assert.Equal(OK, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+    }
+
+    [Fact]
+    public async Task Staff_require_one_directory_id_even_when_the_subject_matches_an_existing_user()
+    {
+        using var factory = new ApiFactory();
+        using var app = Create(factory, await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString())));
+        var id = await SeedAsync(oid);
+        foreach (var edit in new Action<Dictionary<string, object>>[] {
+            c => c.Remove("oid"), c => c["oid"] = "invalid", c => c["oid"] = Guid.Empty.ToString(),
+            c => c["oid"] = new[] { oid }, c => c["oid"] = new[] { oid, oid }, c => c[MappedOid] = oid,
+            c => c[MappedOid] = Guid.NewGuid().ToString(), c => c["sub"] = new[] { "one", "two" } })
+        {
+            using var refused = Client(app, StaffToken(oid, edit));
+            Assert.Equal(Unauthorized, (await refused.PostAsync(Sync, null, Token)).StatusCode);
+            Assert.Equal(Unauthorized, (await refused.GetAsync(Me, Token)).StatusCode);
+        }
+        Assert.False(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.UserId == id, Token)));
+        using var mapped = Client(app, StaffToken("unused", c => { c.Remove("oid"); c[MappedOid] = oid.ToUpperInvariant(); }));
+        Assert.Equal(id, (await SyncAsync(mapped)).GetProperty("userId").GetGuid());
+        using var noSubject = Client(app, StaffToken("unused", c => c.Remove("sub")));
+        Assert.Equal(OK, (await noSubject.GetAsync(Me, Token)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Parallel_first_sign_ins_keep_one_staff_row_and_one_audit(bool existing)
+    {
+        var subject = "legacy-" + Guid.NewGuid();
+        var id = existing ? await SeedAsync(subject) : Guid.Empty;
+        using var factory = new ApiFactory();
+        using var app = Create(factory, await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString())));
+        using var client = Client(app, StaffToken(subject));
+        Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
+        var results = await Task.WhenAll(SyncAsync(client), SyncAsync(client));
+        var stored = await db.UseDatabaseAsync(d => d.Users.SingleAsync(u =>
+            u.HomeTenantId == Partner && (u.EntraOid == subject || u.EntraOid == oid), Token));
+        Assert.Equal(oid, stored.EntraOid);
+        if (existing) Assert.Equal(id, stored.Id);
+        Assert.All(results, result => Assert.Equal(stored.Id, result.GetProperty("userId").GetGuid()));
+        Assert.Equal(existing ? 0 : 1, results.Count(r => r.GetProperty("isProvisioned").GetBoolean()));
+        var audit = await db.UseDatabaseAsync(d => d.AuditEvents.SingleAsync(e => e.UserId == stored.Id && e.TargetType == "User", Token));
+        Assert.Equal(existing ? "user.updated" : "user.provisioned", audit.Action);
+        Assert.Equal(existing, JsonDocument.Parse(audit.Detail!).RootElement.GetProperty("directoryKeyAdopted").GetBoolean());
+        Assert.DoesNotContain(subject, audit.Detail);
+        Assert.Equal(OK, (await client.GetAsync(Me, Token)).StatusCode);
+    }
+
+    private sealed class InterruptedAudit(PlatformDbContext context) : IAuditService
+    {
+        public async Task WriteAsync(Guid? customerId, Guid? userId, string action, string targetType, Guid? targetId,
+            string result, object detail, CancellationToken cancellationToken = default)
+        {
+            await new AuditService(context).WriteAsync(customerId, userId, action, targetType, targetId, result, detail, cancellationToken);
+            throw new InvalidOperationException("Interrupted before commit.");
+        }
+    }
+
+    [Fact]
+    public async Task An_interrupted_sign_in_rolls_back_the_adoption_and_its_audit_together()
+    {
+        var subject = "legacy-" + Guid.NewGuid();
+        var id = await SeedAsync(subject);
+        using var factory = new ApiFactory();
+        using var app = Create(factory, await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString())));
+        using var interrupted = app.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddScoped<IAuditService, InterruptedAudit>()));
+        using var first = Client(interrupted, StaffToken(subject));
+        Assert.Equal(InternalServerError, (await first.PostAsync(Sync, null, Token)).StatusCode);
+        Assert.Equal(subject, await db.UseDatabaseAsync(d => d.Users.Where(u => u.Id == id).Select(u => u.EntraOid).SingleAsync(Token)));
+        Assert.False(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.UserId == id, Token)));
+        using var retry = Client(app, StaffToken(subject));
+        Assert.Equal(id, (await SyncAsync(retry)).GetProperty("userId").GetGuid());
+    }
+
+    [Theory]
+    [InlineData("customer")]
+    [InlineData("native")]
+    [InlineData("suspended")]
+    [InlineData("retired")]
+    [InlineData("foreign")]
+    [InlineData("both")]
+    [InlineData("other directory ID")]
+    [InlineData("nameid")]
+    public async Task Only_a_same_tenant_unlinked_staff_subject_can_be_adopted(string scenario)
+    {
+        var subject = scenario == "other directory ID" ? Guid.NewGuid().ToString() : "previous-" + Guid.NewGuid();
+        var home = scenario == "foreign" ? Guid.NewGuid().ToString() : Partner;
+        var legacy = await SeedAsync(subject, home);
+        var canonical = scenario == "both" ? await SeedAsync(oid) : Guid.Empty;
+        var customer = (await db.AddCustomerAsync()).Customer;
+        await db.UseDatabaseAsync(async d =>
+        {
+            var user = await d.Users.SingleAsync(u => u.Id == legacy, Token);
+            var identity = await d.CustomerIdentities.SingleAsync(i => i.CustomerId == customer.Id, Token);
+            if (scenario == "customer") user.CustomerId = customer.Id;
+            if (scenario == "suspended") user.GuestSuspendedAt = DateTimeOffset.UtcNow;
+            if (scenario == "native") identity.UserId = legacy;
+            if (scenario == "retired")
+            {
+                identity.GuestKey = subject;
+                identity.GuestHomeTenant = Partner;
+                identity.GuestBlocked = true;
+            }
+            return await d.SaveChangesAsync(Token);
+        });
+        using var factory = new ApiFactory();
+        using var app = Create(factory, await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString())));
+        using var client = Client(app, StaffToken(subject, c =>
+        {
+            if (scenario == "nameid") { c.Remove("sub"); c["nameid"] = subject; }
+        }));
+        client.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
+        if (scenario is "customer" or "native" or "suspended" or "retired")
+        {
+            Assert.Equal(Forbidden, (await client.PostAsync(Sync, null, Token)).StatusCode);
+            Assert.False(await db.UseDatabaseAsync(d => d.Users.AnyAsync(u => u.EntraOid == oid, Token)));
+        }
+        else
+        {
+            var result = await SyncAsync(client);
+            Assert.Equal(oid, result.GetProperty("oid").GetString());
+            Assert.NotEqual(legacy, result.GetProperty("userId").GetGuid());
+            if (scenario == "both") Assert.Equal(canonical, result.GetProperty("userId").GetGuid());
+        }
+        var original = await db.UseDatabaseAsync(d => d.Users.SingleAsync(u => u.Id == legacy, Token));
+        Assert.Equal(subject, original.EntraOid);
+        Assert.Equal(home, original.HomeTenantId);
+        Assert.Equal("Existing staff", original.DisplayName);
+        if (scenario == "customer") Assert.Equal(customer.Id, original.CustomerId);
+        if (scenario == "suspended") Assert.NotNull(original.GuestSuspendedAt);
+        Assert.False(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.UserId == legacy, Token)));
+    }
+
     [Fact]
     public async Task PostConfigure_controls_the_real_staff_bearer_on_every_request()
     {
@@ -51,13 +212,25 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         var next = Guid.NewGuid().ToString();
         string Proposed(Action<Dictionary<string, object>>? edit = null, bool expired = false) =>
             Jwt(Partner, c => { c["azp"] = c["aud"] = next; c["scp"] = "access_as_user"; edit?.Invoke(c); }, expired: expired);
-        using var before = Client(app, Jwt(Partner, c => { c["azp"] = c["aud"] = Staff; c["sub"] = "original-subject"; }));
+        var original = await SeedAsync("original-subject");
+        await db.UseDatabaseAsync(async d =>
+        {
+            d.LicenseFavourites.Add(new LicenseFavourite { UserId = original, CustomerId = customer.Id,
+                ProductId = "OLD", SkuId = "SAVED", CreatedAt = DateTimeOffset.UtcNow });
+            d.SilencedAlerts.Add(new SilencedAlert { UserId = original, AlertId = "saved", CreatedAt = DateTimeOffset.UtcNow });
+            await new AuditService(d).WriteAsync(null, original, "user.provisioned", "User", original, "success", new { }, Token);
+            return true;
+        });
+        using var before = Client(app, StaffToken("original-subject"));
         var valid = Proposed(c => c["sub"] = "new-subject");
         using var after = Client(app, valid);
         using var devices = Client(app, Jwt(Partner, c => { c["azp"] = c["aud"] = Staff; c["roles"] = new[] { "Partner.DeviceOperator" }; }));
         const string login = "/api/auth/sync-login";
         const string path = "/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/app/";
-        Assert.Equal(OK, (await before.PostAsync(login, null, Token)).StatusCode);
+        var first = await SyncAsync(before);
+        Assert.Equal(original, first.GetProperty("userId").GetGuid());
+        Assert.Equal(oid, first.GetProperty("oid").GetString());
+        Assert.False(first.GetProperty("isProvisioned").GetBoolean());
         using var customerClient = Client(app, Jwt(customer.TenantId));
         Assert.Contains("pending", await (await customerClient.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
         var identities = $"/api/v1/admin/customers/{customer.Id}/identities";
@@ -73,6 +246,7 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.Equal(Unauthorized, (await after.GetAsync(Me, Token)).StatusCode);
         using var other = new MspAuthenticationTests(db);
         foreach (var raw in new[] { Proposed(c => c["oid"] = Guid.NewGuid().ToString()), Proposed(c => c["acct"] = "1"),
+            Proposed(c => c.Remove("oid")), Proposed(c => c["oid"] = new[] { oid }), Proposed(c => c[MappedOid] = oid),
             Proposed(c => c["roles"] = new[] { "Partner.DeviceOperator" }), Proposed(c => c["roles"] = new[] { "partner.admin" }),
             Proposed(c => c["idp"] = "live.com"), Proposed(c => c["http://schemas.microsoft.com/identity/claims/identityprovider"] = "mail"),
             Proposed(c => c["tid"] = Guid.NewGuid().ToString()), Proposed(c => c["azp"] = Staff),
@@ -108,7 +282,21 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.True(UpdateGuard.MspBusy(app.Services));
         using var callback = Client(app, Proposed(c => c["sub"] = "new-subject"));
         callback.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
-        Assert.Equal(OK, (await callback.PostAsync(login, null, Token)).StatusCode);
+        Assert.Equal(original, (await SyncAsync(callback)).GetProperty("userId").GetGuid());
+        var me = await callback.GetFromJsonAsync<JsonElement>(Me, Token);
+        Assert.Equal(original, me.GetProperty("userId").GetGuid());
+        Assert.Equal(oid, me.GetProperty("oid").GetString());
+        var favourites = await callback.GetFromJsonAsync<JsonElement>(
+            $"/api/v1/admin/customers/{customer.Id}/licenses/favourites?view=unavailable", Token);
+        Assert.Equal("SAVED", Assert.Single(favourites.GetProperty("items").EnumerateArray()).GetProperty("skuId").GetString());
+        Assert.True(await db.UseDatabaseAsync(d => d.SilencedAlerts.AnyAsync(a => a.UserId == original && a.AlertId == "saved", Token)));
+        var history = await db.UseDatabaseAsync(d => d.AuditEvents.Where(e => e.UserId == original).ToListAsync(Token));
+        Assert.Contains(history, e => e.Action == "user.provisioned");
+        Assert.Contains(history, e => e.Action == "client_secret.trial_passed");
+        Assert.Contains(history, e => e.Action == "staff_membership.confirmed" && e.TargetId == active.Generation);
+        Assert.Contains(history, e => e.Action == "client_secret.confirmed");
+        Assert.False(await db.UseDatabaseAsync(d => d.Users.AnyAsync(u => u.HomeTenantId == Partner &&
+            (u.EntraOid == "original-subject" || u.EntraOid == "new-subject"), Token)));
         Assert.False(UpdateGuard.MspBusy(app.Services));
         Assert.Null(storage.Store.Msp().ConfirmBy);
         Assert.Equal(OK, (await customerClient.GetAsync(Me, Token)).StatusCode);

@@ -4,21 +4,49 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Platform.Core.Services;
 using Platform.Core.Models;
+using System.Security.Claims;
 using System.Text.Json;
 
 namespace Platform.API.Services;
 
 internal delegate Guid MspAudience();
+internal sealed record StaffSubject(string Value);
 
 internal static class MspAppAuthentication
 {
     private const string ObjectId = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 
     // The pairwise subject (NameIdentifier) can differ across app registrations.
-    // Bind the trial only to a single directory object ID from the validated bearer.
-    internal static Guid TrialActor(HttpContext? context) =>
-        context?.User.Claims.Where(c => c.Type is "oid" or ObjectId).ToArray() is [var oid] &&
-        Guid.TryParseExact(oid.Value, "D", out var actor) ? actor : Guid.Empty;
+    internal static Guid TrialActor(HttpContext? context) => DirectoryObjectId(context?.User);
+
+    internal static Guid DirectoryObjectId(ClaimsPrincipal? user) =>
+        user?.Claims.Where(c => c.Type is "oid" or ObjectId).ToArray() is [var oid] &&
+        oid.Value.Length == 36 && Guid.TryParseExact(oid.Value, "D", out var actor) ? actor : Guid.Empty;
+
+    // Mapping can collapse duplicate JSON keys, flatten arrays and map other claims to
+    // NameIdentifier. Only the literal sub of this validated token can identify an old row.
+    private static bool TryReadStaffIdentity(JsonWebToken jwt, out StaffSubject? subject)
+    {
+        subject = null;
+        try
+        {
+            using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(jwt.EncodedPayload),
+                new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var claims = payload.RootElement;
+            if (claims.TryGetProperty("oid", out var raw) == claims.TryGetProperty(ObjectId, out var mapped))
+                return false;
+            var id = raw.ValueKind == JsonValueKind.Undefined ? mapped : raw;
+            if (id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: 36 } value ||
+                !Guid.TryParseExact(value, "D", out var oid) || oid == Guid.Empty)
+                return false;
+            if (!claims.TryGetProperty("sub", out var sub)) return true;
+            if (sub.ValueKind != JsonValueKind.String || sub.GetString() is not { Length: > 0 } key || key.Any(char.IsControl))
+                return false;
+            subject = new StaffSubject(key);
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
 
     internal static void AddMspAuthentication(this IServiceCollection services, string clientId)
     {
@@ -46,6 +74,17 @@ internal static class MspAppAuthentication
             .PostConfigure<MspAudience>((options, current) =>
             {
                 options.IncludeErrorDetails = false;
+                var validated = options.Events.OnTokenValidated;
+                options.Events.OnTokenValidated = async context =>
+                {
+                    await validated(context);
+                    if (context.Result?.Failure != null) return;
+                    if (context.SecurityToken is not JsonWebToken jwt || DirectoryObjectId(context.Principal) == Guid.Empty ||
+                        !TryReadStaffIdentity(jwt, out var subject))
+                        context.Fail("Invalid staff identity.");
+                    else if (subject != null)
+                        context.HttpContext.Features.Set(subject);
+                };
                 options.TokenValidationParameters.AudienceValidator = (audiences, _, _) =>
                     MspAppTrial.IsAudience(audiences, current());
             });
@@ -64,9 +103,6 @@ internal static class MspAppAuthentication
         var jwt = handler.ReadJsonWebToken(raw);
         if (jwt.Issuer != $"https://login.microsoftonline.com/{tenant:D}/v2.0" &&
             jwt.Issuer != $"https://sts.windows.net/{tenant:D}/") return MspTrialRefusal.WrongTenant;
-        // Reject duplicate JSON keys before the token reader can collapse them.
-        using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(jwt.EncodedPayload),
-            new JsonDocumentOptions { AllowDuplicateProperties = false });
         parameters.AudienceValidator = (audiences, _, _) => MspAppTrial.IsAudience(audiences, ticket.ClientId);
         parameters.ValidateAudience = parameters.RequireSignedTokens = parameters.ValidateIssuer = parameters.ValidateLifetime = true;
         if (options.ConfigurationManager is BaseConfigurationManager manager)
@@ -79,6 +115,7 @@ internal static class MspAppAuthentication
         }
         var result = await handler.ValidateTokenAsync(raw, parameters);
         if (!result.IsValid) return MspTrialRefusal.WrongApp;
+        if (!TryReadStaffIdentity(jwt, out _)) return MspTrialRefusal.OtherPerson;
         string[] Values(params string[] names) => jwt.Claims.Where(c => names.Contains(c.Type, StringComparer.Ordinal))
             .Select(c => c.Value).ToArray();
         // Match the role allow-list applied by the normal provisioning route.

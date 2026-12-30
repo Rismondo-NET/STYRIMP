@@ -380,7 +380,7 @@ app.Use(async (context, next) =>
             requestContext = await CustomerAuthentication.ResolveAsync(context, person);
         else
         {
-            var input = BuildAuthenticatedUserInput(context.User);
+            var input = BuildAuthenticatedUserInput(context);
             if (input is null)
             {
                 await WriteJsonAsync(context, StatusCodes.Status401Unauthorized, "You are not signed in.");
@@ -482,9 +482,12 @@ static string? TryExtractTenantIdFromIssuer(string? issuer)
     return null;
 }
 
-static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user, bool staffCallback = false)
+static AuthenticatedUserInput? BuildAuthenticatedUserInput(HttpContext context, bool staffCallback = false)
 {
-    var oid = FirstClaim(user, "oid", ClaimTypes.NameIdentifier, "http://schemas.microsoft.com/identity/claims/objectidentifier");
+    var user = context.User;
+    var objectId = MspAppAuthentication.DirectoryObjectId(user);
+    if (objectId == Guid.Empty) return null;
+    var oid = objectId.ToString();
     var tenants = user.Claims.Where(c => c.Type is "tid" or "http://schemas.microsoft.com/identity/claims/tenantid").ToArray();
     var loginTid = tenants.Length == 1 ? tenants[0].Value : null;
     var idp = FirstClaim(user, "idp", "http://schemas.microsoft.com/identity/claims/identityprovider");
@@ -493,7 +496,7 @@ static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user,
     var displayName = FirstClaim(user, "name", ClaimTypes.Name) ?? email ?? oid;
     var roles = ReadRoles(user);
 
-    if (string.IsNullOrWhiteSpace(oid) || string.IsNullOrWhiteSpace(loginTid) || string.IsNullOrWhiteSpace(resolvedTenantId))
+    if (string.IsNullOrWhiteSpace(loginTid) || !Guid.TryParse(resolvedTenantId, out var home))
     {
         return null;
     }
@@ -501,7 +504,8 @@ static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user,
     return new AuthenticatedUserInput
     {
         EntraOid = oid,
-        TenantId = resolvedTenantId,
+        LegacySubject = context.Features.Get<StaffSubject>()?.Value,
+        TenantId = home.ToString(),
         LoginTenantId = loginTid,
         FreshStaffSignIn = staffCallback && StaffMembershipProof.FreshToken(user),
         AccountClaims = user.FindAll("acct").Select(c => c.Value).ToArray(),
@@ -984,7 +988,7 @@ app.MapGet("/api/v1/me", meHandler).RequireAuthorization().OpenToCustomers().Ope
 var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, IIdentityAccessService identityAccessService, CancellationToken cancellationToken) =>
 {
     // Only the web server's OIDC callback marks this request. The browser proxy never forwards this header.
-    var input = BuildAuthenticatedUserInput(context.User, context.Request.Headers["X-STYRIMP-Staff-Callback"] == "1");
+    var input = BuildAuthenticatedUserInput(context, context.Request.Headers["X-STYRIMP-Staff-Callback"] == "1");
     if (input is null)
     {
         app.Logger.LogWarning("Staff access refused: missing identity");

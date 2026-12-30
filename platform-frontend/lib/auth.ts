@@ -43,12 +43,17 @@ function normalizeRoles(roles: unknown): string[] {
   return []
 }
 
-function staffRoles(accessToken: string) {
+function staffIdentity(accessToken: string) {
   const claims = decodeJwtPayload(accessToken)
   const partner = tenantId?.toLowerCase()
   if (!claims || !partner || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(partner) ||
       /^0[-0]+$/.test(partner) || typeof claims.tid !== "string" || claims.tid.toLowerCase() !== partner ||
       (claims.acct !== "0" && claims.acct !== 0)) return null
+
+  const ids = [claims.oid, claims["http://schemas.microsoft.com/identity/claims/objectidentifier"]]
+    .filter(value => value !== undefined)
+  if (ids.length !== 1 || typeof ids[0] !== "string" ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ids[0]) || /^0[-0]+$/.test(ids[0])) return null
 
   // As in StaffMembership.Classify, an outside provider overrides the member claim.
   const providers = [claims.idp, claims["http://schemas.microsoft.com/identity/claims/identityprovider"]]
@@ -63,10 +68,11 @@ function staffRoles(accessToken: string) {
     } catch { return null }
   }
   const roles = normalizeRoles(claims.roles)
-  return hasOnlyKnownRoles(roles) && roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator") ? roles : null
+  return hasOnlyKnownRoles(roles) && roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator")
+    ? { oid: ids[0].toLowerCase(), roles } : null
 }
 
-/** Only wording. Access is decided by staffRoles and again by the API. */
+/** Only wording. Access is decided by staffIdentity and again by the API. */
 function staffRefusal(acct: unknown) {
   if (acct === "1" || acct === 1) return "StaffGuest"
   return acct === "0" || acct === 0 ? "StaffAccess" : "StaffMembership"
@@ -226,7 +232,7 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
       },
       profile(profile: any) {
         return {
-          id: profile.oid ?? profile.sub,
+          id: profile.oid,
           name: profile.name ?? profile.preferred_username ?? null,
           email: profile.preferred_username ?? profile.email ?? null,
           image: null,
@@ -240,7 +246,7 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
     },
     // Say why before Auth.js drops the session. The jwt callback below still refuses the same tokens.
     signIn({ account }) {
-      if (mode === "customer" || !account?.access_token || staffRoles(account.access_token)) return true
+      if (mode === "customer" || !account?.access_token || staffIdentity(account.access_token)) return true
       const code = staffRefusal(decodeJwtPayload(account.access_token)?.acct)
       console.warn(`Staff sign-in refused: ${code}.`)
       return `${staffLogin}?error=${code}`
@@ -251,7 +257,6 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
         const claims = decodeJwtPayload(account.id_token)
         token.idToken = account.id_token
         token.signedInAt = new Date().toISOString()
-        token.oid = typeof claims?.oid === "string" ? claims.oid : typeof claims?.sub === "string" ? claims.sub : undefined
         token.tid = typeof claims?.tid === "string" ? claims.tid : undefined
         token.rawClaims = extractClaimSet(claims)
         token.name = typeof claims?.name === "string" ? claims.name : typeof profile?.name === "string" ? profile.name : token.name
@@ -277,21 +282,21 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
       }
 
       // Check the original access token on old cookies too, before attempting a refresh.
-      const originalRoles = token.accessToken && staffRoles(token.accessToken)
-      if (!originalRoles) return null
+      const original = token.accessToken && staffIdentity(token.accessToken)
+      if (!original) return null
 
       const current = typeof token.accessTokenExpiresAt === "number" &&
         Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token, app)
       if (!current) return null
-      const roles = current === token ? originalRoles : staffRoles(current.accessToken)
-      if (!roles) return null
+      const identity = current === token ? original : staffIdentity(current.accessToken)
+      if (!identity || identity.oid !== original.oid) return null
       // Only a new OIDC login can clear an old customer link. Replaying /signed-in
       // or refreshing a cookie never sends the callback header.
       if (account?.id_token && current === token) {
         const result = await finishSignIn(getPlatformApiUrl(), current.accessToken, fetch, true)
         current.staffSynced = result.state === "ready"
       }
-      return { ...current, roles }
+      return { ...current, ...identity }
     },
     async session({ session, token }: any) {
       if (session.user) {

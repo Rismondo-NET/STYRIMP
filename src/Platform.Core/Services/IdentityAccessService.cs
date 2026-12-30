@@ -63,10 +63,29 @@ namespace Platform.Core.Services
         private async Task<AuthenticatedUserContext> SignInAsync(AuthenticatedUserInput input, CancellationToken cancellationToken)
         {
             await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-            // Lock before checking the old key. An approval waiting on the same row must see the new link.
+            // A missing directory key cannot be row-locked. Serialize adoption and first provision
+            // for this person so the next sign-in sees the committed key, even across API instances.
+            await dbContext.Database.ExecuteSqlAsync(
+                $"SELECT pg_advisory_xact_lock(hashtext({input.TenantId}), hashtext({input.EntraOid}))", cancellationToken);
             var user = await dbContext.Users.FromSql($"""
                 SELECT * FROM users WHERE entra_oid = {input.EntraOid} AND home_tenant_id = {input.TenantId} FOR NO KEY UPDATE
                 """).SingleOrDefaultAsync(cancellationToken);
+            var adopted = false;
+            // A GUID can already be another person's directory key. Never rename such a row.
+            if (user == null && input.LegacySubject is { } subject && !Guid.TryParse(subject, out _))
+            {
+                user = await dbContext.Users.FromSql($"""
+                    SELECT * FROM users WHERE entra_oid = {subject} AND home_tenant_id = {input.TenantId} FOR UPDATE
+                    """).SingleOrDefaultAsync(cancellationToken);
+                if (user != null)
+                {
+                    if (user.CustomerId != null || user.GuestSuspendedAt != null ||
+                        await dbContext.CustomerIdentities.AnyAsync(i => i.UserId == user.Id ||
+                            i.GuestKey == subject && i.GuestHomeTenant == input.TenantId, cancellationToken))
+                        throw Refuse("restricted account", "This account is restricted or linked to customer sign-in. Contact your administrator.");
+                    adopted = true;
+                }
+            }
             await CheckGuestAsync(input, cancellationToken);
             if (user?.CustomerId != null && (user.GuestSuspendedAt != null ||
                 await dbContext.CustomerIdentities.AnyAsync(i => i.UserId == user.Id && (i.GuestKey == null || i.GuestBlocked), cancellationToken)))
@@ -83,8 +102,9 @@ namespace Platform.Core.Services
             var contact = input.ContactEmail is { } claim && !claim.Any(char.IsControl) ? claim.Trim() : null;
             if (contact is { Length: 0 or > 254 }) contact = null;
             var contactChanged = user.ContactEmail != contact;
-            if (isProvisioned || linkChanged || contactChanged || user.DisplayName != input.DisplayName || user.Email != input.Email)
+            if (isProvisioned || adopted || linkChanged || contactChanged || user.DisplayName != input.DisplayName || user.Email != input.Email)
             {
+                if (adopted) user.EntraOid = input.EntraOid;
                 user.DisplayName = input.DisplayName;
                 user.Email = input.Email;
                 user.ContactEmail = contact;
@@ -96,7 +116,7 @@ namespace Platform.Core.Services
                 }
 
                 await auditService.WriteAsync(Guid.Empty, user.Id, isProvisioned ? "user.provisioned" : "user.updated", "User", user.Id, "success",
-                    new { linkChanged, contactChanged }, cancellationToken);
+                    new { linkChanged, contactChanged, directoryKeyAdopted = adopted }, cancellationToken);
             }
 
             await dbContext.SaveChangesAsync(cancellationToken);
@@ -149,7 +169,8 @@ namespace Platform.Core.Services
         private async Task CheckGuestAsync(AuthenticatedUserInput input, CancellationToken token)
         {
             if (await dbContext.CustomerIdentities.AnyAsync(i => i.GuestBlocked &&
-                i.GuestKey == input.EntraOid && i.GuestHomeTenant == input.TenantId, token))
+                i.GuestHomeTenant == input.TenantId && (i.GuestKey == input.EntraOid ||
+                    input.LegacySubject != null && i.GuestKey == input.LegacySubject), token))
                 throw Refuse("blocked account", "Guest sign-in is disabled for this account. Sign in through your organisation.");
         }
 
