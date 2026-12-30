@@ -12,6 +12,7 @@ public readonly record struct SubscriptionDates(DateTimeOffset? TermEnd, bool No
         if (TermEnd == null) return false;
         var days = LocalDate(TermEnd.Value).DayNumber - today.DayNumber;
         if (days < 0 || days > (filter switch { "60" => 60, "90" => 90, _ => 30 })) return false;
+        // These v1 filters group settings only. Neither setting establishes the scheduled action.
         if (filter == "ending") return autoRenew == false;
         if (filter != "renewing") return true;
         // A monthly billing plan can still have an annual commitment.

@@ -292,21 +292,23 @@ public static partial class LicenseRoutes
             {
                 if (!HasPartnerRole(context.GetRequiredResolvedRequestContext().Roles))
                     return Task.FromResult(Results.Json(new { message = "You do not have access to the partner console." }, statusCode: 403));
-                return ReadSeatsAsync(customerId, subscriptionId, context, seats);
+                return ReadSeatsAsync(customerId, subscriptionId, context, seats, staff: true);
             }).RequireAuthorization();
 
-        app.MapGet("/api/v1/customers/{customerId:guid}/licenses/subscriptions/{subscriptionId:guid}/reducible-seats", ReadSeatsAsync)
+        app.MapGet("/api/v1/customers/{customerId:guid}/licenses/subscriptions/{subscriptionId:guid}/reducible-seats",
+            (Guid customerId, Guid subscriptionId, HttpContext context, ReducibleSeatsService seats) =>
+                ReadSeatsAsync(customerId, subscriptionId, context, seats, staff: false))
             .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("licenses");
 
         return app;
     }
 
-    private static async Task<IResult> ReadSeatsAsync(Guid customerId, Guid subscriptionId, HttpContext context, ReducibleSeatsService seats)
+    private static async Task<IResult> ReadSeatsAsync(Guid customerId, Guid subscriptionId, HttpContext context, ReducibleSeatsService seats, bool staff)
     {
         context.Response.Headers.CacheControl = "no-store";
         try
         {
-            return Results.Ok(await seats.ReadAsync(customerId, subscriptionId, context.GetRequiredResolvedRequestContext().CanOpen("azure"), context.RequestAborted));
+            return Results.Ok(await seats.ReadAsync(customerId, subscriptionId, context.GetRequiredResolvedRequestContext().CanOpen("azure"), context.RequestAborted, staff));
         }
         catch (ReducibleSeatsException ex)
         {

@@ -11,8 +11,7 @@ public enum RenewalReminder { DueSoon, LastTermDay, Due, NeedsReview }
 public sealed record RenewalSnapshot(Guid CustomerId, string SubscriptionId, int Seats,
     DateTimeOffset CommitmentStart, DateOnly RenewalDate)
 {
-    /// <param name="cancelling">Automatic renewal off is how a cancellation gets scheduled, so it stays readable then.</param>
-    public static RenewalSnapshot? Read(LicenseSubscription? subscription, bool cancelling = false)
+    public static RenewalSnapshot? Read(LicenseSubscription? subscription)
     {
         if (subscription?.RawPayload == null) return null;
         try
@@ -28,16 +27,15 @@ public sealed record RenewalSnapshot(Guid CustomerId, string SubscriptionId, int
             var start = SubscriptionDates.ReadDate(root, "commitmentStartDate", true)
                 ?? SubscriptionDates.ReadDate(root, "commitmentStartDateTime");
             // PostgreSQL stores microseconds.
-            return Capture(subscription, confirmed, start?.AddTicks(-(start.Value.Ticks % 10)), cancelling);
+            return Capture(subscription, confirmed, start?.AddTicks(-(start.Value.Ticks % 10)));
         }
         catch (JsonException) { return null; }
     }
 
     public static RenewalSnapshot? Capture(LicenseSubscription? subscription, bool confirmedNewCommerce,
-        DateTimeOffset? commitmentStart, bool cancelling = false)
+        DateTimeOffset? commitmentStart)
     {
-        if (!confirmedNewCommerce || subscription is not { Quantity: > 0, AutoRenewEnabled: not null } ||
-            (subscription.AutoRenewEnabled == false && !cancelling) ||
+        if (!confirmedNewCommerce || subscription is not { Quantity: > 0, AutoRenewEnabled: true } ||
             string.IsNullOrWhiteSpace(subscription.PartnerCenterSubscriptionId) ||
             !string.Equals(subscription.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
             LicenseRequestPolicy.IsUsageBased(subscription) ||

@@ -151,11 +151,11 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
   <img alt="Customers page with a list of fictional customers and their services" src="images/customers-light.png">
 </picture>
 
-On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, renewal dates and until when a subscription can be cancelled.
+On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/subscriptions-dark.png">
-  <img alt="Subscriptions with renewal date and cancellation deadline" src="images/subscriptions-light.png">
+  <img alt="Subscriptions with current term and cancellation deadline" src="images/subscriptions-light.png">
 </picture>
 
 ### Compare monthly seats
@@ -266,6 +266,16 @@ the date beside **At renewal**. For a reduction, enter the new total with at lea
 one seat remaining. Choose **Now** for an immediate request. If the date is unavailable,
 sync licenses and check automatic renewal and any open request in **Orders**.
 
+Partner administrators can open an active subscription under **Licenses > Subscriptions**
+to check **End of term** and **Returnable seats**. The list shows the current term and
+auto-renew setting. **Unknown** means you need to check in Partner Center.
+
+For cancellation at renewal, set the end of term to **Cancel** in Partner Center.
+Switching off auto-renew alone can move an eligible subscription to a paid
+[extended service term](https://learn.microsoft.com/partner-center/customers/extended-service-terms).
+Microsoft bills it monthly at about 3% above the monthly rate, or 23% extra when
+there is no monthly plan.
+
 Staff can approve a renewal request in **Orders**. Check the subscription, seat count
 and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.
 Approval alone changes nothing at Microsoft. STYRIMP never carries out the change.
@@ -273,6 +283,22 @@ Approval alone changes nothing at Microsoft. STYRIMP never carries out the chang
 **Cannot be confirmed** means staff should refresh licenses. **Check needed** stays
 visible even if a later sync matches. Check what is already scheduled before rejecting
 or withdrawing the request, or add a note describing the schedule when completing it.
+
+### Check a completed license change
+
+In **Orders**, choose **Completed** and open the request. Staff see the **Partner Center check**
+for changes to existing license subscriptions. STYRIMP checks the next successful sync
+and reads the scheduled action for changes at renewal.
+
+- **Confirmed by Partner Center** means the reported change matched the request.
+  The customer sees **Confirmed by Microsoft**.
+- **Not visible yet** means the change has not been confirmed. If the sync is out of date,
+  refresh licenses. Check Partner Center before making another change.
+- **Differs** appears in Overview when a check still disagrees after 26 hours or when
+  auto-renew is off without an explicit cancellation. Compare the observed value with
+  the request in Orders and check the subscription in Partner Center.
+- **Cannot be checked** can appear on older requests with no recorded seat total.
+  Check the change manually.
 
 ### Request Microsoft 365 changes
 

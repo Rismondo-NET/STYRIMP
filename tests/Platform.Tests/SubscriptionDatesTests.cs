@@ -66,6 +66,7 @@ public sealed class SubscriptionDatesTests
     }
 
     [Theory]
+    [InlineData("2027-12-31T23:59:59Z", 12, 31)]
     [InlineData("2027-01-30T22:59:59Z", 1, 30)]
     [InlineData("2027-01-30T23:59:59Z", 1, 30)]
     [InlineData("2027-06-30T00:00:00Z", 6, 30)]

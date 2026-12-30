@@ -52,6 +52,25 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
         lock (gate) if (until > pausedUntil) pausedUntil = until;
     }
 
+    // A verification pass has a fixed read budget. A shared pause ends the pass instead of sleeping or retrying.
+    public async Task<SubscriptionDetails?> ReadForVerificationAsync(Guid customerId, IPartnerCenterAdapter adapter,
+        string tenant, Guid subscriptionId, CancellationToken token)
+    {
+        current.Value = new Run(customerId, false, new(TimeSpan.Zero), null);
+        try
+        {
+            await BeforeRequestAsync(token);
+            return await adapter.GetSubscriptionDetailsAsync(tenant, subscriptionId, token);
+        }
+        catch (InventoryStoppedException stopped) when (stopped.Disabled) { return null; }
+        catch (InventoryStoppedException) { throw new PartnerCenterApiException("Partner Center is busy.", null, HttpStatusCode.TooManyRequests); }
+        catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            Pause(ex.RetryAfter, true);
+            throw;
+        }
+    }
+
     internal static bool IsAutomatic => current.Value != null;
 
     /// <summary>Whether a retry may sleep this long. Otherwise the read ends and reports the waiting time.</summary>

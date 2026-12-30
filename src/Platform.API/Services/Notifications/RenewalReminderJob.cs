@@ -18,7 +18,7 @@ internal sealed class RenewalReminderJob(PlatformDbContext db, IAuditService aud
             await using var tx = await db.Database.BeginTransactionAsync(token);
             var customer = await db.Customers.FromSql($"SELECT * FROM customers WHERE id = {key.CustomerId} FOR SHARE")
                 .AsNoTracking().SingleOrDefaultAsync(token);
-            if (customer?.Status != "active") continue;
+            if (customer?.Status != "active" || !customer.AllowedModules.Contains("licenses") || !customer.LicensesSyncEnabled) continue;
             var action = await db.LicenseCommerceActions.FromSql($"""
                 SELECT * FROM license_commerce_actions WHERE id = {key.Id} AND customer_id = {key.CustomerId}
                 AND status IN ('renewal_pending','renewal_approved') FOR UPDATE

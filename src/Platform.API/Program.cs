@@ -182,6 +182,7 @@ builder.Services.AddSingleton(new NotificationMail(new SmtpPasswordStore(builder
 builder.Services.AddSingleton<INotificationSender, SmtpNotificationSender>();
 builder.Services.AddScoped<NotificationJob>();
 builder.Services.AddScoped<RenewalReminderJob>();
+builder.Services.AddScoped<LicenseVerificationJob>();
 builder.Services.AddScoped<DatabaseVersionCheck>();
 builder.Services.AddSingleton(new WebhookStore(builder.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]));
 builder.Services.AddHttpClient("Webhooks", client => client.Timeout = TimeSpan.FromSeconds(10))
@@ -269,6 +270,8 @@ if (hangfireServerEnabled)
     recurringJobs.AddOrUpdate<AzureCostJob>("azure-cost-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<PartnerInvoiceJob>("partner-invoice-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
+    recurringJobs.AddOrUpdate<LicenseVerificationJob>("license-request-verification",
+        job => job.RunAsync(CancellationToken.None), Cron.Hourly(45), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
     recurringJobs.AddOrUpdate<RenewalReminderJob>("license-renewal-reminders",
         job => job.RunAsync(CancellationToken.None), Cron.Hourly());
     recurringJobs.AddOrUpdate<NotificationJob>("customer-request-notifications",

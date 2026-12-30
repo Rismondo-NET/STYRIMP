@@ -174,8 +174,15 @@ public class LicenseCatalogTermSummary
     public string? Description { get; init; }
 }
 
+public sealed record LicenseVerification(string State, DateTimeOffset? ReadAt = null, string? Observed = null,
+    string? Reason = null, long? ExpectedTotal = null, bool WaitingForSync = false);
+
 public class LicenseCommerceActionSummary
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LicenseVerification? Verification { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ConfirmedByMicrosoft { get; init; }
     public RenewalSummary? Renewal { get; init; }
     public bool? OfferChecked { get; init; }
     public Guid Id { get; init; }

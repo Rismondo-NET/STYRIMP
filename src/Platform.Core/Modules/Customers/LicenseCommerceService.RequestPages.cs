@@ -105,7 +105,7 @@ public sealed partial class LicenseCommerceService
                           where customer.Status == "active" && ids.Contains(action.Id)
                           select new
                           {
-                              action, customer.Name,
+                              action, customer.Name, customer.LicensesLastSyncSuccessAt,
                               title = dbContext.LicenseSubscriptions.Where(s => s.CustomerId == action.CustomerId &&
                                   s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId).Select(s => s.FriendlyName).FirstOrDefault(),
                               creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
@@ -114,7 +114,7 @@ public sealed partial class LicenseCommerceService
         var unconfirmed = await UnconfirmedAsync(rows.Select(r => r.action), token);
         return rows.ToDictionary(r => r.action.Id, r =>
         {
-            var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title, !unconfirmed.Contains(r.action.Id));
+            var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title, !unconfirmed.Contains(r.action.Id), r.LicensesLastSyncSuccessAt);
             item.CustomerName = r.Name;
             return (LicenseCommerceActionSummary)item;
         });

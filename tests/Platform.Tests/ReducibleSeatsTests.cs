@@ -56,6 +56,32 @@ public sealed class ReducibleSeatsTests(DatabaseFactory host) : IClassFixture<Da
     }
 
     [Fact]
+    public async Task Only_the_admin_route_projects_term_details_even_when_seat_data_is_missing_and_cached()
+    {
+        var a = await host.AddCustomerAsync("Customer.Admin");
+        var b = await host.AddCustomerAsync("Customer.LicenseManager");
+        var staff = await host.AddPartnerAsync();
+        var row = await AddAsync(a.Customer);
+        var calls = 0;
+        host.PartnerCenter.SubscriptionDetailsById[(a.Customer.PartnerCenterId, Guid.Parse(row.PartnerCenterSubscriptionId))] = () =>
+        {
+            calls++;
+            return new(null, new("extended"));
+        };
+        var admin = PathFor(a.Customer, row.Id, true);
+        var own = PathFor(a.Customer, row.Id);
+        Assert.Equal(HttpStatusCode.Forbidden, (await a.Client.GetAsync(admin, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.Client.GetAsync(admin, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await staff.GetAsync(PathFor(b.Customer, row.Id, true), Token)).StatusCode);
+        Assert.DoesNotContain("endOfTerm", await a.Client.GetStringAsync(own, Token));
+        var result = await staff.GetFromJsonAsync<ReducibleSeats>(admin, Token);
+        Assert.Equal("extended", result!.EndOfTerm!.State);
+        Assert.False(result.Reported);
+        Assert.DoesNotContain("endOfTerm", await a.Client.GetStringAsync(own, Token));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task Windows_are_sorted_expired_seats_removed_and_cache_invalidated_by_sync()
     {
         var a = await host.AddCustomerAsync("Customer.Viewer");
@@ -88,6 +114,7 @@ public sealed class ReducibleSeatsTests(DatabaseFactory host) : IClassFixture<Da
 
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests, HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.Conflict, HttpStatusCode.Conflict)]
     [InlineData(HttpStatusCode.NotFound, HttpStatusCode.NotFound)]
     [InlineData(HttpStatusCode.Unauthorized, HttpStatusCode.BadGateway)]
     public async Task Errors_are_safe_and_not_cached(HttpStatusCode status, HttpStatusCode expected)

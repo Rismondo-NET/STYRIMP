@@ -4,6 +4,7 @@ import { SeatReader, type SeatAnswer, type SeatReport } from "@/lib/reducible-se
 async function readSeats(path: string, id: string, signal: AbortSignal): Promise<SeatAnswer> {
   try {
     const response = await fetch(path, { signal, cache: "no-store" })
+    if (response.status === 409) return { report: { reported: false, total: null, windows: [], renewalInProgress: true } }
     if (!response.ok) return { report: null, retryAfter: response.headers.get("retry-after") }
     const data = await response.json()
     return { report: data?.subscriptionId === id && Array.isArray(data.windows) ? data : null }
