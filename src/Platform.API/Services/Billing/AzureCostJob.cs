@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
@@ -72,7 +73,8 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 await Period(op, currency, generation, deadline, token);
             }
             catch (SyncProblem ex) when (ex.Code == "off") { return; }
-            catch (Exception ex) when (!token.IsCancellationRequested)
+            // The job lock belongs to the connection. Without it another run may already work, so the next one continues.
+            catch (Exception ex) when (!token.IsCancellationRequested && db.Database.GetDbConnection().State == ConnectionState.Open)
             {
                 var problem = ex as SyncProblem ?? new SyncProblem(ex switch
                 {
@@ -111,7 +113,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         now = DateTimeOffset.UtcNow;
         var pending = await db.Set<AzureCostOperation>().Where(x => !x.Completed).ToListAsync(token);
         // Show what needs an administrator before what passes by itself.
-        var issue = pending.Where(x => x.Problem != null).OrderBy(x => x.Problem is "permission" or "signin" ? 0 : 1).ThenBy(x => x.Period).FirstOrDefault()?.Problem;
+        var issue = pending.Where(x => x.Problem != null).OrderBy(x => AzureSyncReason.Code(x.Problem!) is "permission" or "signin" ? 0 : 1).ThenBy(x => x.Period).FirstOrDefault()?.Problem;
         if (issue != null)
         {
             var (_, reason, message) = AzureSyncReason.Describe(issue);
@@ -160,15 +162,9 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 {
                     if (result.Manifest is { } manifest) await client.Download(manifest, parts, token);
                     await client.CheckEnabled();
-                    await new AzureCostImport(db).Publish(parts, op.Period, currency, generation, token);
+                    await new AzureCostImport(db).Publish(parts, op.Period, currency, generation, token, op);
                 }
                 finally { foreach (var part in parts) await part.DisposeAsync(); }
-                op.Completed = true;
-                op.OperationId = null;
-                op.PollAt = op.RetryAt = op.StartedAt = null;
-                op.FailureCount = 0;
-                op.Problem = null;
-                await Save(op, generation, token);
                 return;
             }
             op.OperationId = result.Id;

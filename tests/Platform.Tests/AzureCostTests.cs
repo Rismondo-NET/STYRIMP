@@ -632,6 +632,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("no link", "invalid", "manifest", "manifest-link")]
     [InlineData("foreign link", "invalid", "manifest", "manifest-link")]
     [InlineData("climbing link", "invalid", "manifest", "manifest-link")]
+    [InlineData("dotted link", "invalid", "manifest", "manifest-link")]
     [InlineData("stub", "invalid", "manifest", "manifest-answer")]
     [InlineData("no tenant", "invalid", "manifest", "manifest-answer")]
     [InlineData("tenant", "invalid", "manifest", "manifest-tenant")]
@@ -650,6 +651,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             "no link" => Done("resourceLocation", null),
             "foreign link" => Done("resourceLocation", "https://example.org/v1.0/reports/partners/billing/manifests/marker"),
             "climbing link" => Done(navigation, Root + "manifests/../../../../users/marker"),
+            "dotted link" => Done(navigation, Root + "operations/../manifests/marker"),
             "stub" => Done("resourceLocation", new { id = "marker" }),
             "no tenant" => Done("resourceLocation", Files(tenant: "marker")),
             "tenant" => Done("resourceLocation", Files(tenant: Guid.NewGuid())),
@@ -711,6 +713,84 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.DoesNotContain("marker", status.GetRawText());
         Assert.DoesNotContain(host.Logs, x => x.Contains("marker"));
         Assert.Equal(before, await host.UseDatabaseAsync(db => db.AzureCostSnapshots.CountAsync()));
+    }
+
+    private sealed class Broken : HttpContent
+    {
+        private sealed class Cut : MemoryStream
+        {
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) => throw new IOException("marker");
+        }
+        protected override Task<Stream> CreateContentReadStreamAsync() => Task.FromResult<Stream>(new Cut());
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => throw new IOException("marker");
+        protected override bool TryComputeLength(out long length) { length = 100; return true; }
+    }
+
+    [Theory]
+    [InlineData("manifest", 403, "permission", "manifest", "manifest-refused", false)]
+    [InlineData("manifest", 410, "expired", "manifest", "manifest-expired", false)]
+    [InlineData("file", 403, "expired", "download", "download-refused", false)]
+    [InlineData("file", 503, "temporary", "download", "download-interrupted", true)]
+    [InlineData("file", 200, "temporary", "download", "download-interrupted", true)]
+    public async Task Refused_steps_keep_their_retry_rule_and_name_the_right_stage(string step, int code, string problem, string stage, string reason, bool keeps)
+    {
+        var admin = await Start();
+        using var fake = new Fake(request => Task.FromResult(request.Method == HttpMethod.Post ? Accepted("test")
+            : request.RequestUri!.AbsolutePath.Contains("/operations/") ? Json(step == "manifest"
+                ? new { status = "succeeded", resourceLocation = (object)(Root + "manifests/list") } : new { status = "succeeded", resourceLocation = Files() })
+            : new HttpResponseMessage((HttpStatusCode)code) { Content = code == 200 ? new Broken() : new StringContent("marker") }));
+        await Run(fake);
+        var status = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal(problem, status.GetProperty("problem").GetString());
+        Assert.All(status.GetProperty("failedPeriods").EnumerateArray(), x => Assert.Equal((stage, reason),
+            (x.GetProperty("stage").GetString(), x.GetProperty("reason").GetString())));
+        Assert.Equal(keeps, await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AllAsync(x => x.OperationId == "test")));
+        Assert.DoesNotContain("marker", status.GetRawText());
+    }
+
+    [Fact]
+    public async Task Lost_database_connection_ends_the_run_and_the_next_one_continues()
+    {
+        var admin = await Start();
+        var cut = true;
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Post) return Accepted("test");
+            if (cut)
+            {
+                cut = false;
+                await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync(
+                    "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 751403892 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"));
+            }
+            return Json(new { status = "succeeded", resourceLocation = new { dataFormat = "compressedJSON", partnerTenantId = partner, rootDirectory = "", blobCount = 0, blobs = Array.Empty<object>() } });
+        });
+        await Assert.ThrowsAnyAsync<Exception>(() => Run(fake));
+        Assert.Equal("test", await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().Where(x => x.Period == "current").Select(x => x.OperationId).SingleAsync()));
+        await Due();
+        await Run(fake);
+        Assert.Equal("ok", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Data_and_completion_are_saved_together()
+    {
+        await Start();
+        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var generation = await db.Set<AzureCostSync>().Select(x => x.Generation).SingleAsync();
+            var op = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == "current");
+            op.OperationId = "test";
+            await db.SaveChangesAsync(Token);
+            using var part = new MemoryStream(Zip(Documented(tenant, 2070, 9)));
+            await new AzureCostImport(db).Publish([part], "current", "EUR", generation, Token, op);
+            db.ChangeTracker.Clear();
+            var saved = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == "current");
+            Assert.True(saved.Completed);
+            Assert.Null(saved.OperationId);
+            Assert.True(await db.AzureCostSnapshots.AnyAsync(x => x.Month == new DateOnly(2070, 9, 1)));
+            return true;
+        });
     }
 
     [Fact]

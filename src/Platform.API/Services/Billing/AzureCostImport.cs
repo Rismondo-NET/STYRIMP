@@ -109,7 +109,8 @@ internal sealed class AzureCostImport(PlatformDbContext db)
         snapshot.UnmatchedCustomers = unknown.Count;
     }
 
-    internal async Task Publish(IEnumerable<Stream> parts, string period, string currency, int generation, CancellationToken token)
+    internal async Task Publish(IEnumerable<Stream> parts, string period, string currency, int generation, CancellationToken token,
+        AzureCostOperation? operation = null)
     {
         var snapshot = new AzureCostSnapshot { Currency = currency };
         var customers = await db.Customers.Select(x => new { x.Id, x.TenantId }).ToListAsync(token);
@@ -147,6 +148,14 @@ internal sealed class AzureCostImport(PlatformDbContext db)
                 SELECT {snapshot.Id}, customer_id, subscription_id, day, service, max(name), sum(amount::numeric)
                 FROM usage_batch GROUP BY customer_id, subscription_id, day, service
                 """, token);
+        }
+        // Saved with the data, so a reported failure never hides a snapshot that was replaced.
+        if (operation != null)
+        {
+            operation.Completed = true;
+            operation.OperationId = operation.Problem = null;
+            operation.PollAt = operation.RetryAt = operation.StartedAt = null;
+            operation.FailureCount = 0;
         }
         await db.SaveChangesAsync(token);
         await tx.CommitAsync(token);

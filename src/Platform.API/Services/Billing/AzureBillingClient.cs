@@ -110,8 +110,8 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         await CheckEnabled();
         using var manifest = await http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, token);
         if ((int)manifest.StatusCode is 401 or 403) cache.Remove(bearer);
-        if ((int)manifest.StatusCode is 401 or 403) throw new SyncProblem("permission", IntegrationGraphToken.Retry(manifest));
-        if ((int)manifest.StatusCode is 404 or 410) throw new SyncProblem("expired", IntegrationGraphToken.Retry(manifest));
+        if ((int)manifest.StatusCode is 401 or 403) throw new SyncProblem("permission", IntegrationGraphToken.Retry(manifest), reason: "manifest-refused");
+        if ((int)manifest.StatusCode is 404 or 410) throw new SyncProblem("expired", IntegrationGraphToken.Retry(manifest), reason: "manifest-expired");
         if (!manifest.IsSuccessStatusCode) throw new SyncProblem("temporary", IntegrationGraphToken.Retry(manifest));
         return (null, await Read("manifest-answer", () => Json(manifest, token)), null);
     }
@@ -119,11 +119,8 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     // OData allows relative links and keys in parentheses. The token only ever goes to the manifest address built here.
     private static string ManifestAddress(string link)
     {
-        const string manifests = Root + "manifests";
-        if (!Uri.TryCreate(new Uri("https://graph.microsoft.com/v1.0/"), link, out var target) || target.UserInfo != "" ||
-            !target.AbsoluteUri.StartsWith(manifests, StringComparison.Ordinal)) throw Invalid("manifest-link");
-        var id = Regex.Match(target.AbsoluteUri[manifests.Length..], @"\A(?:/([A-Za-z0-9_-]{1,200})|\('([A-Za-z0-9_-]{1,200})'\))\z");
-        return id.Success ? manifests + "/" + id.Groups[1].Value + id.Groups[2].Value : throw Invalid("manifest-link");
+        var id = Regex.Match(link, @"\A(?:https://graph\.microsoft\.com/v1\.0/|/v1\.0/)?reports/partners/billing/manifests(?:/([A-Za-z0-9_-]{1,200})|\('([A-Za-z0-9_-]{1,200})'\))\z");
+        return id.Success ? Root + "manifests/" + id.Groups[1].Value + id.Groups[2].Value : throw Invalid("manifest-link");
     }
 
     private static (List<string> Names, Uri? Root, string Sas) Files(JsonElement manifest, Guid tenant)
@@ -162,7 +159,9 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             await CheckEnabled();
             using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new SyncProblem((int)response.StatusCode is 403 or 410 ? "expired" : "temporary", IntegrationGraphToken.Retry(response));
+                throw (int)response.StatusCode is 403 or 410
+                    ? new SyncProblem("expired", IntegrationGraphToken.Retry(response), reason: "download-refused")
+                    : new SyncProblem("temporary", IntegrationGraphToken.Retry(response), reason: "download-interrupted");
             if (response.Content.Headers.ContentLength is not long length || length is < 18 or > PriceListReader.MaxFile ||
                 (total += length) > 512L * 1024 * 1024) throw Invalid("file-size");
             var options = new FileStreamOptions
@@ -177,8 +176,13 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             timeout.CancelAfter(TimeSpan.FromMinutes(3));
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             var buffer = new byte[65536];
-            while (await stream.ReadAsync(buffer, timeout.Token) is var n && n > 0)
+            while (true)
             {
+                int n;
+                try { n = await stream.ReadAsync(buffer, timeout.Token); }
+                // A broken transfer, not a full disk.
+                catch (IOException) { throw new SyncProblem("temporary", reason: "download-interrupted"); }
+                if (n == 0) break;
                 if (part.Position + n > length) throw Invalid("file-size");
                 await part.WriteAsync(buffer.AsMemory(0, n), timeout.Token);
             }

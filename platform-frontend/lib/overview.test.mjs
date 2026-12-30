@@ -305,6 +305,7 @@ test("a paused license sync raises no alert that nobody can clear, in the bell a
     assert.equal(bell({ ...change, syncPaused: false }).length, 1)
     assert.equal(bell(change).length, 1, "an older API keeps its alerts")
     assert.deepEqual(bell({ ...change, syncPaused: true }), [])
+    assert.deepEqual(alerts(storedAttention({ ...data, readAt, customers: [{ ...storedRow, status: "suspended", licenses: { ...storedRow.licenses, ...change } }] }, scope).items), [])
     assert.equal(page({ licenseSync })[0].text, bell({ ...change, syncPaused: false })[0].text)
     assert.deepEqual(page({ licenseSync, licensesEnabled: false }), [])
     assert.deepEqual(page({ licenseSync, customerStatus: "suspended" }), [])

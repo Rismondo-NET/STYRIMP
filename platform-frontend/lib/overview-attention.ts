@@ -54,7 +54,8 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     items.push({ id, text, href, action, state, ...(transient && { transient }) })
   const time = (value?: string | null) => value ? Date.parse(value) : ""
 
-  if (customerStatus && status(customerStatus) !== "active")
+  const inactive = Boolean(customerStatus) && status(customerStatus) !== "active"
+  if (inactive)
     issue(`status:${status(customerStatus)}`, `This customer is ${status(customerStatus).replaceAll("_", " ")}. Its users cannot sign in.`,
       partnerAdmin ? links.customer : links.overview, partnerAdmin ? "Review customer" : "Open Overview")
   if (moduleError) issue("access", "Module access could not be loaded. Check access again on Overview.", links.overview, "Open Overview", "error", true)
@@ -86,7 +87,7 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     const failed = ["failed", "error"].includes(status(licenses.licensesLastSyncStatus))
     const off = licenses.licensesSyncEnabled === false && licenses.hasSubscriptions
     const from = licensesLastSyncSuccessAt ? `Licenses were last synced on ${overviewDate(licensesLastSyncSuccessAt)}.` : "Licenses have never been synced."
-    if (!licenses.syncPaused && (failed || off || staleSync(licenses, readAt))) {
+    if (!licenses.syncPaused && !inactive && (failed || off || staleSync(licenses, readAt))) {
       const cause = !partnerAdmin ? " The figures can be out of date." : failed ? " The latest attempt failed." : off ? " The automatic sync is turned off." : " No automatic sync has succeeded since. Sync now, or check background jobs in Settings."
       issue(`sync:${failed ? "failed" : off ? "off" : "old"}:${licensesLastSyncSuccessAt ?? ""}`, from + cause, partnerAdmin ? `${links.customer}#sync` : links.subscriptions,
         partnerAdmin ? "Open license sync" : "Open subscriptions", failed ? "error" : "attention")
