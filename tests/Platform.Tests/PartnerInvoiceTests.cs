@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Platform.API.Services.Billing;
 using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
@@ -12,7 +14,7 @@ using Platform.Core.Services;
 
 namespace Platform.Tests;
 
-public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+public sealed partial class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
 {
     private const string Root = "/api/v1/admin/billing/partner-invoices";
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -91,11 +93,12 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(Root + "/sync/run", new { revision = 0 }, Token)).StatusCode);
     }
 
-    private sealed class Fake(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler, IRuntimeClientSecrets
+    private sealed class Fake(Func<HttpRequestMessage, Task<HttpResponseMessage>> send, bool malformedSignIn = false) : HttpMessageHandler, IRuntimeClientSecrets
     {
         public CurrentClientSecret GetCurrent(string key) => new("fake", Guid.Empty, "00000000-0000-0000-0000-000000000002");
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
-            request.RequestUri!.Host == "login.microsoftonline.com" ? Task.FromResult(Json(new { access_token = "fake", expires_in = 3600 })) : send(request);
+            request.RequestUri!.Host == "login.microsoftonline.com" ? Task.FromResult(malformedSignIn
+                ? Json(new { access_token = new { value = "discard-marker" } }) : Json(new { access_token = "fake", expires_in = 3600 })) : send(request);
     }
     private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
 
@@ -105,7 +108,9 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         using var cache = new PartnerCenterTokenCache();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build();
-        await new PartnerInvoiceJob(db, new(http, config, fake, cache), new(() => adapter), config, new AuditService(db)).RunAsync(Token);
+        using var logging = LoggerFactory.Create(x => x.AddProvider(new QueueLoggerProvider(host.Logs)));
+        await new PartnerInvoiceJob(db, new(http, config, fake, cache), new(() => adapter), config, new AuditService(db),
+            logging.CreateLogger<PartnerInvoiceJob>()).RunAsync(Token);
         return true;
     });
 
@@ -172,7 +177,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
             var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             Assert.True(downloads > 0);
             Assert.Empty(sync.FailedInvoices);
-            Assert.Equal(connected ? null : "temporary", sync.Problem);
+            Assert.Equal(connected ? null : "temporary:download-interrupted", sync.Problem);
             Assert.Equal(connected, await db.Set<PartnerInvoice>().AnyAsync(x => x.InvoiceNumber == "TEST1" && x.Complete, Token));
             await db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == "TEST1").ExecuteDeleteAsync(Token);
             sync.Enabled = false;
@@ -241,13 +246,22 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         Assert.Equal(2, posts);
         await Due();
         await Run(fake, adapter);
+        var admin = await host.AddPartnerAsync();
+        var failed = await admin.GetFromJsonAsync<JsonElement>(Root + "/sync", Token);
+        Assert.Equal("no-files", failed.GetProperty("reason").GetString());
+        await Due();
+        await Run(fake, adapter);
+        var checkedList = await admin.GetFromJsonAsync<JsonElement>(Root + "/sync", Token);
+        Assert.Equal("incomplete", checkedList.GetProperty("problem").GetString());
+        Assert.Equal("no-files", checkedList.GetProperty("reason").GetString());
+        Assert.Equal(2, posts);
         await host.UseDatabaseAsync(async db =>
         {
             var state = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             Assert.Equal("G000024131", Assert.Single(state.FailedInvoices));
             state.LastMaintenance = day;
             await db.SaveChangesAsync(Token);
-            await new PartnerInvoiceJob(db, null!, null!, null!, new AuditService(db)).Retain(DateTimeOffset.UtcNow, Token);
+            await new PartnerInvoiceJob(db, null!, null!, null!, new AuditService(db), NullLogger<PartnerInvoiceJob>.Instance).Retain(DateTimeOffset.UtcNow, Token);
             Assert.Empty(state.FailedInvoices);
             var prior = await db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == "G000024131", Token);
             Assert.False(prior.Complete);
@@ -376,7 +390,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         await host.UseDatabaseAsync(async db =>
         {
             var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
-            Assert.Equal("invalid", sync.Problem);
+            Assert.Equal("invalid:manifest-storage-lookalike", sync.Problem);
             Assert.Equal("REFUSED1", Assert.Single(sync.FailedInvoices));
             var details = await db.AuditEvents.Where(x => x.Action == "billing.partner_invoice.failed").Select(x => x.Detail!).ToListAsync(Token);
             Assert.Contains(details, x => JsonDocument.Parse(x).RootElement.GetProperty("reason").GetString() == "manifest-storage-lookalike");
@@ -471,7 +485,8 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
             var corrected = Zip(Row(tenant).Replace("EUR", "USD"));
             void Request(decimal? listed) => (sync.InvoiceNumber, sync.InvoiceDate, sync.Currency, sync.ExpectedTotal) = ("TEST1", issued, "USD", listed);
             Request(8.37m);
-            await Assert.ThrowsAnyAsync<Exception>(() => importer.Publish([new MemoryStream(corrected)], partner, sync, Token));
+            Assert.Equal("replacement", (await Assert.ThrowsAsync<SyncProblem>(() =>
+                importer.Publish([new MemoryStream(corrected)], partner, sync, Token))).Reason);
             await db.Set<PartnerInvoice>().ExecuteUpdateAsync(set => set.SetProperty(i => i.Complete, false).SetProperty(i => i.MatchedAmount, (string?)null), Token);
             db.ChangeTracker.Clear();
             sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
@@ -625,7 +640,7 @@ public sealed class PartnerInvoiceMigrationTests(DatabaseFactory host) : IClassF
                 db.Add(new PartnerInvoiceLine { InvoiceNumber = number, LineNumber = 1, TenantId = Guid.Parse(customer.TenantId) });
             }
             await db.SaveChangesAsync(token);
-            var job = new PartnerInvoiceJob(db, null!, null!, null!, new AuditService(db));
+            var job = new PartnerInvoiceJob(db, null!, null!, null!, new AuditService(db), NullLogger<PartnerInvoiceJob>.Instance);
             await job.Retain(DateTimeOffset.UtcNow.AddYears(5), token);
             Assert.Equal(2, await db.Set<PartnerInvoice>().CountAsync(token));
             await job.RunAsync(token);

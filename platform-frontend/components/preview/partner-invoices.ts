@@ -117,16 +117,23 @@ export function unusualFixture(month: string, state?: string): UnusualReport {
 }
 
 export function syncFixture(state?: string): InvoiceSync {
-  const failed = state === "failed" || state === "permission"
+  const mismatch = state === "mismatch"
+  const failed = state === "failed" || state === "permission" || mismatch
   const enabled = state !== "off"
   const none = state === "off" || state === "first"
   return {
-    enabled, revision: 4, problem: state === "permission" ? "permission" : state === "failed" ? "list" : null,
+    enabled, revision: 4, problem: mismatch ? "invalid" : state === "permission" ? "permission" : state === "failed" ? "list" : null,
     state: !enabled ? "off" : failed ? "failed" : state === "first" ? "never" : state === "waiting" ? "waiting" : state === "running" ? "running" : "ok",
-    message: state === "permission" ? "Check the integration app and billing permission, then try again."
+    ...(mismatch && {
+      stage: "invoice", reason: "invoice-total.small.several",
+      nextStep: "Check the reconciliation file in Partner Center. If the problem persists, send the support line.",
+      diagnostic: "STYRIMP partner-invoice stage=invoice code=invalid:invoice-total.small.several",
+    }),
+    message: mismatch ? "Neither the total nor the subtotal matches Microsoft’s listed amount. The closer sum differs by up to 0.05 in the invoice currency (several lines)."
+      : state === "permission" ? "Check the integration app and billing permission, then try again."
       : state === "failed" ? "The invoice list could not be read. Try again or enter an invoice number and date." : null,
     lastAttemptAt: none ? null : failed ? "2026-12-29T03:08:00Z" : "2026-12-30T03:08:00Z",
-    lastSuccessAt: none || state === "permission" ? null : "2026-12-30T03:08:00Z",
+    lastSuccessAt: none || mismatch || state === "permission" ? null : "2026-12-30T03:08:00Z",
     nextAttemptAt: !enabled ? null : failed ? "2026-12-31T03:00:00Z" : "2026-12-31T03:00:00Z",
     pollAt: state === "waiting" ? "2099-01-01T00:00:00Z" : null, invoiceNumber: state === "running" ? "INV-FIC-202612A" : null,
   }
@@ -135,7 +142,7 @@ export function syncFixture(state?: string): InvoiceSync {
 /** The data of one fictional view. `state` and the address of the view choose what the fixtures show. */
 export function previewView(query: InvoiceQuery & { state?: string }): PartnerInvoiceView {
   const kept = typeof query.customerId === "string" && query.customerId ? new URLSearchParams({ customerId: query.customerId }).toString() : ""
-  const empty = query.state === "off" || query.state === "first" || query.state === "failed" || query.state === "permission"
+  const empty = query.state === "off" || query.state === "first" || query.state === "failed" || query.state === "permission" || query.state === "mismatch"
   const list = empty ? [] : invoiceList
   const comparisons = Object.fromEntries(invoiceList.map(invoice => [invoice.invoiceNumber, invoice.invoiceNumber === sampleNumber ? sampleComparison
     : { ...sampleComparison, invoiceNumber: invoice.invoiceNumber, currency: invoice.currency, result: invoice.complete ? "match" as const : "cannotCheck" as const, customers: [] }]))
