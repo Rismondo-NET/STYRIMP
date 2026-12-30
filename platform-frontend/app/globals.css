@@ -1639,6 +1639,7 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 }
 
 /* Platform updates */
+.autopilot-workspace-tabs.link-tabs[aria-label="Billing"] { flex-wrap: wrap; row-gap: 0; justify-content: flex-start; overflow: visible; }
 .autopilot-workspace-tabs.link-tabs a { display: flex; align-items: center; min-height: 44px; padding: 0 3px; border-bottom: 3px solid transparent; color: var(--muted-foreground); text-decoration: none; }
 .autopilot-workspace-tabs.link-tabs a[aria-current] { border-color: var(--primary); color: var(--foreground); font-weight: var(--weight-semibold); }
 .autopilot-workspace-tabs.link-tabs a:hover { color: var(--primary-strong); }

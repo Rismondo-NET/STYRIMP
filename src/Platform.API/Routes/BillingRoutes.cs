@@ -78,6 +78,8 @@ public static class BillingRoutes
             if (customer == null) return Error(404, "This customer is unavailable. Choose another customer.");
             return Results.Ok(CustomerPrice(customer, await db.BillingSettings.AsNoTracking().SingleAsync(token)));
         });
+        admin.MapGet("/recurring-sales", async (EstimateService estimates, CancellationToken token) =>
+            Results.Ok(await estimates.RecurringSalesAsync(token)));
         admin.MapGet("/customers/{customerId:guid}/estimate", async (Guid customerId, EstimateService estimates, CancellationToken token) =>
             Results.Ok(await estimates.EstimateAsync(customerId, token)));
         admin.MapGet("/customers/{customerId:guid}/estimate-options", async (Guid customerId, string? quantity, string? search,
