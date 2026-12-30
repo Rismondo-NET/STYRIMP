@@ -12,6 +12,7 @@ internal static class StaffCutover
         "MSP and Partner Center must use the same partner directory. If you changed the MSP app, follow docs/APP-MSP.md " +
         "and run compose up -d --no-deps web api on the installed version first. Add acct to MSP access tokens, " +
         "sign out and sign in as a Partner.Admin member. Retry within seven days.";
+    private static readonly Version CutoverVersion = new(0, 4, 21);
     private const string Marker = "staff_membership.cutover";
 
     internal static async Task<bool> StartAsync(PlatformDbContext db, IAuditService audit,
@@ -48,7 +49,7 @@ internal static class StaffCutover
     }
 
     private static bool Installed(string? version) =>
-        Version.TryParse(version?.Split('-')[0], out var installed) && installed >= new Version(0, 4, 20);
+        Version.TryParse(version?.Split('-')[0], out var installed) && installed >= CutoverVersion;
 
     // Permission to start an already strict database is independent of permission to upgrade.
     // A recovery can change the activation before anyone signs in. Never copy old proof to it.

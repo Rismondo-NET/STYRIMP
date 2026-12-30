@@ -40,7 +40,7 @@ public sealed class MspRestartTests : IAsyncLifetime
     private ClientSecretRotationService Service(PlatformDbContext db, IClientSecretRotationAudit? audit = null) =>
         new(files.Store, files.Validator, audit ?? new ClientSecretRotationAudit(new AuditService(db), db), new MspChecks(), clock);
 
-    private Task<bool> Start(string version = "0.4.20", bool restore = false, TextWriter? warnings = null) => host.UseDatabaseAsync(async db =>
+    private Task<bool> Start(string version = "0.4.21", bool restore = false, TextWriter? warnings = null) => host.UseDatabaseAsync(async db =>
     {
         if (!await StaffCutover.StartAsync(db, new AuditService(db), files.Store, Service(db), Tenant, Tenant,
             restore, restore, version, warnings)) return false;

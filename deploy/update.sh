@@ -50,10 +50,11 @@ for version in "$new_version" "$old_version"; do
 done
 # A previous cutover counts only on versions that already enforce staff membership.
 # A restored older database can lack that marker even on a recent installation.
-STAFF_PREPARATION_VERSION=0.4.19
-STAFF_CUTOVER_VERSION=0.4.20-dev
+STAFF_MINIMUM_VERSION=0.4.19
+STAFF_RECOMMENDED_VERSION=0.4.20
+STAFF_CUTOVER_VERSION=0.4.21-dev
 # As in updater.newer, a stable release follows development builds of the same version.
-cutover="$(python3 -I - "$new_version" "$old_version" "$STAFF_PREPARATION_VERSION" "$STAFF_CUTOVER_VERSION" <<'PYTHON'
+cutover="$(python3 -I - "$new_version" "$old_version" "$STAFF_MINIMUM_VERSION" "$STAFF_CUTOVER_VERSION" <<'PYTHON'
 import sys
 
 def order(version):
@@ -70,7 +71,7 @@ PYTHON
 )" || die "Version $new_version is older than installed version $old_version. Choose the same or a newer release."
 case "$cutover" in
   prepare)
-    warn "Install 0.4.19 first from https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19. Then add acct to STYRIMP - MSP access tokens and sign in again as a Partner.Admin member before updating."
+    warn "Install $STAFF_RECOMMENDED_VERSION first from https://github.com/Rismondo-NET/STYRIMP/releases/tag/v$STAFF_RECOMMENDED_VERSION. Then add acct to STYRIMP - MSP access tokens and sign in again as a Partner.Admin member before updating."
     exit 42 ;;
   check|later)
     if [ "$cutover" = check ]; then

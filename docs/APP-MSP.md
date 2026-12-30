@@ -154,7 +154,7 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 - If the installation secret has no date, choose **Record expiry date** and enter it. The secret itself stays unchanged. After a replacement the same action is called **Correct expiry date**.
 - To use a new secret, choose **Replace secret**. See [Rotate the secret without downtime](#rotate-the-secret-without-downtime).
 
-To change the client ID on 0.4.20 or later, [replace the staff app](#replace-the-staff-app). The tenant stays the same. STYRIMP never shows the secret.
+To change the client ID on 0.4.21 or later, [replace the staff app](#replace-the-staff-app). The tenant stays the same. STYRIMP never shows the secret.
 
 ## Change the MSP app on the installed version
 
@@ -180,7 +180,7 @@ Keep the working registration and a protected backup of the installation setting
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
 
-   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in step 4, then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. When upgrading from 0.4.19, confirm membership there within seven days before the update.
+   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in step 4, then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. When upgrading from 0.4.19 or 0.4.20, confirm membership there within seven days before the update.
    - **Tenant ID** and **Client (application) ID** match **Overview** in Entra, and **Configured** shows Yes.
    - **Your current sign-in** shows when you signed in. If it says “Before this version was installed”, sign in again in a private window to see a time.
    - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.
@@ -208,7 +208,7 @@ Microsoft's wording and codes can change. Use them as a hint.
 
 Use **Replace secret** when only the secret changes. For a different client ID, keep the current app and its secret working and keep SSH access available.
 
-Ask all staff to sign in once after upgrading to 0.4.20 and before switching apps, or they will get a new user record without their saved views and favourites.
+Ask all staff to sign in once after upgrading to 0.4.21 and before switching apps, or they will get a new user record without their saved views and favourites.
 
 If Entra gives a member listed under **Restricted or customer-linked records** a staff role on the new app, they get a new staff record after the switch and the old restriction does not carry over.
 

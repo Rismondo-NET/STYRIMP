@@ -63,7 +63,7 @@ class ComposeEnvironmentTests(unittest.TestCase):
         env.update(PATH=os.environ["PATH"], HOME=str(Path.home()))
         for project, repo, version in (("skye", "skye", "update-trial"), ("skye", "skye", "0.3.0"),
                                        ("skye", "styrimp", "update-trial"), ("skye", "styrimp", "0.4.0"),
-                                       ("styrimp", "styrimp", "update-trial"), ("styrimp", "styrimp", "0.4.20")):
+                                       ("styrimp", "styrimp", "update-trial"), ("styrimp", "styrimp", "0.4.21")):
             prefix = project.upper()
             values = {**env, "POSTGRES_DB": project, "POSTGRES_USER": project,
                       prefix + "_HOSTNAME": "console.example.test", prefix + "_INSTALL_ROOT": "/fixture",

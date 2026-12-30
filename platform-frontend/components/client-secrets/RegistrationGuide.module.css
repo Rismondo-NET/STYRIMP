@@ -9,9 +9,44 @@
 .body ul { margin: 0; padding-left: var(--space-5); }
 .body input { min-width: 0; max-width: 100%; }
 .body textarea { height: auto; resize: vertical; }
-.value { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: var(--space-2); align-items: center; }
-.value span { color: var(--muted-foreground); }
-.value button { min-width: 44px; min-height: 44px; }
+.value { display: grid; grid-template-columns: 13rem minmax(0, 1fr) auto; gap: var(--space-2) var(--space-3); align-items: center; }
+.value span, .empty { color: var(--muted-foreground); }
+.value button { min-width: 44px; min-height: 44px; align-content: center; }
+.checker { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.findings { display: grid; gap: var(--space-3); margin: 0; }
+.findings dt { font-weight: var(--weight-semibold); }
+.findings dd { margin: 0; }
+.steps ol { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.steps button {
+  display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); gap: var(--space-2); width: 100%; min-height: 44px; padding: var(--space-2) var(--space-3);
+  align-items: center; text-align: left; font: inherit; font-size: var(--font-size-body); line-height: 1.4; color: var(--foreground);
+  background: transparent; border: 0; border-radius: var(--radius); cursor: pointer;
+}
+.steps button:hover { background: var(--muted-surface); }
+.steps button[aria-current] { background: var(--muted-surface); font-weight: var(--weight-semibold); box-shadow: inset 3px 0 0 var(--primary); }
+.steps span { color: var(--muted-foreground); }
+
+/* The two large dialogs. The replacement forms keep the compact width above. */
+.wide.wide:global(.modal-card) { width: min(100%, 1040px); max-width: none; height: min(85dvh, 52rem); max-height: 85dvh; overflow: hidden; }
+.wide :global(.modal-content) { flex: 1; }
+/* From this height the whole step list fits, so it can stay in place while a step scrolls. */
+@media (min-width: 801px) and (min-height: 640px) {
+  .split, .wide .checker { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+  .wide .checker { grid-template-columns: 20rem minmax(0, 1fr); }
+  .steps { position: sticky; top: 0; }
+  .body .other { display: none; }
+  .split .body section { border-top: 0; padding-top: 0; }
+  .wide .findings > div { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: var(--space-3); }
+}
+@media (max-width: 800px), (max-height: 639px) {
+  .wide.wide:global(.modal-card) { position: fixed; inset: 0; width: auto; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
+  .steps, .next { display: none; }
+}
+/* Very low windows, such as a phone on its side or a large zoom: the whole dialog scrolls, so its bars take no room from the content. */
+@media (max-height: 420px) {
+  .wide.wide:global(.modal-card) { display: block; overflow: auto; }
+  .wide.wide :global(.modal-content) { overflow: visible; }
+}
 @media (max-width: 540px) {
   .value { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
   .value button { grid-column: 2; grid-row: 1 / 3; }

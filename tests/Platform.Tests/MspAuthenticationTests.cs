@@ -325,7 +325,7 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         {
             await StaffCutover.RecordAsync(d, new AuditService(d), Guid.Parse(Staff), Guid.Parse(Partner));
             return await StaffCutover.StartAsync(d, new AuditService(d), storage.Store, service,
-                Partner, Partner, false, false, "0.4.20", warnings);
+                Partner, Partner, false, false, "0.4.21", warnings);
         }));
         Assert.Contains("recovery is pending", warnings.ToString());
         using var restarted = configured.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(clock)));
@@ -462,7 +462,7 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.Equal(OK, (await customerClient.GetAsync(Me, Token)).StatusCode);
         await File.WriteAllTextAsync(Path.Combine(storage.Root, EncryptedClientSecretStore.MspFile), "broken", Token);
         Assert.True(await db.UseDatabaseAsync(d => StaffCutover.StartAsync(d, new AuditService(d), storage.Store,
-            storage.Service, Partner, Partner, false, false, "0.4.20")));
+            storage.Service, Partner, Partner, false, false, "0.4.21")));
         Assert.False(await db.UseDatabaseAsync(d => StaffCutover.StartAsync(d, new AuditService(d), storage.Store,
             storage.Service, Partner, Partner, false, false, "update-trial")));
         // Fresh API process, same database, restored customer approval and damaged staff file.

@@ -123,7 +123,7 @@ After the first sign-in, on **Settings > App registrations**:
 - [ ] Each installation secret has an expiry date, or you recorded it
 - [ ] **Check secret** shows **Secret accepted by Microsoft** for both
 - [ ] An assigned person who is not a Global Administrator can sign in
-- [ ] Check the **Staff check** date. When upgrading from 0.4.19, sign in as a partner administrator who is a directory member within seven days before the update.
+- [ ] Check the **Staff check** date. When upgrading from 0.4.19 or 0.4.20, sign in as a partner administrator who is a directory member within seven days before the update.
 - [ ] STYRIMP - MSP shows a time under **Your current sign-in**. STYRIMP - Partner Center shows a time under **Last license or device sync** after the first sync
 
 For customer sign-in:

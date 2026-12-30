@@ -3,7 +3,7 @@ namespace Platform.Core.Models;
 public class AuthenticatedUserInput
 {
     public string EntraOid { get; init; } = string.Empty;
-    // Look up a pre-0.4.20 key only. Never use as a directory object ID.
+    // Look up a pre-0.4.21 key only. Never use as a directory object ID.
     public string? LegacySubject { get; init; }
     public string TenantId { get; init; } = string.Empty;
     public bool FreshStaffSignIn { get; init; }
