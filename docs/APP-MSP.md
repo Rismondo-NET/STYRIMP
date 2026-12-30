@@ -1,6 +1,6 @@
 # Set up STYRIMP - MSP
 
-This app signs people in to STYRIMP: your staff, and customer guests if you use the older guest option. Their roles come from this app. It is required. Back to the [overview of all three apps](APP-REGISTRATION.md).
+Members of your partner directory use this app to sign in at `/msp`. Guests cannot use it, even with a staff role. Customers use [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). STYRIMP - MSP is required and supplies staff roles only. Back to the [overview of all three apps](APP-REGISTRATION.md).
 
 **Microsoft documents** marks what Microsoft's pages state. **The code implies** marks what STYRIMP's source shows but Microsoft does not say for this case. Nothing here was tried against a live tenant.
 
@@ -10,7 +10,7 @@ This app signs people in to STYRIMP: your staff, and customer guests if you use 
 - Issues the access token for STYRIMP's own API, with the scope `api://<client ID>/access_as_user`. The token carries the person's app roles.
 - Renews the session in the background with the secret.
 
-When it fails, your staff and customer guests cannot sign in, partner administrators included. People who sign in with their own organisation through STYRIMP - Customer Portal can continue. The fix then runs over SSH: see [Recover over SSH](#recover-over-ssh).
+When it fails, your staff cannot sign in, partner administrators included. People who sign in with their own organisation through STYRIMP - Customer Portal can continue. The fix then runs over SSH: see [Recover over SSH](#recover-over-ssh).
 
 ## Who does it
 
@@ -30,7 +30,6 @@ On an existing installation, open **Settings > App registrations** and choose **
 | --- | --- |
 | The final DNS name of the console, and its HTTPS port if not 443 | The redirect address is built from it |
 | The external host name, if you publish the console through Entra application proxy under another name | It needs its own redirect address |
-| The customer host name, if configured | Guests sign in there through this app |
 | A safe place for the secret Value and its expiry date | Microsoft shows the Value once |
 
 ## Register the app
@@ -67,19 +66,14 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
    - Microsoft documents: `null` and `1` issue v1.0 access tokens, `2` issues v2.0 tokens ([Access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats)).
    - The code implies: STYRIMP's API accepts both. It uses Microsoft.Identity.Web with default settings. A v1.0 token must name `api://<client ID>` as audience, a v2.0 token the bare client ID. Entra issues exactly that for the scope from step 3.
 
-5. **Create the seven app roles.** Open **App roles** and choose **Create app role** once per row. For each: **Allowed member types** **Users/Groups**, **Do you want to enable this app role?** checked, then **Apply**.
+5. **Create the two app roles.** Open **App roles** and choose **Create app role** once per row. For each: **Allowed member types** **Users/Groups**, **Do you want to enable this app role?** checked, then **Apply**.
 
    | Display name | Value | Give it to |
    | --- | --- | --- |
    | Partner Admin | `Partner.Admin` | Your administrators. Full partner console, and the only role that sees **Settings > App registrations** |
    | Partner Device Operator | `Partner.DeviceOperator` | Your staff who only handle devices |
-   | Customer Viewer | `Customer.Viewer` | Customer guests who only look |
-   | Customer Device Operator | `Customer.DeviceOperator` | Customer guests who upload, move and remove devices |
-   | Customer License Manager | `Customer.LicenseManager` | Customer guests who send license and Azure requests |
-   | Customer Billing Reader | `Customer.BillingReader` | Customer guests who read billing |
-   | Customer Admin | `Customer.Admin` | A customer's own administrator, as a guest |
 
-   The **Value** must match exactly, including capitals. The description is free, for example `Can use STYRIMP as a partner administrator`. [Role rights](API.md#request-context-and-role-model) lists what each role opens. You see seven enabled roles. Source: [Add app roles](https://learn.microsoft.com/entra/identity-platform/howto-add-app-roles-in-apps).
+   The **Value** must match exactly, including capitals. The description is free, for example `Can use STYRIMP as a partner administrator`. [Role rights](API.md#request-context-and-role-model) lists what each role opens. You see two enabled roles. Source: [Add app roles](https://learn.microsoft.com/entra/identity-platform/howto-add-app-roles-in-apps).
 
    People who sign in through STYRIMP - Customer Portal get their role in STYRIMP, not from these app roles.
 
@@ -135,7 +129,6 @@ Register each address as **Web**. **Settings > App registrations** shows the exa
 | Console | `https://<console host>/api/auth/callback/azure-ad` |
 | Console on a port other than 443 | `https://<console host>:<port>/api/auth/callback/azure-ad` |
 | External host name (application proxy) | `https://<external host>/api/auth/callback/azure-ad` |
-| Customer host name, if configured | `https://<customer host>/api/auth/callback/azure-ad` |
 
 Nothing follows `azure-ad`, not even a slash.
 
@@ -253,7 +246,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
 
 - Installation secrets of STYRIMP - MSP and STYRIMP - Partner Center that still exist in Entra and have not expired, or new secrets to `replace` right after.
-- For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again under **Settings > Customer sign-in**. Approvals, roles and guest sign-in stay.
+- For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again under **Settings > Customer sign-in**. Approvals and roles stay.
 - The unchanged `CLIENT_SECRETS_ENCRYPTION_KEY` in the environment file, and ideally a recent backup of the encrypted credentials ([Back up and restore encrypted credentials](INSTALL.md#back-up-and-restore-encrypted-credentials)).
 
 The script keeps the MSP client ID and all tenant IDs unchanged. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
@@ -264,5 +257,4 @@ The script keeps the MSP client ID and all tenant IDs unchanged. If the app itse
 
 - That an app set up as above receives and accepts an access token (step 4).
 - That removing `User.Read` and listing the four OpenID Connect permissions lets one admin consent cover the sign-in after **Assignment required? Yes**, for an assigned person who is not a Global Administrator.
-- That guests arrive with the claims STYRIMP reads. See [Restrict guest access](GUEST-ISOLATION.md).
 - Microsoft's exact menu names, messages and error codes.

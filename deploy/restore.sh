@@ -357,7 +357,9 @@ sql "$staged" <<< 'SELECT 1 / count(*) FROM "__EFMigrationsHistory"; SELECT coun
   || die "This is not a STYRIMP database backup."
 if ! in_transaction; then
   log "Bringing the copy to the installed version"
-  POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T migrate --migrate --stage-restore
+  # Only this staged copy may lack pre-update proof. The running API always requires membership.
+  warn "After restore, staff need the acct access token claim in STYRIMP - MSP. Customers must use organisation sign-in."
+  POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore
 fi
 if [ -n "$storage_archive" ]; then
   log "Unpacking uploaded files next to the current ones"

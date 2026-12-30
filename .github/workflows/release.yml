@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag vX.Y.Z on main publishes styrimp-X.Y.Z.tar.gz, the installable release. The updater offers only
+# Pushing a tag vX.Y.Z on main publishes styrimp-X.Y.Z.tgz, the installable release. The updater offers only
 # this form of tag. Test builds never use it.
 on:
   push:
@@ -33,7 +33,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           {
             python3 tools/release_check.py --notes
-            printf '\n### Verify the download\n\nDownload both files into one folder and run `sha256sum --check styrimp-%s.tar.gz.sha256`. Install only if it says OK.\n' "$version"
+            printf '\n### Verify the download\n\nDownload both files into one folder and run `sha256sum --check styrimp-%s.tgz.sha256`. Install only if it says OK.\n' "$version"
           } > notes.md
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:

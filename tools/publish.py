@@ -95,7 +95,7 @@ def publish(tag, commit, images, root=Path(".")):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or not re.fullmatch("[0-9a-f]{40}", commit):
         raise SystemExit("Expected a stable tag and commit SHA")
     version = tag[1:]
-    expected = {tag: assets(root / "dist", f"styrimp-{version}.tar.gz")}
+    expected = {tag: assets(root / "dist", f"styrimp-{version}.tgz")}
     if images:
         expected["images-" + tag] = assets(root / "images", f"styrimp-images-{version}-amd64.tar.gz",
                                            f"styrimp-sources-{version}-amd64.tar")

@@ -308,7 +308,7 @@ public sealed class DatabaseTests(DatabaseFactory host) : IClassFixture<Database
     }
 
     [Fact]
-    public async Task Customer_access_requires_exact_admin_and_an_unknown_role_is_not_viewer()
+    public async Task Customer_access_requires_exact_admin_and_suspension_preserves_the_approved_role()
     {
         var customer = await host.AddCustomerAsync();
         var id = customer.Customer.Id;
@@ -324,7 +324,7 @@ public sealed class DatabaseTests(DatabaseFactory host) : IClassFixture<Database
         Assert.Equal(HttpStatusCode.Forbidden, (await customer.Client.GetAsync("/api/v1/me", Token)).StatusCode);
         var detail = await admin.GetFromJsonAsync<CustomerDetail>(path, Token);
         Assert.Equal("suspended", detail!.Customer.Status);
-        Assert.Empty(Assert.Single(detail.Users).Role);
+        Assert.Equal("Customer.Admin", Assert.Single(detail.Users).Role);
         Assert.Contains((await admin.GetFromJsonAsync<CustomerListItem[]>("/api/admin/customers", Token))!,
             c => c.Id == id && c.Status == "suspended");
         (await admin.PostAsync(activate, null, Token)).EnsureSuccessStatusCode();
@@ -375,86 +375,22 @@ public sealed class DatabaseTests(DatabaseFactory host) : IClassFixture<Database
     }
 
     [Fact]
-    public async Task A_first_sign_in_creates_one_user_and_one_customer_even_in_parallel()
+    public async Task Parallel_staff_sign_ins_create_one_user_and_no_customer()
     {
-        var tenant = Guid.NewGuid().ToString("D");
-        host.PartnerCenter.Tenants[tenant] = new PartnerCenterCustomerResult { IsCustomer = true, PartnerCenterId = "pc-new", Name = "New customer" };
-        var client = host.CreateClient(Guid.NewGuid().ToString("D"), tenant, "Customer.Viewer");
-        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/me", Token)).StatusCode);
-
+        var oid = Guid.NewGuid().ToString();
+        var client = host.CreateClient(oid, DatabaseFactory.Partner, "Partner.Admin");
         var answers = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => client.PostAsync(SignIn, null, Token)));
-
         Assert.All(answers, answer => Assert.Equal(HttpStatusCode.OK, answer.StatusCode));
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/me", Token)).StatusCode);
-        var customer = await host.UseDatabaseAsync(db => db.Customers.SingleAsync(item => item.TenantId == tenant, Token));
-        Assert.Equal("approval_required", customer.LicensesCommerceMode);
-        Assert.Equal(["autopilot"], customer.AllowedModules);
-        Assert.Equal(1, await host.UseDatabaseAsync(db => db.Users.CountAsync(item => item.HomeTenantId == tenant, Token)));
-        Assert.Equal(["customer.created", "user.provisioned"], await host.UseDatabaseAsync(db => db.AuditEvents.Where(item => item.CustomerId == customer.Id).Select(item => item.Action).OrderBy(item => item).ToListAsync(Token)));
-    }
-
-    [Theory]
-    [InlineData("suspended", "B", "suspended")]
-    [InlineData("suspended", "D", "suspended")]
-    [InlineData("active", "B", null)]
-    public async Task A_sign_in_finds_a_customer_stored_in_an_older_notation(string status, string format, string? refusal)
-    {
-        var tenant = Guid.NewGuid();
-        var known = await host.AddCustomerAsync(configure: customer => { customer.TenantId = tenant.ToString(format).ToUpperInvariant(); customer.Status = status; });
-        host.PartnerCenter.Tenants[tenant.ToString("D")] = new PartnerCenterCustomerResult { IsCustomer = true, PartnerCenterId = "pc-other" };
-        var client = host.CreateClient(Guid.NewGuid().ToString("D"), tenant.ToString("D"), "Customer.Viewer");
-
-        var answer = await client.PostAsync(SignIn, null, Token);
-
-        Assert.Equal(refusal is null ? HttpStatusCode.OK : HttpStatusCode.Forbidden, answer.StatusCode);
-        Assert.Contains(refusal ?? known.Customer.Id.ToString("D"), await answer.Content.ReadAsStringAsync(Token));
-        Assert.Equal(answer.StatusCode, (await client.GetAsync("/api/v1/me", Token)).StatusCode);
-        Assert.Equal(0, await host.UseDatabaseAsync(db => db.Customers.CountAsync(item => item.TenantId == tenant.ToString("D"), Token)));
-        Assert.Equal(refusal is null ? 1 : 0, await host.UseDatabaseAsync(db => db.Users.CountAsync(item => item.HomeTenantId == tenant.ToString("D"), Token)));
-    }
-
-    [Theory]
-    [InlineData(false, false, HttpStatusCode.Forbidden)]
-    [InlineData(false, true, HttpStatusCode.InternalServerError)]
-    [InlineData(true, false, HttpStatusCode.InternalServerError)]
-    public async Task An_unconfirmed_organisation_gets_no_record(bool confirmedWithoutId, bool transient, HttpStatusCode expected)
-    {
-        var tenant = Guid.NewGuid().ToString("D");
-        host.PartnerCenter.Tenants[tenant] = new PartnerCenterCustomerResult { IsCustomer = confirmedWithoutId, IsTransientError = transient, ProviderErrorRaw = "raw provider text" };
-
-        var answer = await host.CreateClient(Guid.NewGuid().ToString("D"), tenant, "Customer.Viewer").PostAsync(SignIn, null, Token);
-
-        Assert.Equal(expected, answer.StatusCode);
-        Assert.DoesNotContain("raw provider text", await answer.Content.ReadAsStringAsync(Token));
-        Assert.DoesNotContain(host.Logs, line => line.Contains("raw provider text"));
-        Assert.Contains(host.Logs, line => line.Contains(tenant));
-        Assert.Equal(0, await host.UseDatabaseAsync(db => db.Customers.CountAsync(item => item.TenantId == tenant, Token)));
-        Assert.Equal(0, await host.UseDatabaseAsync(db => db.Users.CountAsync(item => item.HomeTenantId == tenant, Token)));
-    }
-
-    [Fact]
-    public async Task The_daily_check_at_sign_in_is_audited_once()
-    {
-        var customer = await host.AddCustomerAsync(configure: customer => customer.PcLastVerifiedAt = DateTimeOffset.UtcNow.AddDays(-2));
-        host.PartnerCenter.Tenants[customer.Customer.TenantId] = new PartnerCenterCustomerResult { IsCustomer = true, PartnerCenterId = customer.Customer.PartnerCenterId, Name = "Renamed" };
-
-        Assert.Equal(HttpStatusCode.OK, (await customer.Client.PostAsync(SignIn, null, Token)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await customer.Client.PostAsync(SignIn, null, Token)).StatusCode);
-
-        Assert.Equal("Renamed", (await host.UseDatabaseAsync(db => db.Customers.SingleAsync(item => item.Id == customer.Customer.Id, Token))).Name);
-        var audit = await host.UseDatabaseAsync(db => db.AuditEvents.SingleAsync(item => item.CustomerId == customer.Customer.Id && item.Action == "customer.verified", Token));
-        using var detail = JsonDocument.Parse(audit.Detail!);
-        Assert.True(detail.RootElement.GetProperty("nameChanged").GetBoolean());
-        Assert.False(detail.RootElement.GetProperty("partnerCenterIdChanged").GetBoolean());
+        var user = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.EntraOid == oid, Token));
+        Assert.Null(user.CustomerId);
+        Assert.Equal(1, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.UserId == user.Id && e.Action == "user.provisioned", Token)));
     }
 
     [Fact]
     public async Task A_first_sign_in_without_its_audit_event_stores_nothing()
     {
-        var tenant = Guid.NewGuid().ToString("D");
-        host.PartnerCenter.Tenants[tenant] = new PartnerCenterCustomerResult { IsCustomer = true, PartnerCenterId = "pc-audit" };
-        var client = host.CreateClient(Guid.NewGuid().ToString("D"), tenant, "Customer.Viewer");
-
+        var oid = Guid.NewGuid().ToString();
+        var client = host.CreateClient(oid, DatabaseFactory.Partner, "Partner.Admin");
         await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync("ALTER TABLE audit_events ADD CONSTRAINT reject_provisioned CHECK (action <> 'user.provisioned') NOT VALID", Token));
         try
         {
@@ -465,8 +401,7 @@ public sealed class DatabaseTests(DatabaseFactory host) : IClassFixture<Database
             await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync("ALTER TABLE audit_events DROP CONSTRAINT reject_provisioned", Token));
         }
 
-        Assert.Equal(0, await host.UseDatabaseAsync(db => db.Customers.CountAsync(item => item.TenantId == tenant, Token)));
-        Assert.Equal(0, await host.UseDatabaseAsync(db => db.Users.CountAsync(item => item.HomeTenantId == tenant, Token)));
+        Assert.False(await host.UseDatabaseAsync(db => db.Users.AnyAsync(item => item.EntraOid == oid, Token)));
     }
 
     [Fact]

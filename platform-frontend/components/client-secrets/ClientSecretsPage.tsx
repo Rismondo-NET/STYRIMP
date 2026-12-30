@@ -19,9 +19,9 @@ import { formatDate, formatDateTime } from "@/lib/datetime"
 const actions = { check: "Check secret", replace: "Replace secret", expiry: "Correct expiry date", installation: "Use installation secret", switch: "Replace app" }
 const docs = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/"
 const apps = {
-  AZURE_AD_CLIENT_SECRET: ["MSP", "Required", "Signs in staff and customer guests. If it fails, they cannot sign in or renew their sessions."],
+  AZURE_AD_CLIENT_SECRET: ["MSP", "Required", "Signs in partner staff. If it fails, they cannot sign in or renew their sessions."],
   PARTNER_CENTER_CLIENT_SECRET: ["PARTNER-CENTER", "Required", "Reads customers, licenses and devices. If it fails, these syncs stop. Azure costs also need PartnerBilling.Read.All."],
-  CUSTOMER_PORTAL_CLIENT_SECRET: ["CUSTOMER-PORTAL", "Optional", "Lets customers sign in with their own organisation. If it fails, organisation sign-in stops. Guests can still use STYRIMP - MSP."],
+  CUSTOMER_PORTAL_CLIENT_SECRET: ["CUSTOMER-PORTAL", "Optional", "Lets customers sign in with their own organisation. If it fails, customers cannot sign in."],
 }
 
 function guideSection(key: ClientSecretKey, section: string) {

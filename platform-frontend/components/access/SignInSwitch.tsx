@@ -22,7 +22,6 @@ export function useSignInChanges(request: typeof fetch) {
   const { data, refetch } = query
   const [confirmation, select] = useState<{ customer: SignInCustomer; clientId?: string | null }>()
   const selected = confirmation?.customer
-  const [guests, setGuests] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const [notice, setNotice] = useState<{ text: string; failed?: boolean }>()
@@ -49,8 +48,7 @@ export function useSignInChanges(request: typeof fetch) {
       const response = await post(request, signInPath + path, body)
       if (response.status === 403) fail("Access denied. Sign in as a partner administrator.")
       else if (response.status === 409) {
-        const reason = path === "/new-guests" ? await response.json().catch(() => null) : null
-        fail(reason?.message ?? "The setting, approvals or availability changed. Check the latest details before trying again.")
+        fail("The setting, approvals or availability changed. Check the latest details before trying again.")
       }
       else if (response.ok) setNotice({ text: done })
       else throw new Error()
@@ -59,7 +57,6 @@ export function useSignInChanges(request: typeof fetch) {
     } finally {
       await refetch()
       select(undefined)
-      setGuests(undefined)
       saving.current = false
       setBusy(false)
     }
@@ -77,10 +74,10 @@ export function useSignInChanges(request: typeof fetch) {
           {busy ? "Saving setting…" : selected.enabled ? "Turn off sign-in" : "Turn on sign-in"}
         </Button>
       </>}>
-      <p>All decisions stay in place. Guest access is never restored automatically.</p>
+      <p>All decisions stay in place.</p>
     </Modal>}
   </>
-  return { ...query, busy, change, guests, setGuests, setNotice, feedback,
+  return { ...query, setNotice, feedback,
     toggle: (c: SignInCustomer, configured: boolean) => <input type="checkbox" className="customers-switch" role="switch" aria-label={`Customer sign-in for ${c.name}`}
       disabled={busy || (!c.enabled && (!configured || c.status !== "active" || c.paused))}
       checked={c.enabled} onChange={() => select({ customer: c, clientId: data?.clientId })} /> }

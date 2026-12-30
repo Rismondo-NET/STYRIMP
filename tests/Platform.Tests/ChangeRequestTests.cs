@@ -19,7 +19,7 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
 
     private async Task<(Customer Customer, WebApplicationFactory<Program> App)> Setup(ApiFactory factory)
     {
-        var customer = (await db.AddCustomerAsync(configure: c =>
+        var customer = (await db.AddLegacyCustomerAsync(configure: c =>
         {
             c.PortalSignInEnabled = true;
             c.AllowedModules = ["change-requests"];
@@ -76,7 +76,7 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         Assert.True(Assert.Single(manifest!, m => m.GetProperty("key").GetString() == "change-requests")
             .GetProperty("enabled").GetBoolean());
         Assert.Equal(OK, (await client.GetAsync(path, Token)).StatusCode);
-        Assert.Equal(Forbidden, (await client.GetAsync(Path((await db.AddCustomerAsync()).Customer.Id), Token)).StatusCode);
+        Assert.Equal(Forbidden, (await client.GetAsync(Path((await db.AddLegacyCustomerAsync()).Customer.Id), Token)).StatusCode);
         Assert.Equal(Forbidden, (await staff.GetAsync(path, Token)).StatusCode);
         hold.Held = true;
         Assert.Equal(Forbidden, (await client.GetAsync(path, Token)).StatusCode);
@@ -178,9 +178,9 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
     [Fact]
     public async Task Guest_claims_and_non_administrator_staff_cannot_open_the_queues()
     {
-        var guest = await db.AddCustomerAsync("Customer.Admin+Customer.ChangeRequester", c => c.AllowedModules = ["change-requests"]);
+        var guest = await db.AddLegacyCustomerAsync("Customer.Admin+Customer.ChangeRequester", c => c.AllowedModules = ["change-requests"]);
         Assert.Equal(Forbidden, (await guest.Client.GetAsync(Path(guest.Customer.Id), Token)).StatusCode);
-        var withoutRole = await db.AddCustomerAsync(CustomerRoles.ChangeRequester);
+        var withoutRole = await db.AddLegacyCustomerAsync(CustomerRoles.ChangeRequester);
         Assert.Equal(Forbidden, (await withoutRole.Client.GetAsync(Me, Token)).StatusCode);
         foreach (var role in new[] { "Partner.DeviceOperator", "Partner.Other", "Partner.admin" })
         {
@@ -190,7 +190,7 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
             if (modules.IsSuccessStatusCode)
                 Assert.False(Assert.Single((await modules.Content.ReadFromJsonAsync<JsonElement[]>(Token))!, m =>
                     m.GetProperty("key").GetString() == "change-requests").GetProperty("enabled").GetBoolean());
-            else Assert.NotEqual("Partner.admin", role);
+            else Assert.Equal(Forbidden, modules.StatusCode);
             Assert.Equal(Forbidden, (await user.DeleteAsync($"{StaffPath(guest.Customer.Id)}/{Guid.NewGuid()}", Token)).StatusCode);
         }
     }
@@ -214,7 +214,7 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         var retry = await client.PostAsJsonAsync(path, inputs[Array.IndexOf(replies, winner)], Token);
         Assert.Equal(id, (await retry.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid());
         var url = $"{StaffPath(c.Id)}/{id}";
-        Assert.Equal(NotFound, (await staff.DeleteAsync($"{StaffPath((await db.AddCustomerAsync()).Customer.Id)}/{id}", Token)).StatusCode);
+        Assert.Equal(NotFound, (await staff.DeleteAsync($"{StaffPath((await db.AddLegacyCustomerAsync()).Customer.Id)}/{id}", Token)).StatusCode);
         Assert.Equal(BadRequest, (await staff.PostAsJsonAsync(url + "/decision", new { action = "reject", expectedStatus = "pending" }, Token)).StatusCode);
         Assert.Equal(NoContent, (await staff.PostAsJsonAsync(url + "/decision", new { action = "approve", expectedStatus = "pending" }, Token)).StatusCode);
         Assert.Equal(Conflict, (await client.PostAsync($"{path}/{id}/withdraw", null, Token)).StatusCode);
@@ -357,7 +357,7 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         using var staff = Admin(app);
         using var client = Client(app, Jwt(c.TenantId));
         await Approve(staff, client, c.Id, true);
-        var other = (await db.AddCustomerAsync()).Customer;
+        var other = (await db.AddLegacyCustomerAsync()).Customer;
         await db.UseDatabaseAsync(async d =>
         {
             foreach (var (owner, offer, status, raw) in new[]
@@ -391,7 +391,7 @@ public sealed class ChangeRequestMigrationTests(DatabaseFactory host) : IClassFi
     [Fact]
     public async Task Legacy_revoke_clears_the_grant_before_reapproval()
     {
-        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var customer = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async d =>
         {
             var actor = await d.Users.Where(u => u.CustomerId == customer.Id).Select(u => u.Id).SingleAsync(Token);
@@ -419,7 +419,7 @@ public sealed class ChangeRequestMigrationTests(DatabaseFactory host) : IClassFi
     [Fact]
     public async Task Downgrade_refuses_each_grant_and_each_open_request()
     {
-        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var customer = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async db =>
         {
             var migrations = db.Database.GetMigrations().ToArray();

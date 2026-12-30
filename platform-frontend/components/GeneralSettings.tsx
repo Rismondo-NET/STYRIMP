@@ -158,7 +158,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
               onChange={event => { setError(""); setEdits({ ...values, customerHostname: event.target.value }) }} />
           </label>
           <p id="customer-hint" className={customerError ? "field-error-text" : styles.hint}>
-            {customerError || "Optional address for customers and guests only. Clear it to use the shared address."}
+            {customerError || "Optional address for customers only. Clear it to use the shared address."}
           </p>
           {!invalid && !status.automatic && [host, customer].map(name => name && hostWarning(name, status.dnsNames) &&
             <p key={name} role="status" className="notice-banner notice-banner-warning">{name} · {hostWarning(name, status.dnsNames)}</p>)}

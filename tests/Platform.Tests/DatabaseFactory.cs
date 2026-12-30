@@ -29,6 +29,7 @@ namespace Platform.Tests;
 /// </summary>
 public sealed class DatabaseFactory : IAsyncLifetime
 {
+    public const string Partner = "00000000-0000-0000-0000-000000000001";
     public const string VariableName = "STYRIMP_TEST_POSTGRES";
     private static readonly string? Server = Environment.GetEnvironmentVariable(VariableName);
 
@@ -63,7 +64,7 @@ public sealed class DatabaseFactory : IAsyncLifetime
         var connectionString = new NpgsqlConnectionStringBuilder(Server) { Database = _databaseName, Pooling = false }.ConnectionString;
 
         _baseFactory = new ApiFactory();
-        _factory = _baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        _factory = _baseFactory.WithWebHostBuilder(builder => builder.UseSetting("PartnerCenter:TenantId", Partner).ConfigureTestServices(services =>
         {
             services.AddSingleton(new AccessRecordStore(AccessDirectory));
             services.RemoveAll<DbContextOptions<PlatformDbContext>>();
@@ -85,8 +86,6 @@ public sealed class DatabaseFactory : IAsyncLifetime
         {
             await database.Database.MigrateAsync();
             await database.Access.RunAsync("migrate");
-            // A new installation starts with new guests off. NewGuestTests covers that, the other tests use first sign-ins.
-            await database.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.NewGuests, true));
             await database.AuditEvents.Where(e => e.Action == "access.initialized").ExecuteDeleteAsync();
             return true;
         });
@@ -115,12 +114,19 @@ public sealed class DatabaseFactory : IAsyncLifetime
     public Task<int> RejectAuditEventsAsync(Guid customerId) => UseDatabaseAsync(database => database.Database.ExecuteSqlRawAsync($"ALTER TABLE audit_events ADD CONSTRAINT \"reject_{customerId:N}\" CHECK (customer_id <> '{customerId:D}') NOT VALID"));
 
     /// <summary>Adds a customer with one user and returns a client that is signed in as that user.</summary>
-    public async Task<SignedInCustomer> AddCustomerAsync(string role = "Customer.Admin", Action<Customer>? configure = null)
+    public Task<SignedInCustomer> AddCustomerAsync(string role = "Customer.Admin", Action<Customer>? configure = null) =>
+        CreateCustomerAsync(role, configure, portal: true);
+
+    public Task<SignedInCustomer> AddLegacyCustomerAsync(string role = "Customer.Admin", Action<Customer>? configure = null) =>
+        CreateCustomerAsync(role, configure, portal: false);
+
+    private async Task<SignedInCustomer> CreateCustomerAsync(string role, Action<Customer>? configure, bool portal)
     {
         var customer = new Customer
         {
             Id = Guid.NewGuid(),
             Name = "Test customer",
+            PortalSignInEnabled = portal,
             TenantId = Guid.NewGuid().ToString("D"),
             PartnerCenterId = Guid.NewGuid().ToString("D"),
             AllowedModules = ["autopilot", "licenses"],
@@ -129,12 +135,15 @@ public sealed class DatabaseFactory : IAsyncLifetime
             UpdatedAt = DateTimeOffset.UtcNow
         };
         configure?.Invoke(customer);
-        return new SignedInCustomer(customer, await AddUserAsync(customer.TenantId, role, customer));
+        return new SignedInCustomer(customer, await AddUserAsync(customer.TenantId, role, customer, portal));
     }
 
-    public Task<HttpClient> AddPartnerAsync(string role = "Partner.Admin") => AddUserAsync(Guid.NewGuid().ToString("D"), role, customer: null);
+    public Task<HttpClient> AddPartnerAsync(string role = "Partner.Admin") => AddUserAsync(Partner, role, customer: null);
 
-    private async Task<HttpClient> AddUserAsync(string tenantId, string role, Customer? customer)
+    public Task<HttpClient> AddPortalUserAsync(Customer customer, string role) =>
+        AddUserAsync(customer.TenantId, role, customer, portal: true, existing: true);
+
+    private async Task<HttpClient> AddUserAsync(string tenantId, string role, Customer? customer, bool portal = false, bool existing = false)
     {
         var user = new User
         {
@@ -150,17 +159,26 @@ public sealed class DatabaseFactory : IAsyncLifetime
 
         await UseDatabaseAsync(async database =>
         {
-            if (customer is not null)
+            if (customer is not null && !existing)
             {
                 database.Customers.Add(customer);
                 await database.SaveChangesAsync();
             }
 
             database.Users.Add(user);
+            if (portal && Guid.TryParse(tenantId, out var tenant) && IdentityStates.IsAssignable(role))
+            {
+                user.HomeTenantId = tenant.ToString();
+                database.CustomerIdentities.Add(new CustomerIdentity
+                {
+                    Id = Guid.NewGuid(), CustomerId = customer!.Id, UserId = user.Id, TenantId = tenant,
+                    ObjectId = Guid.Parse(user.EntraOid), Status = IdentityState.Approved, Role = role
+                });
+            }
             return await database.SaveChangesAsync();
         });
 
-        return CreateClient(user.EntraOid, tenantId, role);
+        return CreateClient(user.EntraOid, user.HomeTenantId, portal && IdentityStates.IsAssignable(role) ? "portal" : role);
     }
 
     /// <summary>Returns a client that is signed in as this person. Nothing is stored.</summary>
@@ -206,7 +224,9 @@ public sealed class HeaderAuthentication(IOptionsMonitor<AuthenticationSchemeOpt
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
-        var identity = new ClaimsIdentity([new Claim("oid", oid), new Claim("tid", tid), ..role.Split('+').Select(item => new Claim("roles", item))], SchemeName);
+        if (role == "portal" && Guid.TryParse(tid, out var tenant))
+            Context.Features.Set(new CustomerPerson(tenant, Guid.Parse(oid), null, null));
+        var identity = new ClaimsIdentity([new Claim("acct", "0"), new Claim("oid", oid), new Claim("tid", tid), ..role.Split('+').Select(item => new Claim("roles", item))], SchemeName);
         foreach (var (key, claim) in new[] { ("Test-Login", "preferred_username"), ("Test-Email", "email"), ("Test-Mapped-Email", ClaimTypes.Email) })
             if (Request.Headers.TryGetValue(key, out var value)) identity.AddClaim(new Claim(claim, value.ToString()));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));

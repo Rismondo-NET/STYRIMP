@@ -2,6 +2,14 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.20 · unreleased
+
+### Changed
+
+- **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.
+- **Staff must be partner directory members.** From 0.4.18 or earlier, first install [0.4.19](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19). Add the `acct` claim to access tokens in STYRIMP - MSP, then sign in again as a member with `Partner.Admin`. Update within seven days. The early check stops the update without interrupting service if proof is missing. A failed check during migration interrupts service while the previous version is restored. If you see a generic migration failure, check staff confirmation before retrying.
+- **Release archives now end in `.tgz`.** See [update and rollback instructions](docs/INSTALL.md#before-updating-to-0420-or-later). Going back to 0.4.18 reopens guest sign-in.
+
 ## 0.4.19 · unreleased
 
 ### New

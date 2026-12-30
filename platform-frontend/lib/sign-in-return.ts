@@ -38,12 +38,12 @@ export function completionAddress(side: Side, address: unknown) {
 }
 
 // Auth.js supplies a relative URL on submission and an absolute cookie on callback.
-export function authDestination(baseUrl: string, url: string, kind: "shared" | "guest" | "organisation") {
+export function authDestination(baseUrl: string, url: string, kind: "staff" | "organisation") {
   const path = url.startsWith(baseUrl + "/") ? url.slice(baseUrl.length) : url
   if (path === "/login") return path
   if (kind === "organisation") return returnAddress(path, "customer") ?? "/dashboard"
-  if (path.split("?", 1)[0] !== "/signed-in") return "/signed-in"
+  if (path === staffLogin) return staffLogin
+  if (path.split("?", 1)[0] !== "/signed-in") return completionAddress("admin", undefined)
   const params = new URLSearchParams(path.slice("/signed-in".length))
-  const staff = kind === "shared" && params.get("staff") === "1"
-  return completionAddress(staff ? "admin" : "customer", params.get("returnTo"))
+  return completionAddress("admin", params.get("returnTo"))
 }

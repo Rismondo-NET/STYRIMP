@@ -22,12 +22,12 @@ import type { CustomerAutopilotPartnerCenterSyncResult, CustomerDetail, Customer
 
 export type SyncSchedule = { jobsEnabled: boolean; nextRunAt: string | null }
 type Person = CustomerDetail["users"][number]
-const sourceName = (user: Person) => user.accountSource === "guest" ? "MSP guest" : user.accountSource === "customer" ? "Customer account" : "Unknown"
+const sourceName = (user: Person) => user.accountSource === "guest" ? "Former guest" : user.accountSource === "customer" ? "Customer account" : "Unknown"
 const approval = (user: Person) => user.accountSource === "guest"
-  ? user.guestSuspended ? "Suspended in STYRIMP" : "Managed in Entra"
+  ? "No access"
   : user.approvalStatus ?? "Unknown"
 const roleName = (user: Person) => Object.hasOwn(CUSTOMER_ROLES, user.role) ? CUSTOMER_ROLES[user.role as keyof typeof CUSTOMER_ROLES] : "Unknown"
-const updates = (user: Person) => !user.hasContactEmail ? "No email address for updates"
+const updates = (user: Person) => user.accountSource === "guest" ? "No updates" : !user.hasContactEmail ? "No email address for updates"
   : user.requestUpdatesEnabled ? "Receives request updates" : "Request updates are off"
 
 type Notice = { refresh?: boolean; tone: "success" | "error" | "info"; message: string }
@@ -289,7 +289,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
         </Panel>
       </div>
       <Panel wide title="People" note={<a className="summary-link" href={links.accessRequests}>Access requests</a>}>
-        {users.length === 0 ? <p className="table-secondary-text">No users yet. We recommend customer sign-in with an organisation account. Approve each person and assign a role in Access requests. Guests appear after their first sign-in.</p>
+        {users.length === 0 ? <p className="table-secondary-text">No users yet. Approve each person and assign a role in Access requests.</p>
           : <SettingsInventory table="people" noun="people" label="Customer users" category="Last known role"
             rows={users.map(user => ({ ...user, id: user.userId }))} status={roleName}
             icon={<UserRound size={20} aria-hidden="true" />} secondary={user => user.email}
@@ -309,7 +309,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       footer={<><Button variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
         <Button variant={suspended ? "default" : "destructive"} disabled={busy} onClick={() => void change(suspended ? `/api/v1/admin/customers/${id}/reactivate` : `${base}/suspend`, "POST", undefined,
           suspended ? "Customer reactivated." : "Customer suspended.").then(() => setConfirming(false))}>{accessLabel}</Button></>}>
-      <p>{suspended ? "Access depends on enabled modules and the role approved in STYRIMP. Guests use their Entra roles. Suspended users stay blocked."
+      <p>{suspended ? "Access depends on enabled modules and the role approved in STYRIMP. Suspended users stay blocked."
         : "Users lose portal access immediately, including anyone already signed in. You can reactivate this customer here."}</p>
     </Modal> : null}
   </div>

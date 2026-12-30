@@ -19,22 +19,24 @@ public sealed class NotificationPreferencesTests(DatabaseFactory host) : IClassF
         var customer = await host.AddCustomerAsync();
         var admin = await host.AddPartnerAsync();
         var oid = Guid.NewGuid().ToString();
-        using var client = host.CreateClient(oid, customer.Customer.TenantId, "Customer.Admin");
-        client.DefaultRequestHeaders.Add("Test-Login", "guest-login@example.test");
+        using var client = host.CreateClient(oid, DatabaseFactory.Partner, "Partner.Admin");
+        client.DefaultRequestHeaders.Add("Test-Login", "staff-login@example.test");
         async Task<User> Sync(string? address, bool mapped = false)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/sync-login");
             if (address != null) request.Headers.Add(mapped ? "Test-Mapped-Email" : "Test-Email", address);
             (await client.SendAsync(request, Token)).EnsureSuccessStatusCode();
             var user = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.EntraOid == oid, Token));
-            Assert.Equal("guest-login@example.test", user.Email);
+            Assert.Equal("staff-login@example.test", user.Email);
             return user;
         }
         var created = await Sync(" first@example.test ");
         Assert.Equal("first@example.test", created.ContactEmail);
         Assert.Equal("new@example.test", (await Sync("new@example.test", true)).ContactEmail);
+        await host.UseDatabaseAsync(db => db.Users.Where(u => u.CustomerId == customer.Customer.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(u => u.ContactEmail, "new@example.test"), Token));
         var details = await admin.GetFromJsonAsync<JsonElement>($"/api/admin/customers/{customer.Customer.Id}", Token);
-        var person = Assert.Single(details.GetProperty("users").EnumerateArray(), u => u.GetProperty("userId").GetGuid() == created.Id);
+        var person = Assert.Single(details.GetProperty("users").EnumerateArray());
         Assert.True(person.GetProperty("hasContactEmail").GetBoolean());
         Assert.DoesNotContain("new@example.test", details.GetRawText());
         Assert.Null((await Sync(null)).ContactEmail);
@@ -51,8 +53,7 @@ public sealed class NotificationPreferencesTests(DatabaseFactory host) : IClassF
     {
         var customer = await host.AddCustomerAsync("Customer.Viewer");
         var first = customer.Client;
-        using var second = host.CreateClient(Guid.NewGuid().ToString(), customer.Customer.TenantId, "Customer.Admin");
-        (await second.PostAsync("/api/auth/sync-login", null, Token)).EnsureSuccessStatusCode();
+        using var second = await host.AddPortalUserAsync(customer.Customer, "Customer.Admin");
         using var otherDevice = host.Factory.CreateClient();
         otherDevice.DefaultRequestHeaders.Authorization = first.DefaultRequestHeaders.Authorization;
         const string alertId = "customer:requests:2:1234";

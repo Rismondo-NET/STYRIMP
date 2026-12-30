@@ -15,6 +15,8 @@ import { sourceLink } from "../lib/source.ts"
 let webPort, apiPort, web
 const tenant = "00000000-0000-4000-8000-000000000001", customer = "00000000-0000-4000-8000-0000000000aa"
 const secret = crypto.randomUUID()
+const fixtureApp = { clientId: crypto.randomUUID(), clientSecret: crypto.randomUUID() }
+const accessToken = roles => `x.${Buffer.from(JSON.stringify({ tid: tenant, oid: "o", roles })).toString("base64url")}.x`
 const calls = []
 let state, api, next
 
@@ -76,9 +78,13 @@ function answer(request, response) {
 }
 
 async function get(path, options = {}) {
-  const salt = options.headers?.["x-forwarded-proto"] === "https" ? "__Secure-authjs.session-token" : "authjs.session-token"
-  const cookie = await encode({ salt, secret, token: {
-    name: "Test", rawClaims: options.rawClaims, oid: "o", tid: tenant, roles: state.roles, accessToken: "local", refreshToken: "local", accessTokenExpiresAt: options.expired ? 1 : Date.now() + 3_600_000 } })
+  const secure = options.headers?.["x-forwarded-proto"] === "https"
+  const staff = state.partner || options.staff
+  const salt = staff ? (secure ? "__Secure-authjs.session-token" : "authjs.session-token") : (secure ? "__Host-customer.session" : "customer.session")
+  const key = staff ? secret : createHmac("sha256", secret).update("customer:" + fixtureApp.clientId).digest("base64url")
+  const cookie = await encode({ salt, secret: key, token: {
+    name: "Test", rawClaims: options.rawClaims, oid: "o", tid: tenant, roles: state.roles, accessToken: accessToken(state.roles),
+    refreshToken: "local", accessTokenExpiresAt: options.expired ? 1 : Date.now() + 3_600_000 } })
   // http.request keeps the path exactly as written; fetch would normalise it first.
   return new Promise((resolve, reject) => {
     const request = http.request({ host: "127.0.0.1", port: webPort, path, method: options.method ?? "GET", signal: options.signal,
@@ -105,7 +111,7 @@ before(async () => {
   web = `http://127.0.0.1:${webPort}`
   reservation.close()
   await once(reservation, "close")
-  await startConsole()
+  await startConsole({ CUSTOMER_PORTAL_CLIENT_ID: fixtureApp.clientId, CUSTOMER_PORTAL_CLIENT_SECRET: fixtureApp.clientSecret })
 })
 
 async function startConsole(extra = {}) {
@@ -147,16 +153,13 @@ const pages = ["/dashboard", "/azure", "/licenses", "/orders", "/activity", "/bi
 for (const path of pages) test(`a suspended customer that opens ${path} reads why access ended`, async () => {
   state = { roles: ["Customer.Admin"], modules: Object.keys(views), refusal: "Your organisation is suspended." }
   const page = await get(path)
-  assert.match(`${page.status} ${page.location}`, /^307 \/signed-in/, `${path}: HTTP ${page.status}`)
+  assert.match(`${page.status} ${page.location}`, /^307 \/customer-access/, `${path}: HTTP ${page.status}`)
 })
 
-test("a guest suspension explains the refusal from either portal and after sign-in", async () => {
-  for (const partner of [false, true]) {
-    state = { partner, roles: partner ? ["Partner.Admin"] : ["Customer.Admin"], modules: [],
-      refusal: "Your access has been suspended. Please contact your partner." }
-    assert.equal((await get(partner ? "/msp/settings/customer-sign-in/guests" : "/dashboard")).location, "/signed-in")
-    assert.ok((await get("/signed-in")).body.includes(state.refusal))
-  }
+test("the former guest bookmark redirects to the read-only list", async () => {
+  state = { partner: true, roles: ["Partner.Admin"], modules: [] }
+  const base = "/msp/settings/customer-sign-in/"
+  assert.equal((await get(base + "guests?customerId=" + customer)).location, base + "former-guests?customerId=" + customer)
 })
 
 const adminPages = ["overview", "orders", "change-requests", "licenses", "activity", "customers", "customers/partner-center", "customers/access-requests", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "customer-sign-in", "flytimp", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
@@ -184,12 +187,10 @@ for (const path of ["/api/v1/..%2F..%2Fhealth%2Fready", "/api/v1/%2e%2e%2f%2e%2e
     assert.ok(calls.every(call => call.startsWith("GET /api/v1/") && !call.includes("?")), `HTTP ${reply.status} ${reply.body}; forwarded: ${calls}`)
   })
 
-for (const [claims, expected] of [[{ roles: ["Customer.Viewer"] }, ["Customer.Viewer"]], [{}, []]])
-  test(`a refreshed token with ${JSON.stringify(claims)} replaces the previous roles`, async () => {
-    state = { roles: ["Customer.Admin"], modules: [], claims }
-    const session = JSON.parse((await get("/api/auth/session", { expired: true })).body)
-    assert.equal(session.error, undefined)
-    assert.deepEqual(session.user.roles, expected)
+for (const claims of [{ roles: ["Customer.Viewer"] }, {}])
+  test(`a refreshed staff token with ${JSON.stringify(claims)} ends the session`, async () => {
+    state = { partner: true, roles: ["Partner.Admin"], modules: [], claims }
+    assert.equal(JSON.parse((await get("/api/auth/session", { expired: true })).body), null)
   })
 
 test("signed-out bookmarks use the right entry point and return only after access checks", async () => {
@@ -198,28 +199,28 @@ test("signed-out bookmarks use the right entry point and return only after acces
   const bookmark = "/msp/settings/general?customerId=a%26b"
   const legacy = await anonymous("/admin/settings/general?customerId=a%26b")
   assert.equal(legacy.location, bookmark)
-  for (const path of [bookmark, ...adminPages.map(name => "/msp/" + name), "/msp/settings/customer-sign-in/recovery", "/msp/settings/customer-sign-in/guests"]) {
+  for (const path of [bookmark, ...adminPages.map(name => "/msp/" + name), "/msp/settings/customer-sign-in/recovery", "/msp/settings/customer-sign-in/former-guests"]) {
     const entry = await anonymous(path)
     assert.equal(entry.location, "/msp/login?" + new URLSearchParams({ returnTo: path }), path)
   }
   assert.equal((await anonymous("/msp/settings?code=private")).location, "/msp/login")
   assert.match((await anonymous("/msp/login")).body, /Partner staff sign-in/)
   const staff = "/signed-in?" + new URLSearchParams({ staff: "1", returnTo: bookmark })
-  const guest = "/signed-in?" + new URLSearchParams({ returnTo: "/orders?requestId=one" })
+  const oldReturn = "/signed-in?" + new URLSearchParams({ returnTo: "/orders?requestId=one" })
   assert.equal((await get(staff)).location, bookmark)
-  assert.equal((await get(guest)).location, "/dashboard")
+  assert.equal((await get(oldReturn)).location, "/dashboard")
   state = { roles: ["Customer.Viewer"], modules: [], syncReady: true }
   assert.equal((await anonymous("/orders?requestId=one")).location, "/login?returnTo=%2Forders%3FrequestId%3Done")
-  assert.equal((await get(guest)).location, "/orders?requestId=one")
+  assert.equal((await get(oldReturn)).location, "/dashboard")
   assert.equal((await get(staff)).location, "/dashboard")
   state.syncReady = false
   state.refusal = "Your organisation is suspended."
-  assert.match((await get(guest)).body, /Your organisation is suspended/)
+  assert.equal((await get("/dashboard")).location, "/customer-access")
 })
 
 test("failed Microsoft callbacks return to the initiating login page", async () => {
   state = { roles: [], modules: [] }
-  for (const [callback, login] of [["/signed-in?staff=1", "/msp/login"], ["/signed-in", "/login"]]) {
+  for (const [callback, login] of [["/signed-in?staff=1", "/msp/login"], ["/signed-in", "/msp/login"]]) {
     const response = await get("/api/auth/callback/azure-ad?error=access_denied", { headers: {
       cookie: "authjs.callback-url=" + encodeURIComponent("http://console.example.test" + callback), "x-forwarded-host": "console.example.test",
     } })
@@ -324,7 +325,7 @@ test("an alert for a partner device operator links to a page that role can open"
 })
 
 test("access refusal ends on the sign-in explanation, even when sync succeeds but /api/me still refuses", async () => {
-  state = { roles: ["Customer.Admin"], modules: [], refusal: "Your organisation is suspended." }
+  state = { partner: true, roles: ["Partner.Admin"], modules: [], refusal: "Your organisation is suspended." }
   assert.match((await get("/signed-in")).body, /Your organisation is suspended/)
   state.syncReady = true
   const result = await get("/signed-in")
@@ -334,21 +335,21 @@ test("access refusal ends on the sign-in explanation, even when sync succeeds bu
 
 test("a service failure is not an access refusal", async () => {
   state = { roles: ["Customer.Viewer"], modules: [], meStatus: 503 }
-  assert.equal((await get("/dashboard")).status, 500)
+  assert.equal((await get("/dashboard")).location, "/customer-access?error=check")
 })
 
 test("an ID token cannot restore missing access roles", async () => {
   state = { roles: [], modules: [] }
-  assert.equal((await get("/dashboard", { rawClaims: { roles: ["Customer.Admin"] } })).location, "/role-required")
+  assert.equal((await get("/dashboard", { staff: true, rawClaims: { roles: ["Partner.Admin"] } })).location, "/login")
 })
 
-test("role removal on refresh reaches the role-required page", async () => {
-  state = { roles: ["Customer.Admin"], modules: [], claims: {} }
-  assert.equal((await get("/dashboard", { expired: true })).location, "/role-required")
+test("role removal on refresh ends the staff session", async () => {
+  state = { partner: true, roles: ["Partner.Admin"], modules: [], claims: {} }
+  assert.equal((await get("/dashboard", { expired: true })).location, "/login")
 })
 
 test("a temporary refresh failure keeps the session and offers a retry", async () => {
-  state = { roles: ["Customer.Admin"], modules: [], refreshError: { error: "temporarily_unavailable" }, meStatus: 401 }
+  state = { partner: true, roles: ["Partner.Admin"], modules: [], refreshError: { error: "temporarily_unavailable" }, meStatus: 401 }
   assert.equal(JSON.parse((await get("/api/auth/session", { expired: true })).body).error, "RefreshAccessTokenError")
   assert.equal((await get("/dashboard", { expired: true })).location, "/signed-in")
   const page = await get("/signed-in", { expired: true })
@@ -358,16 +359,16 @@ test("a temporary refresh failure keeps the session and offers a retry", async (
 })
 
 for (const error of ["invalid_grant", "interaction_required"]) test(`a refresh refused with ${error} ends the session without a loop`, async () => {
-  state = { roles: ["Customer.Admin"], modules: [], refreshError: { error } }
+  state = { partner: true, roles: ["Partner.Admin"], modules: [], refreshError: { error } }
   assert.equal(JSON.parse((await get("/api/auth/session", { expired: true })).body), null)
   assert.equal((await get("/dashboard", { expired: true })).location, "/login")
-  assert.equal((await get("/signed-in", { expired: true })).location, "/login")
+  assert.equal((await get("/signed-in", { expired: true })).location, "/msp/login")
   assert.equal((await get("/login", { expired: true })).status, 200)
   assert.equal((await get("/api/me", { expired: true })).status, 401)
 })
 
 test("the sign-in page explains an API failure after a successful sync", async () => {
-  state = { roles: ["Customer.Admin"], modules: [], syncReady: true, meStatus: 503 }
+  state = { partner: true, roles: ["Partner.Admin"], modules: [], syncReady: true, meStatus: 503 }
   const page = await get("/signed-in")
   assert.equal(page.status, 200)
   assert.match(page.body, /Sign-in not finished/)
@@ -439,10 +440,11 @@ test("Microsoft invoices are read and set by partner administrators only, and ne
   const origin = { origin: web, "content-type": "application/json" }
   for (const roles of [["Partner.DeviceOperator"], ["Customer.Admin"], []]) {
     state = { partner: true, roles, modules: [] }
+    const expected = roles.includes("Partner.DeviceOperator") ? 403 : 401
     calls.length = 0
-    for (const path of reads) assert.equal((await get(path)).status, 403, roles + " " + path)
-    assert.equal((await get(base + "/sync", { method: "PUT", headers: origin, body: "{}" })).status, 403)
-    assert.equal((await get(base + "/sync/run", { method: "POST", headers: origin, body: "{}" })).status, 403)
+    for (const path of reads) assert.equal((await get(path)).status, expected, roles + " " + path)
+    assert.equal((await get(base + "/sync", { method: "PUT", headers: origin, body: "{}" })).status, expected)
+    assert.equal((await get(base + "/sync/run", { method: "POST", headers: origin, body: "{}" })).status, expected)
     assert.deepEqual(calls, [])
   }
   state = { partner: true, roles: ["Partner.Admin"], modules: [] }
@@ -638,26 +640,33 @@ test("portal settings stay open with all modules off and only accept same-origin
   assert.deepEqual(calls, [])
   assert.equal((await get(path, put)).status, 200)
   for (const role of ["Partner.Admin", "Customer.Viewer"]) {
-    state = { roles: [role], modules: [] }
+    state = { partner: role === "Partner.Admin", roles: [role], modules: [] }
     calls.length = 0
     assert.equal((await get(path)).status, 403)
     assert.equal((await get(path, put)).status, 403)
-    assert.deepEqual(calls, [])
+    assert.deepEqual(calls, state.partner ? [] : ["GET /api/me", "GET /api/me"])
   }
 })
 
 test("optional organisation login, portal access withdrawal and console separation", async () => {
   const page = (path, cookie = "") => fetch(web + path, { redirect: "manual", headers: { cookie } })
-  assert.doesNotMatch(await (await page("/login")).text(), /Sign in with your organisation/)
+  const stopped = once(next, "exit")
+  next.kill()
+  await stopped
+  await startConsole()
+  const missing = await (await page("/login")).text()
+  assert.match(missing, /Customer sign-in is not set up yet/)
+  assert.match(missing, /Partner staff/)
+  assert.doesNotMatch(missing, /Sign in with your organisation|Guest account|Sign in with Microsoft/)
   for (const path of ["/api/customer-auth/csrf", "/api/customer-auth/callback/customer", "/customer-access"])
     assert.equal((await page(path)).status, 404)
   const exited = once(next, "exit")
   next.kill()
   await exited
-  const app = { clientId: crypto.randomUUID(), clientSecret: crypto.randomUUID() }
+  const app = fixtureApp
   await startConsole({ CUSTOMER_PORTAL_CLIENT_ID: app.clientId, CUSTOMER_PORTAL_CLIENT_SECRET: app.clientSecret })
   const login = await (await page("/login")).text()
-  for (const text of ["Sign in with your organisation", "Guest account", "Partner staff"]) assert.ok(login.includes(text))
+  for (const text of ["Sign in with your organisation", "Partner staff"]) assert.ok(login.includes(text))
   assert.equal((await page("/api/customer-auth/csrf")).status, 200)
   const portal = (path, cookie = "") => fetch(web + path, { redirect: "manual", headers: {
     cookie, "x-forwarded-host": "portal.example.test", "x-forwarded-proto": "https", "x-styrimp-portal": "customer",
@@ -667,7 +676,7 @@ test("optional organisation login, portal access withdrawal and console separati
   assert.equal((await portal("/signed-in?staff=1")).headers.get("location"), "/login")
   assert.equal((await page("/signed-in?staff=1")).headers.get("location"), "/msp/login")
   const guest = await (await portal("/login")).text()
-  assert.match(guest, /Guest account/)
+  assert.doesNotMatch(guest, /Guest account|Sign in with Microsoft/)
   assert.match(guest, /Sign in with your organisation/)
   assert.doesNotMatch(guest, /Partner staff/)
   const csrf = await portal("/api/auth/csrf")
@@ -680,16 +689,16 @@ test("optional organisation login, portal access withdrawal and console separati
   for (const line of staffCsrf.headers.getSetCookie()) assert.doesNotMatch(line, /domain=/i)
   const salt = "__Host-authjs.session-token"
   const partner = salt + "=" + await encode({ salt, secret, token: {
-    roles: ["Partner.Admin"], accessToken: "staff", accessTokenExpiresAt: Date.now() + 3600000,
+    roles: ["Partner.Admin"], accessToken: accessToken(["Partner.Admin"]), accessTokenExpiresAt: Date.now() + 3600000,
   } })
   assert.equal((await portal("/signed-in", partner)).headers.get("location"), "/login")
   assert.equal((await portal("/login", partner)).status, 200)
   state = { roles: ["Customer.Viewer"], modules: [], syncReady: true }
   const guestCookie = salt + "=" + await encode({ salt, secret, token: {
-    roles: state.roles, accessToken: "guest", accessTokenExpiresAt: Date.now() + 3600000,
+    roles: state.roles, accessToken: accessToken(state.roles), accessTokenExpiresAt: Date.now() + 3600000,
   } })
-  assert.equal((await portal("/signed-in", guestCookie)).headers.get("location"), "/dashboard")
-  assert.equal((await portal("/dashboard", guestCookie)).status, 200)
+  assert.equal((await portal("/signed-in", guestCookie)).headers.get("location"), "/login")
+  assert.equal((await portal("/dashboard", guestCookie)).headers.get("location"), "/login")
   const cancelled = await page("/api/customer-auth/callback/customer?error=access_denied")
   assert.equal(new URL(cancelled.headers.get("location")).pathname, "/customer-access")
   const consent = await page("/api/customer-auth/callback/customer?error=consent_required")
@@ -811,7 +820,7 @@ test("optional organisation login, portal access withdrawal and console separati
   }
   state = { roles: ["Partner.Admin"], partner: true, modules: [] }
   const both = cookie + "; authjs.session-token=" + await encode({ salt: "authjs.session-token", secret,
-    token: { roles: state.roles, accessToken: "staff", accessTokenExpiresAt: Date.now() + 3600000 } })
+    token: { roles: state.roles, accessToken: accessToken(["Partner.Admin"]), accessTokenExpiresAt: Date.now() + 3600000 } })
   assert.equal((await page("/api/v1/admin/customers", both)).status, 200)
   assert.equal((await page("/dashboard", both)).headers.get("location"), "/msp/overview")
 })

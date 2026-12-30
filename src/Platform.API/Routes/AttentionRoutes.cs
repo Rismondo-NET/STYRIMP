@@ -59,6 +59,7 @@ public static class AttentionRoutes
             // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
             var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
             var identities = await SignInAccounts.IdentitiesAsync(db, token);
+            var dependent = admin ? await SignInAccounts.DependentCustomersAsync(db, identities, missingApp, token) : [];
             var renewals = !partner || !seesLicenses ? null : (await requests.Where(a => a.RenewalDate != null &&
                     (customerId == null || a.CustomerId == customerId) &&
                     (a.Status == "renewal_pending" || a.Status == "renewal_approved") &&
@@ -132,7 +133,7 @@ public static class AttentionRoutes
                     .Select(s => (s.Renews, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
                 return new
                 {
-                    row.Id, row.Name, row.Status, row.SignInUnavailable, row.OldestPendingAt, row.AzureRequests, row.Devices,
+                    row.Id, row.Name, row.Status, row.SignInUnavailable, formerGuestsOnly = dependent.Contains(row.Id), row.OldestPendingAt, row.AzureRequests, row.Devices,
                     Licenses = licenses == null ? null : new
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,

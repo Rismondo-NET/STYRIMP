@@ -20,7 +20,7 @@ All pictures show fictional data.
 | Azure | See Azure plans and subscriptions, request a new one and review usage estimates |
 | Devices | Register Windows Autopilot devices from a CSV file, remove or move selected devices |
 | Billing | Set license and Azure markups and portal access separately for each customer. Upload price lists and enable [automatic Azure costs sync](docs/AZURE-COSTS.md) |
-| Administration | Customer approvals and roles in STYRIMP, staff and guest roles in Entra ID, notifications, certificate, backups, updates, API access and an activity log |
+| Administration | Customer approvals and roles in STYRIMP, staff roles in Entra ID, notifications, certificate, backups, updates, API access and an activity log |
 
 **STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. Billing shows estimates, not invoices.
 
@@ -45,23 +45,23 @@ Open http://127.0.0.1:3000/preview/admin-overview. The demo runs on your compute
 
 You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, a DNS name, and two app registrations: one for sign-in in Microsoft Entra ID and one in Partner Center.
 
-For customer access, we recommend a separate customer portal app. People sign in with their own organisation account. A partner administrator checks each request and assigns a role in STYRIMP. The older guest option remains available.
+Customer access requires the separate customer portal app. People sign in with their own organisation account. A partner administrator checks each request and assigns a role in STYRIMP. Guest sign-in has ended. Before updating, [prepare staff and move customer accounts](docs/INSTALL.md#before-updating-to-0420-or-later).
 
 1. Read [Getting started](docs/GETTING-STARTED.md). It walks through installation, sign-in and the first customer with pictures. [Register the apps](docs/APP-REGISTRATION.md) comes before the installer.
-2. Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) and verify it:
+2. Download `styrimp-X.Y.Z.tgz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) and verify it:
 
    ```bash
-   sha256sum --check styrimp-X.Y.Z.tar.gz.sha256
+   sha256sum --check styrimp-X.Y.Z.tgz.sha256
    ```
 
-3. Unpack it with `tar -xzf styrimp-X.Y.Z.tar.gz`, run `cd styrimp-X.Y.Z` and then `sudo ./deploy/install.sh --check`. The check changes nothing.
+3. Unpack it with `tar -xzf styrimp-X.Y.Z.tgz`, run `cd styrimp-X.Y.Z` and then `sudo ./deploy/install.sh --check`. The check changes nothing.
 
 ## Documentation
 
 - [Getting started](docs/GETTING-STARTED.md): installation and first use, with pictures
 - [Register the apps](docs/APP-REGISTRATION.md) covers [STYRIMP - MSP](docs/APP-MSP.md), [STYRIMP - Partner Center](docs/APP-PARTNER-CENTER.md) and the optional [STYRIMP - Customer Portal](docs/APP-CUSTOMER-PORTAL.md).
 - [Installation and operation](docs/INSTALL.md): every option, certificates, backups, updates, recovery
-- [Restrict guest access to STYRIMP](docs/GUEST-ISOLATION.md)
+- [Retire guest accounts](docs/GUEST-ISOLATION.md)
 - [Price lists and estimates](docs/PRICE-LISTS.md)
 - [API](docs/API.md), including read-only access for other systems
 - [Changelog](CHANGELOG.md)

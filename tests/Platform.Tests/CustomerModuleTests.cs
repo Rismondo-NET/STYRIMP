@@ -70,8 +70,7 @@ public sealed class CustomerModuleTests(DatabaseFactory host) : IClassFixture<Da
         var root = $"/api/v1/customers/{customer.Id}";
         var settings = root + "/modules";
         var off = new { enabledModules = Array.Empty<string>(), original = await client.GetFromJsonAsync<Option[]>(settings, Token) };
-        var user = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == customer.Id, Token));
-        var viewer = host.CreateClient(user.EntraOid, user.HomeTenantId, "Customer.Viewer");
+        var viewer = await host.AddPortalUserAsync(customer, "Customer.Viewer");
         var subscriptions = root + "/licenses/subscriptions";
         Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync(subscriptions, Token)).StatusCode);
         (await client.PutAsJsonAsync(settings, off, Token)).EnsureSuccessStatusCode();

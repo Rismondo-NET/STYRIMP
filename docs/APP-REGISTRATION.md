@@ -1,17 +1,17 @@
 # App registrations
 
-STYRIMP uses three app registrations in your partner directory. Two are required before you install. The third is optional and can be added at any time.
+STYRIMP uses three app registrations in your partner directory. Two are required before you install. You need the third before customers can sign in. To move existing customers, see [Retire guest accounts](GUEST-ISOLATION.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/app-registrations-overview-dark.svg">
-  <img alt="Three rows. STYRIMP - MSP signs in your staff and guests through Entra ID. STYRIMP - Partner Center lets STYRIMP read Partner Center and, optionally, Microsoft Graph billing. STYRIMP - Customer Portal signs in people of a customer with their own organisation. Under each row: what stops when it fails" src="images/app-registrations-overview-light.svg">
+  <img alt="Three rows. STYRIMP - MSP signs in your staff through Entra ID. STYRIMP - Partner Center lets STYRIMP read Partner Center and, optionally, Microsoft Graph billing. STYRIMP - Customer Portal signs in people of a customer with their own organisation. Under each row: what stops when it fails" src="images/app-registrations-overview-light.svg">
 </picture>
 
 | App | What it does | Needed | When it fails | Guide |
 | --- | --- | --- | --- | --- |
-| **STYRIMP - MSP** | Signs in your staff, and guests from customers. Carries their STYRIMP roles | Always | Staff and guests cannot sign in. Customer organisation sign-in continues. Recovery runs over SSH | [Set up STYRIMP - MSP](APP-MSP.md) |
+| **STYRIMP - MSP** | Signs in members of your partner staff. Carries their STYRIMP roles | Always | Staff cannot sign in. Customer organisation sign-in continues. Recovery runs over SSH | [Set up STYRIMP - MSP](APP-MSP.md) |
 | **STYRIMP - Partner Center** | Reads customers, licenses, subscriptions, Azure entitlements and devices. With one more permission it also reads Azure costs | Always | New customers cannot be checked and syncs stop. Sign-in keeps working | [Set up STYRIMP - Partner Center](APP-PARTNER-CENTER.md) |
-| **STYRIMP - Customer Portal** | Lets people of a customer sign in with their own organisation account | Only for customer sign-in without a guest account | Organisation sign-in stops. Staff and guests continue | [Set up STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) |
+| **STYRIMP - Customer Portal** | Lets people of a customer sign in with their own organisation account | Required for customer sign-in | Organisation sign-in stops. Staff continue | [Set up STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) |
 
 The names are suggestions for Entra. An app that already exists keeps its name, its IDs and its assignments. STYRIMP finds an app by its client ID, never by its name. Older guides and installations call the first two the sign-in app and the Partner Center (integration) app, and the third the customer app.
 
@@ -20,7 +20,6 @@ The names are suggestions for Entra. An app that already exists keeps its name, 
 | You want | Apps |
 | --- | --- |
 | Staff only | STYRIMP - MSP and STYRIMP - Partner Center |
-| Customers as guests in your directory (older option) | The same two. Guests sign in through STYRIMP - MSP. See [Restrict guest access](GUEST-ISOLATION.md) |
 | Customers with their own organisation account (recommended) | All three |
 | Azure costs from Microsoft | STYRIMP - Partner Center with `PartnerBilling.Read.All`. See [Azure costs](AZURE-COSTS.md) |
 

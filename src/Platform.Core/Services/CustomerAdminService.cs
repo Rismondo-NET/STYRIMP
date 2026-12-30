@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Models;
@@ -135,7 +136,7 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             .ToDictionaryAsync(item => item.UserId, item => item.Role, cancellationToken);
 
         var updatesEnabled = await dbContext.NotificationSettings.Select(s => s.CustomerEnabled).SingleAsync(cancellationToken);
-        // Read a guest transfer and its user key in one snapshot, including returns to guest sign-in.
+        // Read a guest transfer and its user key in one snapshot, including historical returns.
         var rows = await (from u in dbContext.Users
                           join i in dbContext.CustomerIdentities on u.Id equals i.UserId into linked
                           from i in linked.DefaultIfEmpty()
@@ -156,7 +157,7 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             var user = new CustomerProvisionedUser
             {
                 UserId = row.Id, EntraOid = row.EntraOid, DisplayName = row.DisplayName, Email = row.Email,
-                HasContactEmail = NotificationAddress.IsValid(row.ContactEmail), RequestUpdatesEnabled = updatesEnabled,
+                HasContactEmail = NotificationAddress.IsValid(row.ContactEmail), RequestUpdatesEnabled = updatesEnabled && row.Identity?.Status == IdentityState.Approved,
                 Role = roleLookup.GetValueOrDefault(row.Id, string.Empty)
             };
             var identity = row.Identity;
@@ -337,65 +338,6 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             cancellationToken);
 
         return ApplySyncSummary(BuildCustomerSummary(customer), syncSummary);
-    }
-
-    public async Task<CustomerProvisionedUser?> ChangeCustomerUserRoleAsync(Guid customerId, Guid userId, string role, AuthenticatedUserContext actor, CancellationToken cancellationToken = default)
-    {
-        role = CustomerRoles.All.FirstOrDefault(known => known.Equals(role, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException("Unsupported customer role.");
-
-        var user = await dbContext.Users
-            .SingleOrDefaultAsync(entity => entity.Id == userId && entity.CustomerId == customerId, cancellationToken);
-
-        if (user is null)
-        {
-            return null;
-        }
-
-        var existingRoles = await dbContext.UserRoles
-            .Where(entry => entry.UserId == userId && entry.CustomerId == customerId && CustomerRoles.All.Contains(entry.Role))
-            .ToListAsync(cancellationToken);
-
-        var previousRole = existingRoles
-            .OrderByDescending(entry => entry.AssignedAt)
-            .Select(entry => entry.Role)
-            .FirstOrDefault() ?? string.Empty;
-
-        if (existingRoles.Count > 0)
-        {
-            dbContext.UserRoles.RemoveRange(existingRoles);
-        }
-
-        dbContext.UserRoles.Add(new UserRole
-        {
-            Id = Guid.NewGuid(),
-            UserId = userId,
-            CustomerId = customerId,
-            Role = role,
-            AssignedAt = DateTimeOffset.UtcNow,
-            AssignedBy = actor.UserId
-        });
-
-        await auditService.WriteAsync(
-            customerId,
-            actor.UserId,
-            "user.role.changed",
-            "user",
-            userId,
-            "success",
-            new { previousRole, newRole = role },
-            cancellationToken);
-
-        return new CustomerProvisionedUser
-        {
-            UserId = user.Id,
-            EntraOid = user.EntraOid,
-            DisplayName = user.DisplayName,
-            Email = user.Email,
-            HasContactEmail = NotificationAddress.IsValid(user.ContactEmail),
-            RequestUpdatesEnabled = await dbContext.NotificationSettings.Select(s => s.CustomerEnabled).SingleAsync(cancellationToken),
-            Role = role
-        };
     }
 
     private async Task<Dictionary<Guid, SyncSummary>> BuildSyncLookupAsync(CancellationToken cancellationToken, Guid? id = null)

@@ -5,7 +5,7 @@ import NextAuth, { type NextAuthConfig } from "next-auth"
 import { readCurrentClientSecret } from "@/lib/client-secrets/store.mjs"
 
 const tenantId = process.env.AZURE_AD_TENANT_ID
-const clientId = process.env.AZURE_AD_CLIENT_ID
+const clientId = process.env.AZURE_AD_CLIENT_ID ?? ""
 const issuer = `https://login.microsoftonline.com/${tenantId}/v2.0`
 const tokenEndpoint = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`
 const apiScope = `api://${clientId}/access_as_user`
@@ -40,6 +40,11 @@ function normalizeRoles(roles: unknown): string[] {
   }
 
   return []
+}
+
+function staffRoles(accessToken: string) {
+  const roles = normalizeRoles(decodeJwtPayload(accessToken)?.roles)
+  return roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator") ? roles : null
 }
 
 function extractClaimSet(claims: Record<string, unknown> | null) {
@@ -97,6 +102,7 @@ async function refreshAccessToken(token: any) {
       throw new Error(typeof refreshed?.error_description === "string" ? refreshed.error_description : "Token refresh failed.")
     }
 
+    if (typeof refreshed.access_token !== "string") return null
     const accessClaims = decodeJwtPayload(refreshed.access_token)
 
     return {
@@ -162,23 +168,9 @@ export async function portalMode() {
 
 const splitHost = (mode: string | null) => mode === "customer" || mode === "admin"
 
-export const { handlers, auth, signIn, signOut } = NextAuth(async request => {
-  const mode = await portalMode()
-  let login = "/login"
-  if (request && mode !== "customer") {
-    const origin = request.nextUrl.origin
-    const callback = request.cookies.get(splitHost(mode) ? "__Host-authjs.callback" :
-      request.nextUrl.protocol === "https:" ? "__Secure-authjs.callback-url" : "authjs.callback-url")?.value
-    // Before Auth.js writes its callback cookie, the initiating page identifies the entry point.
-    const staff = request.method === "POST"
-      ? request.headers.get("referer")?.split("?", 1)[0] === origin + staffLogin
-      : authDestination(origin, callback ?? "", "shared").startsWith("/signed-in?staff=1")
-    if (staff) login = staffLogin
-  }
-  return signInConfig(mode, login)
-})
+export const { handlers, auth, signIn, signOut } = NextAuth(async () => signInConfig(await portalMode()))
 
-const signInConfig = async (mode: string | null, login: string): Promise<NextAuthConfig> => ({
+const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
   ...(splitHost(mode) && { cookies: customerCookies(true, "authjs") }),
   trustHost: true,
   providers: [
@@ -209,9 +201,10 @@ const signInConfig = async (mode: string | null, login: string): Promise<NextAut
   ],
   callbacks: {
     redirect({ baseUrl, url }) {
-      return baseUrl + authDestination(baseUrl, url, mode === "customer" ? "guest" : "shared")
+      return baseUrl + (mode === "customer" ? "/login" : authDestination(baseUrl, url, "staff"))
     },
     async jwt({ token, account, profile }: any) {
+      if (mode === "customer" || (account && !account.access_token)) return null
       if (account?.id_token) {
         const claims = decodeJwtPayload(account.id_token)
         token.idToken = account.id_token
@@ -241,15 +234,14 @@ const signInConfig = async (mode: string | null, login: string): Promise<NextAut
         token.error = undefined
       }
 
-      if (!token.accessToken) {
-        return token
-      }
+      // Re-read the access token even for cookies issued before the cutover. The API decides membership.
+      if (!token.accessToken || !staffRoles(token.accessToken)) return null
 
       const current = typeof token.accessTokenExpiresAt === "number" &&
         Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token)
-      if (mode === "customer" && current && normalizeRoles(current.accessTokenClaims?.roles ?? current.roles)
-        .some(role => role.startsWith("Partner."))) return null
-      return current
+      if (!current) return null
+      const roles = staffRoles(current.accessToken)
+      return roles ? { ...current, roles } : null
     },
     async session({ session, token }: any) {
       if (session.user) {
@@ -257,7 +249,7 @@ const signInConfig = async (mode: string | null, login: string): Promise<NextAut
         session.user.oid = token.oid
         session.user.tid = token.tid
         // Older cookies may still carry roles copied from an ID token before a refresh.
-        session.user.roles = normalizeRoles(token.accessTokenClaims ? token.accessTokenClaims.roles : token.roles)
+        session.user.roles = token.roles
         session.user.rawClaims = token.rawClaims
         session.user.accessTokenClaims = token.accessTokenClaims
         session.user.name = token.name ?? session.user.name
@@ -271,6 +263,6 @@ const signInConfig = async (mode: string | null, login: string): Promise<NextAut
     },
   },
   pages: {
-    signIn: login, error: login,
+    signIn: mode === "customer" ? "/login" : staffLogin, error: mode === "customer" ? "/login" : staffLogin,
   },
 })

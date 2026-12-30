@@ -33,7 +33,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [InlineData(false, false)]
     public async Task Only_a_fresh_one_time_mark_proves_a_populated_database_was_updated(bool marked, bool stale)
     {
-        await host.AddCustomerAsync();
+        await host.AddLegacyCustomerAsync();
         await host.UseDatabaseAsync(async db =>
         {
             await db.AccessStates.ExecuteDeleteAsync(Token);
@@ -66,7 +66,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     {
         await using var other = new DatabaseFactory();
         await other.InitializeAsync();
-        await other.AddCustomerAsync();
+        await other.AddLegacyCustomerAsync();
         await host.AddPartnerAsync();
         File.Delete(FileName);
         Assert.True(await Held());
@@ -75,7 +75,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         Assert.True(await Held());
         // Nothing says who was suspended, so the administrator first adds the customers and then opens them.
         Assert.False(await Run("open"));
-        var added = (await host.AddCustomerAsync()).Customer;
+        var added = (await host.AddLegacyCustomerAsync()).Customer;
         Assert.True(await Run("open", Guid.Parse(added.TenantId)));
         Assert.False(await Held());
     }
@@ -87,8 +87,8 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     {
         await using var other = new DatabaseFactory();
         await other.InitializeAsync();
-        await other.AddCustomerAsync();
-        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await other.AddLegacyCustomerAsync();
+        var c = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async db =>
         {
             var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
@@ -114,7 +114,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [InlineData(2, "pause")]
     public async Task Counter_mismatch_found_by_a_staff_edit_clears_grants_that_both_copies_hold(int change, string action)
     {
-        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var c = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async db =>
         {
             var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
@@ -143,7 +143,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [InlineData("use-record", true)]
     public async Task A_paused_backup_older_than_the_record_loses_grants_that_both_copies_hold(string action, bool staffFirst)
     {
-        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var c = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async db =>
         {
             var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
@@ -181,7 +181,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [Fact]
     public async Task Every_pause_removes_the_grant_and_neither_the_record_nor_staff_can_return_it_before_opening()
     {
-        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var c = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async db =>
         {
             var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
@@ -216,7 +216,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [Fact]
     public async Task A_grant_is_refused_when_access_pauses_while_it_is_being_saved()
     {
-        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var c = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         var (person, actor) = await host.UseDatabaseAsync(async db =>
         {
             var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
@@ -256,7 +256,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [InlineData(false)]
     public async Task An_old_backup_cannot_restore_a_removed_extra_grant(bool staged)
     {
-        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var customer = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         var tenant = Guid.Parse(customer.TenantId);
         await host.UseDatabaseAsync(async db =>
         {
@@ -285,7 +285,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [Fact]
     public async Task A_role_reduction_wins_and_unrelated_roles_require_an_individual_decision()
     {
-        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var c = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         var tenant = Guid.Parse(c.TenantId);
         await host.UseDatabaseAsync(async db =>
         {
@@ -314,8 +314,8 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [Fact]
     public async Task Parallel_changes_count_each_writer_and_repair_a_crash_between_commit_and_rename()
     {
-        var a = (await host.AddCustomerAsync()).Customer.Id;
-        var b = (await host.AddCustomerAsync()).Customer.Id;
+        var a = (await host.AddLegacyCustomerAsync()).Customer.Id;
+        var b = (await host.AddLegacyCustomerAsync()).Customer.Id;
         var before = (await State()).Counter;
         await Task.WhenAll(Change(a, c => c.Status = "suspended"), Change(b, c => c.DisabledModules = ["licenses"]));
         await Change(a, c => c.AllowedModules = []);
@@ -341,8 +341,8 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [InlineData("legacy-with-record")]
     public async Task Doubt_holds_both_sign_ins_and_each_request_while_staff_keep_working(string problem)
     {
-        var a = await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true);
-        var b = await host.AddCustomerAsync();
+        var a = await host.AddCustomerAsync();
+        var b = await host.AddLegacyCustomerAsync();
         var staff = await host.AddPartnerAsync();
         var bytes = await File.ReadAllBytesAsync(FileName, Token);
         switch (problem)
@@ -363,7 +363,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         }
         var response = await a.Client.GetAsync("/api/v1/me", Token);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Contains(AccessRecovery.Message, await response.Content.ReadAsStringAsync(Token));
+        Assert.Contains("Access was refused", await response.Content.ReadAsStringAsync(Token));
         Assert.Equal(HttpStatusCode.Forbidden, (await b.Client.PostAsync("/api/auth/sync-login", null, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await staff.GetAsync("/api/v1/me", Token)).StatusCode);
         Assert.Null(await host.UseDatabaseAsync(db => new CustomerIdentityService(db, new AuditService(db), db.Access)
@@ -403,7 +403,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     public async Task A_read_only_volume_keeps_the_change_and_refuses_access_until_the_record_is_written()
     {
         if (OperatingSystem.IsWindows()) return;
-        var customer = await host.AddCustomerAsync();
+        var customer = await host.AddLegacyCustomerAsync();
         var mode = File.GetUnixFileMode(host.AccessDirectory);
         File.SetUnixFileMode(host.AccessDirectory, UnixFileMode.UserExecute | UnixFileMode.UserRead);
         try
@@ -427,7 +427,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     {
         await using var old = new DatabaseFactory();
         await old.InitializeAsync();
-        var customer = (await old.AddCustomerAsync()).Customer;
+        var customer = (await old.AddLegacyCustomerAsync()).Customer;
         await host.AddPartnerAsync();
         Stream Copy() => new MemoryStream(File.ReadAllBytes(Path.Combine(old.AccessDirectory, "current.json")));
         if (!databaseFirst) Assert.True(await Run("use-record", copy: Copy()));
@@ -457,7 +457,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [Fact]
     public async Task A_failed_commit_leaves_no_lock_on_a_pooled_connection()
     {
-        var customer = (await host.AddCustomerAsync()).Customer;
+        var customer = (await host.AddLegacyCustomerAsync()).Customer;
         var plain = await host.UseDatabaseAsync(async db =>
         {
             await db.Database.ExecuteSqlRawAsync("""
@@ -498,7 +498,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [Fact]
     public async Task Another_sign_in_of_the_same_person_writes_no_new_record()
     {
-        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var customer = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         var person = new CustomerPerson(Guid.Parse(customer.TenantId), Guid.NewGuid(), null, null);
         Task<CustomerIdentity?> Request() => host.UseDatabaseAsync(db =>
             new CustomerIdentityService(db, new AuditService(db), db.Access).RequestAsync(person, Token));
@@ -511,8 +511,8 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     [Fact]
     public async Task Reconcile_keeps_the_stricter_restrictions_and_restores_missing_people_and_customers()
     {
-        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
-        var other = (await host.AddCustomerAsync()).Customer;
+        var customer = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var other = (await host.AddLegacyCustomerAsync()).Customer;
         var guest = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == customer.Id, Token));
         var tenant = Guid.Parse(customer.TenantId);
         var person = new CustomerPerson(tenant, Guid.NewGuid(), "Private", "private@example.test");

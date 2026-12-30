@@ -217,7 +217,7 @@ def check_context(tree, revision):
 
 def package(directory, revision, version):
     directory.mkdir(parents=True, exist_ok=True)
-    name = f"styrimp-{version}.tar.gz"
+    name = f"styrimp-{version}.tgz"
     archive = directory / name
     subprocess.run(["git", "archive", "--format=tar.gz", f"--prefix=styrimp-{version}/", "-o", str(archive), revision], cwd=ROOT, check=True)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()

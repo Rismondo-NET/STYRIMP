@@ -74,13 +74,16 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 }
                 if (row.Decision != null)
                 {
-                    // Serialize the claim with suspension. Read the committed state after both locks.
+                    // Serialize the claim with identity changes. Read the committed state after both locks.
                     var request = await db.LicenseCommerceActions.Where(a => a.Id == row.RequestId)
                         .Select(a => new { a.CustomerId, a.CreatedByUserId }).SingleAsync(token);
                     await db.Database.ExecuteSqlAsync($"SELECT id FROM customers WHERE id = {request.CustomerId} FOR SHARE", token);
                     await db.Database.ExecuteSqlAsync($"SELECT id FROM users WHERE id = {request.CreatedByUserId} FOR SHARE", token);
-                    if (await db.GuestUsers().AnyAsync(u => u.Id == request.CreatedByUserId && u.GuestSuspendedAt != null, token))
-                        problem = "Guest access was suspended. Delivery stopped.";
+                    // A queued decision can predate the change from a guest to an organisation account.
+                    if (!await db.PortalRecipients().AnyAsync(u => u.Id == request.CreatedByUserId &&
+                        u.CustomerId == request.CustomerId && (u.ContactEmail == row.Recipient ||
+                            !db.CustomerIdentities.Any(i => i.UserId == u.Id && i.GuestKey != null)), token))
+                        problem = "The recipient no longer has this approved account and address. Delivery stopped.";
                 }
                 var expired = row.Status is "sending" or "typed_sending";
                 handled++;

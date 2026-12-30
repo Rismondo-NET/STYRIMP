@@ -413,7 +413,9 @@ class RestoreTests(unittest.TestCase):
         self.assertIn("access.sh status", result.stdout)
         self.assertEqual(self.site.sql("styrimp", "SELECT access_hold FROM customers"), ["t"])
         calls = (self.site.t / "calls").read_text()
-        self.assertLess(calls.index("migrate --migrate --stage-restore"), calls.index(" stop "))
+        self.assertIn("acct", result.stderr)
+        self.assertEqual(1, calls.count("STYRIMP_STAGED_RESTORE=1"))
+        self.assertLess(calls.index("-e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore"), calls.index(" stop "))
         ups = [shlex.split(line) for line in (self.site.t / "calls").read_text().splitlines() if " up " in line and "postgres" not in line]
         self.assertEqual([("api" in up, any(part.endswith("update-trial.yml") for part in up)) for up in ups], [(True, True), (False, False)])
 

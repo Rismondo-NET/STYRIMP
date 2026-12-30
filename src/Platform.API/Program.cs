@@ -251,7 +251,15 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
 {
     using var migrationScope = app.Services.CreateScope();
     var migrationDbContext = migrationScope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+    var stagedRestore = args.Contains("--stage-restore") && Environment.GetEnvironmentVariable("STYRIMP_STAGED_RESTORE") == "1";
+    if (!stagedRestore && !await StaffCutover.ReadyAsync(migrationDbContext, clientId, tenantId))
+    {
+        Console.Error.WriteLine(StaffCutover.Hold);
+        Environment.ExitCode = 1;
+        return;
+    }
     await migrationDbContext.Database.MigrateAsync();
+    await StaffCutover.RecordAsync(migrationDbContext, migrationScope.ServiceProvider.GetRequiredService<IAuditService>(), stagedRestore);
     await migrationDbContext.Access.RunAsync(args.Contains("--stage-restore") ? "stage" : "migrate");
     Console.WriteLine("Database migrations applied.");
     return;
@@ -409,7 +417,7 @@ static string[] ReadRoles(ClaimsPrincipal user)
         .Concat(user.FindAll(ClaimTypes.Role).Select(c => c.Value))
         .Where(value => !value.Equals(CustomerRoles.ChangeRequester, StringComparison.OrdinalIgnoreCase))
         .Where(value => !string.IsNullOrWhiteSpace(value))
-        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Distinct(StringComparer.Ordinal)
         .ToArray();
 }
 
@@ -440,7 +448,8 @@ static string? TryExtractTenantIdFromIssuer(string? issuer)
 static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user)
 {
     var oid = FirstClaim(user, "oid", ClaimTypes.NameIdentifier, "http://schemas.microsoft.com/identity/claims/objectidentifier");
-    var loginTid = FirstClaim(user, "tid", "http://schemas.microsoft.com/identity/claims/tenantid");
+    var tenants = user.Claims.Where(c => c.Type is "tid" or "http://schemas.microsoft.com/identity/claims/tenantid").ToArray();
+    var loginTid = tenants.Length == 1 ? tenants[0].Value : null;
     var idp = FirstClaim(user, "idp", "http://schemas.microsoft.com/identity/claims/identityprovider");
     var resolvedTenantId = TryExtractTenantIdFromIssuer(idp) ?? loginTid;
     var email = FirstClaim(user, "preferred_username", ClaimTypes.Email, "email", "upn") ?? string.Empty;
@@ -457,6 +466,9 @@ static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user)
         EntraOid = oid,
         TenantId = resolvedTenantId,
         LoginTenantId = loginTid,
+        AccountClaims = user.FindAll("acct").Select(c => c.Value).ToArray(),
+        IdentityProviders = user.Claims.Where(c => c.Type is "idp" or "http://schemas.microsoft.com/identity/claims/identityprovider")
+            .Select(c => c.Value).ToArray(),
         Email = email ?? string.Empty,
         ContactEmail = FirstClaim(user, "email", ClaimTypes.Email),
         DisplayName = displayName ?? email ?? oid,
@@ -1360,10 +1372,9 @@ app.MapPost("/api/admin/customers/{customerId:guid}/users/{userId:guid}/role", a
             var detail = await customerAdminService.GetCustomerAsync(customerId, cancellationToken);
             return Results.Ok(detail!.Users.Single(u => u.UserId == userId));
         }
-        var user = await customerAdminService.ChangeCustomerUserRoleAsync(customerId, userId, request.Role, ToActorContext(requestContext), cancellationToken);
-        return user is null
-            ? Results.NotFound(new { message = "Customer user not found." })
-            : Results.Ok(user);
+        return await db.Users.AnyAsync(u => u.Id == userId && u.CustomerId == customerId, cancellationToken)
+            ? JsonMessage(409, "Former guest accounts have no access. Approve an organisation sign-in request to assign a role.")
+            : Results.NotFound(new { message = "Customer user not found." });
     }
     catch (InvalidOperationException ex)
     {

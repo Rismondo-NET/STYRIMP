@@ -380,7 +380,7 @@ class Publication(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for directory, name in (("dist", "styrimp-1.2.3.tar.gz"), ("images", "styrimp-images-1.2.3-amd64.tar.gz"),
+        for directory, name in (("dist", "styrimp-1.2.3.tgz"), ("images", "styrimp-images-1.2.3-amd64.tar.gz"),
                                 ("images", "styrimp-sources-1.2.3-amd64.tar")):
             archive = self.root / directory / name
             archive.parent.mkdir(exist_ok=True)

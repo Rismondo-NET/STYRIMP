@@ -4,11 +4,12 @@ const messages: Record<string, string> = {
   Verification: "The session could not be verified. Please sign in again.",
 }
 
-const fallback =
+const staffFallback =
   "Sign-in did not finish. Please try again. If Microsoft showed a consent or redirect address error, ask your administrator to check the STYRIMP - MSP registration. An administrator can also run status.sh on the server."
 
 /** Returns the text for an Auth.js error code, or null when the page was opened without one. */
-export function loginErrorMessage(code: string | undefined): string | null {
+export function loginErrorMessage(code: string | undefined, staff = false): string | null {
   if (!code) return null
-  return Object.hasOwn(messages, code) ? messages[code] : fallback
+  return Object.hasOwn(messages, code) ? messages[code] : staff ? staffFallback
+    : "Customer sign-in did not finish. Please try again or ask your partner administrator to check STYRIMP - Customer Portal."
 }

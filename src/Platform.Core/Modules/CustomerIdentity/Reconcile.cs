@@ -126,8 +126,7 @@ internal static class Reconcile
             var user = users.SingleOrDefault(u => u.EntraOid == guest.Oid && u.HomeTenantId == guest.Home)
                 ?? (linked == null ? null : users.SingleOrDefault(u => u.Id == linked.UserId));
             var customer = customers.SingleOrDefault(c => c.Id == guest.Customer);
-            // Only a current guest can be managed in the guest list. A matching key on staff or a
-            // customer identity needs review. Keep an existing flag on a linked user for a later return.
+            // Preserve a suspension only on a former guest. A matching staff or portal key needs review.
             var manageable = user?.CustomerId is Guid owner && customers.Any(c => c.Id == owner) &&
                 !people.Any(i => i.UserId == user.Id && (i.GuestKey == null || i.GuestBlocked));
             if (manageable) user!.GuestSuspendedAt ??= guest.At;
@@ -136,7 +135,7 @@ internal static class Reconcile
             {
                 unmatched.Add($"{guest.Home} guest {guest.Oid} user {guest.User} customer {guest.Customer}");
                 // An unrelated row can occupy the old ID. Reserve the absent sign-in key anyway,
-                // or enabling new guests after review would let this person provision a fresh account.
+                // so a rollback cannot let this person provision a fresh account.
                 if (customer == null || user != null || linked != null) continue;
             }
             if (user == null)

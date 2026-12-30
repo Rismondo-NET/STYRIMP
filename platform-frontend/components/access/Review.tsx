@@ -42,15 +42,16 @@ export default function Review({ footer, person, request, settings, refresh, bus
   // Reject sits next to Approve in the footer.
   const others = actions.filter(a => a !== "approve" && !(approving && a === "reject"))
   const assigning = approving || action === "change-role"
-  const guests = useQuery({ queryKey: ["access-guests", person.customerId], retry: false,
-    enabled: approving && !person.userId && kind === "guest",
-    queryFn: ({ signal }) => read<Guest[]>(request, "/" + person.customerId + "/guests", signal) })
-  const guest = guests.data?.find(g => g.id === guestId)
-  const needsGuest = approving && !person.userId && kind === "guest"
-  const assigned = assigning ? assignment(person, action as "approve" | "change-role", role, grant) : undefined
-  const valid = (!assigned || assigned.valid) && (!approving || person.userId || kind) &&
-    (!needsGuest || (guest && !guest.suspendedAt && !guests.isError && !guests.isFetching))
   const previousGuest = person.wasGuest && !person.guestBlocked
+  const chooseRecord = !person.userId || previousGuest
+  const guests = useQuery({ queryKey: ["access-guests", person.customerId, person.id], retry: false,
+    enabled: approving && chooseRecord && kind === "guest",
+    queryFn: ({ signal }) => read<Guest[]>(request, "/" + person.customerId + "/guests?identityId=" + person.id, signal) })
+  const guest = guests.data?.find(g => g.id === guestId)
+  const needsGuest = approving && chooseRecord && kind === "guest"
+  const assigned = assigning ? assignment(person, action as "approve" | "change-role", role, grant) : undefined
+  const valid = (!assigned || assigned.valid) && (!approving || !chooseRecord || kind) &&
+    (!needsGuest || (guest && !guest.suspendedAt && !guests.isError && !guests.isFetching))
   const name = person.displayName || person.email || person.objectId
   function reset() {
     choose(undefined)
@@ -82,7 +83,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
       setNotice(result.ok ? `Decision saved. Current access: ${now}.`
         : current.revision !== person.revision
           ? `Another decision changed this request from ${person.status} · ${roleLabel(person)} to ${now}. Review it before trying again.`
-          : (await result.json().catch(() => null))?.message ?? `This action is unavailable. Current access: ${now}. Check the customer status, guest and request limits.`)
+          : (await result.json().catch(() => null))?.message ?? `This action is unavailable. Current access: ${now}. Check the customer status, selected record and request limits.`)
     } catch {
       setUncertain(true)
       setNotice("Could not confirm the decision. Reload the page to check access before trying again.")
@@ -103,7 +104,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
       <div><dt>Last sign-in · Vienna time</dt><dd>{formatDateTime(person.lastSignInAt, "Never")}</dd></div>
       <div><dt>Access for {person.customer}</dt><dd>{person.status} · {roleLabel(person)}</dd></div>
       <div><dt>{changeRight.label}</dt><dd>{person.mayRequestChanges ? "Yes" : "No"}</dd></div>
-      <div><dt>Sign-in that controls access</dt><dd>{previousGuest ? "Guest sign-in · Entra roles" : person.userId
+      <div><dt>Sign-in that controls access</dt><dd>{previousGuest ? "No access" : person.userId
         ? "Customer sign-in · partner decision" : "No customer access granted"}</dd>
         {person.guestBlocked && <small>Guest sign-in is blocked.</small>}</div>
     </dl>
@@ -122,23 +123,22 @@ export default function Review({ footer, person, request, settings, refresh, bus
           </label>)}
         </fieldset>}
         {assigned && <ChangeGrant checked={assigned.mayRequestChanges} onChange={setGrant} />}
-        {approving && !person.userId && <fieldset><legend>Does this person already sign in as a guest?</legend>
+        {approving && chooseRecord && <fieldset><legend>Choose a record for this person</legend>
           <label><input type="radio" name="account" checked={kind === "new"} onChange={() => { setKind("new"); setGuestId("") }} />New person</label>
-          <label><input type="radio" name="account" checked={kind === "guest"} onChange={() => setKind("guest")} />Existing guest of {person.customer}</label>
+          <label><input type="radio" name="account" checked={kind === "guest"} onChange={() => setKind("guest")} />Continue an existing record</label>
           {needsGuest && (guests.error ? <ReadProblem error={guests.error} retry={guests.refetch} /> : !guests.data
-            ? <p role="status">Loading guests…</p> : !guests.data.length ? <p>No unlinked guests found for this customer.</p>
-            : <><p>Email is only a hint. Verify the guest’s identity separately before transferring access.</p>
-              <select className="ui-input" aria-label="Existing guest" value={guestId} onChange={e => setGuestId(e.target.value)}>
-                <option value="">Choose a guest</option>{guests.data.map(g => <option key={g.id} value={g.id} disabled={!!g.suspendedAt}>{g.suspendedAt && "Suspended · "}{g.displayName} · {g.email} · {g.entraOid}</option>)}
-              </select>{guests.data.some(g => g.suspendedAt) && <p>Reinstate a suspended guest before linking, or choose New person to approve without a link.</p>}{guest && <p>Guest object ID · {guest.entraOid}</p>}</>)}
+            ? <p role="status">Loading records…</p> : !guests.data.length ? <p>No records available for this customer.</p>
+            : <><p>Verify the person separately before continuing their history. A matching name or email is not enough.</p>
+              <select className="ui-input" aria-label="Existing record" value={guestId} onChange={e => setGuestId(e.target.value)}>
+                <option value="">Choose a record</option>{guests.data.map(g => <option key={g.id} value={g.id} disabled={!!g.suspendedAt}>{g.suspendedAt && "Suspended · "}{g.displayName} · {g.email} · {g.entraOid}</option>)}
+              </select>{guests.data.some(g => g.suspendedAt) && <p>Suspended records cannot be continued. Choose New person to approve without a link.</p>}{guest && <p>Guest object ID · {guest.entraOid}</p>}</>)}
         </fieldset>}
-        {approving && person.userId && <p>This request is already linked to the previous {person.wasGuest ? "guest" : "customer"} account.</p>}
-        {approving && (needsGuest || previousGuest) && <p className="notice-banner notice-banner-warning">Approval blocks guest sign-in. A guest who is also partner staff loses staff access until you return them to guest sign-in.</p>}
+        {approving && !chooseRecord && <p>This request is already linked to the previous {person.wasGuest ? "guest" : "customer"} account.</p>}
         <p>{name} · {person.customer}. {decisions[action][1]}</p>
         {footer && createPortal(<>
           {!chosen && actions.includes("reject") && <Button variant="outline" onClick={() => { choose("reject"); setNotice("") }}>Reject</Button>}
           {chosen && <Button variant="outline" onClick={reset}>Cancel</Button>}
-          <Button disabled={!valid} variant={["reject", "suspend", "revoke", "return-to-guest"].includes(action) ? "destructive" : "default"}
+          <Button disabled={!valid} variant={["reject", "suspend", "revoke"].includes(action) ? "destructive" : "default"}
             onClick={() => decide(action)}>{chosen ? "Confirm · " : ""}{approving ? "Approve" : decisions[action][0]}</Button>
         </>, footer)}
       </>}

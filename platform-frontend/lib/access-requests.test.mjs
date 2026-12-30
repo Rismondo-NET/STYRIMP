@@ -1,15 +1,20 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { consentAddress, availableActions, assignment, guestChange } from "./access-requests.ts"
+import { consentAddress, availableActions, assignment, nextStep } from "./access-requests.ts"
 import { accessAttention } from "./overview-attention.ts"
 
-test("guest changes keep the precise suspension time and only reopening requires an active customer", () => {
-  const guest = { customerStatus: "active", paused: false, suspendedAt: "2026-12-30T12:34:56.123456Z" }
-  assert.deepEqual(guestChange(guest), { suspended: false, expectedSuspendedAt: guest.suspendedAt })
-  for (const blocked of [{ ...guest, paused: true }, { ...guest, customerStatus: "suspended" }]) {
-    assert.equal(guestChange(blocked), null)
-    assert.deepEqual(guestChange({ ...blocked, suspendedAt: null }), { suspended: true, expectedSuspendedAt: null })
-  }
+test("former accounts give a next step without guessing who owns an approval", () => {
+  const record = { customerId: "example", customerStatus: "active" }
+  const settings = { configured: true, customers: [{ id: "example", enabled: true }] }
+  assert.equal(nextStep(record, settings), "Ask the person to sign in")
+  settings.customers[0].approved = 1
+  assert.match(nextStep(record, settings), /another record/)
+  settings.customers[0].pending = 1
+  assert.match(nextStep(record, settings), /pending/)
+  assert.match(nextStep({ ...record, suspendedAt: "then" }, settings), /without continuing/)
+  assert.match(nextStep(record, { ...settings, configured: false }), /Turn on/)
+  const [issue] = accessAttention({ ...customer, formerGuestsOnly: true }, { variant: "admin", roles: ["Partner.Admin"] })
+  assert.match(issue.href, /former-guests\?customerId=example$/)
 })
 
 test("consent uses only a known tenant and configured app", () => {
@@ -34,9 +39,9 @@ for (const [status, expected] of Object.entries({
     assert.deepEqual(availableActions({ status }, customer, false, false), [])
   })
 }
-test("only an approved, transferred guest can return and a hold prevents grants", () => {
+test("no approval restores guest access and a hold prevents grants", () => {
   const guest = { status: "Approved", guestBlocked: true }
-  assert.ok(availableActions(guest, customer, true, false).includes("return-to-guest"))
+  assert.ok(!availableActions(guest, customer, true, false).includes("return-to-guest"))
   for (const blocked of [{ ...customer, paused: true }, { ...customer, status: "suspended" }]) {
     assert.deepEqual(availableActions(guest, blocked, true, false), ["suspend", "revoke"])
     assert.deepEqual(availableActions({ status: "Pending" }, blocked, true, false), ["reject"])
@@ -90,7 +95,7 @@ test("the session method follows the sign-in and home tenant, with no guess for 
   const partner = "aaaaaaaa-0000-0000-0000-000000000001"
   const home = "bbbbbbbb-0000-0000-0000-000000000002"
   assert.equal(accountMethod(true, "customer", home, partner), "Your organisation's account")
-  assert.equal(accountMethod(false, "customer", home, partner), "Guest of your provider")
+  assert.equal(accountMethod(false, "customer", home, partner), undefined)
   assert.equal(accountMethod(false, null, home, partner), "Signed in as staff")
   assert.equal(accountMethod(false, null, partner, partner), "Signed in as staff")
   assert.equal(accountMethod(false, "customer", partner.toUpperCase(), partner), undefined)

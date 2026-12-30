@@ -173,7 +173,7 @@ test("the account menu names the user and role and holds the appearance and sign
   const menu = html.slice(html.indexOf('id="account-menu"'), html.indexOf("</header>"))
   assert.match(html, /popoverTarget="account-menu"/i)
   assert.match(menu, /<strong>Preview User<\/strong><span>Partner device operator<\/span><\/p>/)
-  for (const accountMethod of ["Signed in as staff", "Guest of your provider", "Your organisation's account"]) {
+  for (const accountMethod of ["Signed in as staff", "Your organisation's account"]) {
     const me = { roles: ["Customer.Viewer"], displayName: "Preview User", accountMethod }
     assert.ok(shell(me.roles, { variant: "customer", me }).includes(accountMethod.replace("'", "&#x27;")))
   }
@@ -281,7 +281,7 @@ test("server page loaders use the authenticated session kind for the same home t
   }, { fetch: async () => Response.json(me) })
   assert.equal((await loadMe()).accountMethod, "Signed in as staff")
   me.customerId = "example"
-  assert.equal((await portalAccess()).me.accountMethod, "Guest of your provider")
+  assert.equal((await portalAccess()).me.accountMethod, undefined)
   kind = "customer"
   assert.equal((await portalAccess()).me.accountMethod, "Your organisation's account")
 })

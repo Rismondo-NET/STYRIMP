@@ -11,7 +11,7 @@ export default async function StaffLogin({ searchParams }: { searchParams: Promi
   const target = returnAddress(returnTo, "admin")
   const session = await safeAuth()
   if (!error && session && session.kind !== "customer" && !session.error) {
-    redirect(session.user?.roles?.some(role => role.startsWith("Partner.")) && target ? target : "/dashboard")
+    redirect(target ?? "/dashboard")
   }
-  return <LoginView staff returnTo={target} errorMessage={loginErrorMessage(error)} />
+  return <LoginView staff returnTo={target} errorMessage={loginErrorMessage(error, true)} />
 }

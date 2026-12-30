@@ -15,7 +15,7 @@ export async function finishSignIn(apiUrl: string, accessToken: string | undefin
     if (response.ok && typeof payload?.userId === "string" && payload.userId) return { state: "ready" }
     if (response.status !== 403) return { state: "failed" }
 
-    return { state: "refused", message: typeof payload?.message === "string" ? payload.message : "Your account has no access. Please contact your partner." }
+    return { state: "refused", message: typeof payload?.message === "string" ? payload.message : "Staff sign-in was refused. Use a partner member account or open customer sign-in." }
   } catch {
     return { state: "failed" }
   }
