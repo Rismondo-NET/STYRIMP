@@ -36,6 +36,8 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
       {projected != null && <span className={styles.projected}>Month-end {price(projected)}</span>}
     </td>
   }
+  // Without a projection the forecast only repeats the amount so far.
+  const projected = (item: Amount) => item.forecast?.withoutProjection ? undefined : item.forecast
   function table(title: string, rows: Amount[], daily = false) {
     return <TableWrap className="autopilot-table-wrap">
       <table className={`ui-table ${styles.amounts}`} aria-label={`Amounts by ${title.toLowerCase()}`}>
@@ -44,8 +46,8 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
           <td>{daily ? date(item.name) : item.name}{item.id && item.id !== item.name && <code className="table-secondary-text">{item.id}</code>}
             {item.forecast && subscriptions.length > 1 && <span className="table-secondary-text">{forecastCoverage(item.forecast, true)}</span>}
           </td>
-          {admin && amount("Microsoft cost", item.cost, item.forecast?.cost)}
-          {amount(admin ? "Customer price" : "Price", item.total, item.forecast?.total)}
+          {admin && amount("Microsoft cost", item.cost, projected(item)?.cost)}
+          {amount(admin ? "Customer price" : "Price", item.total, projected(item)?.total)}
         </tr>)}</tbody>
       </table>
     </TableWrap>

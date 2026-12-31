@@ -69,11 +69,8 @@ internal sealed record AzureCostForecast(DateOnly? Through, int MonthDays, decim
             var missing = days - sub.RecordedDays;
             var amount = sub.Amount;
             if (days >= 7)
-            {
-                var charges = recurring[sub.Id];
-                var remaining = charges.Sum(x => x.Sample) * (monthDays - through.Day) / days;
-                amount += Math.Max(0, remaining - charges.Sum(x => x.Recent));
-            }
+                // Per service, so a spike in one service does not use up the projection of the others.
+                amount += recurring[sub.Id].Sum(x => Math.Max(0, x.Sample * (monthDays - through.Day) / days - x.Recent));
             total += amount;
             subscriptions[sub.Id] = Estimate(amount, sub.First, missing, days < 7 ? 1 : 0);
         }

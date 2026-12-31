@@ -89,8 +89,8 @@ test("gaps count as zero and short histories keep their recorded amount in the t
     assert.equal(short.forecast.withoutProjection, 1)
     assert.equal(short.forecast.total, short.total)
     assert.equal(short.days.length, 5)
-    assert.match(forecastCoverage(short.forecast, true), /This subscription.*seven/)
-    assert.match(forecastCoverage(recent.forecast, false), /1 subscription.*without a projection/)
+    assert.match(forecastCoverage(short.forecast, true), /first usage this month is too recent.*Only the amount so far/)
+    assert.match(forecastCoverage(recent.forecast, false), /1 subscription at the amount so far.*too recent for a projection/)
     assert.equal(recent.forecast.total, recent.subscriptions[0].forecast.total + short.total)
     if (!admin) assert.doesNotMatch(JSON.stringify([gap, filtered, recent, short]), /cost|margin|markup/i)
   }

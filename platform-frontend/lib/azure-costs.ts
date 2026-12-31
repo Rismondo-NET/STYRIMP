@@ -30,8 +30,8 @@ export function forecastReason(reason: Forecast["reason"], month: string) {
 export function forecastCoverage({ from, withoutProjection = 0, missingDays = 0 }: Forecast, single: boolean) {
   const notes = []
   if (withoutProjection) {
-    notes.push(single ? "This subscription has fewer than seven days of history. Only the amount so far is included."
-      : `The total includes ${withoutProjection} ${withoutProjection === 1 ? "subscription" : "subscriptions"} with fewer than seven days of history at the amount so far, without a projection.`)
+    notes.push(single ? "The first usage this month is too recent for a projection. Only the amount so far is included."
+      : `The total includes ${withoutProjection} ${withoutProjection === 1 ? "subscription" : "subscriptions"} at the amount so far, because the first usage this month is too recent for a projection.`)
   } else if (single && from && !from.endsWith("-01")) {
     notes.push(`This subscription’s average starts on ${date(from)}.`)
   }

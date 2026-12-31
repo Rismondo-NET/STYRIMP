@@ -89,6 +89,7 @@ public sealed class AzureCostForecastTests(DatabaseFactory host) : IClassFixture
     [InlineData(5, 10, 518, 562)]
     [InlineData(6, 10, -2, 40)]
     [InlineData(4, 10, 109, 130)]
+    [InlineData(8, 10, 1409, 3609)] // A spike in one service keeps the projection of the other.
     public async Task Forecast_adds_only_unreported_recurring_charges(int month, int syncDay, int soFar, int expected)
     {
         var now = new DateTimeOffset(2029, month, syncDay, 3, 0, 0, TimeSpan.Zero);
@@ -96,10 +97,11 @@ public sealed class AzureCostForecastTests(DatabaseFactory host) : IClassFixture
         var sub = Guid.NewGuid();
         var id = (await host.AddCustomerAsync()).Customer.Id;
         var rows = Enumerable.Range(1, syncDay - 1).Select(day => Row(snapshot, id, sub, day,
-            month switch { 1 => 10, 3 => day >= 29 ? 10 : 1, 4 => 1, _ => 2 },
+            month switch { 1 => 10, 3 => day >= 29 ? 10 : 1, 4 => 1, 8 => day == 8 ? 501 : 1, _ => 2 },
             month == 1 ? "Azure Marketplace" : "Compute")).ToList();
         if (month == 5) rows.Add(Row(snapshot, id, sub, 8, 500, "Software purchase"));
         if (month == 6) rows.Add(Row(snapshot, id, sub, 9, -20, "Credit"));
+        if (month == 8) rows.AddRange(Enumerable.Range(1, syncDay - 1).Select(day => Row(snapshot, id, sub, day, 100, "SQL")));
         if (month == 4) rows.Add(Row(snapshot, id, sub, 2, 100, "SendGrid Pro"));
         Assert.Equal(soFar, rows.Sum(x => x.Cost));
         await host.UseDatabaseAsync(async db =>

@@ -2344,8 +2344,8 @@ Within each subscription, a service with positive daily totals on two or more
 sample days counts as recurring. Divide these positive totals by the calendar
 days from first usage in the month through the cutoff. Multiply by the days left
 in the month after the cutoff, then subtract positive amounts already reported
-for those same services after the cutoff in that month. Add only a positive
-remainder to the full amount so far. This counts net credits and single-day
+for the same service after the cutoff in that month. Do this for each service and
+add only positive remainders to the full amount so far. This counts net credits and single-day
 purchases once. Combine subscriptions before rounding. Each displayed forecast
 is at least its corresponding amount so far, including any allocated cent.
 See [forecast limits](AZURE-COSTS.md#month-end-forecast).

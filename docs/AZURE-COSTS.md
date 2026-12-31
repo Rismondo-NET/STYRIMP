@@ -170,7 +170,7 @@ to come. The forecast never falls below the amount already shown.
 - The average starts on the first recorded usage day of the month. Later days
   without recorded usage count as zero through the cutoff. The report tells you how
   many such days there are, counted separately for each subscription.
-- With fewer than seven calendar days from first usage through the cutoff, the
+- With fewer than seven calendar days from first usage this month through the cutoff, the
   subscription contributes only its amount so far. Other subscriptions still get
   their forecasts.
 - A service with positive charges on at least two days in the sample counts as
@@ -178,9 +178,10 @@ to come. The forecast never falls below the amount already shown.
   Credits also count once. The stored service totals have no purchase type.
   A second purchase under the same service can look like recurring usage, and a
   service charged only once so far could recur.
-- STYRIMP multiplies the daily average of recurring charges by the days after
-  the cutoff. It subtracts any of those charges already reported for these days
-  and adds the difference only if positive. For example, €2 per day for the first
+- For each recurring service, STYRIMP multiplies the daily average by the days
+  after the cutoff. It subtracts that service's charges already reported for these
+  days and adds the difference only if positive. A sudden high charge in one
+  service does not reduce the forecast of the others. For example, €2 per day for the first
   nine days of March and a separate €5 credit give €13 so far. Using 1 to 7 March,
   STYRIMP expects €48 for the remaining 24 days. It already has €4 for 8 and
   9 March, so the forecast is €13 + €44 = €57 before markup.
