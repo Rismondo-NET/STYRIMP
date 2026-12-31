@@ -44,3 +44,6 @@ export function viennaTime(isoDate: string, time = "00:00", addDays = 0) {
   const guess = wall - offset(wall)
   return new Date(wall - offset(guess)).toISOString()
 }
+
+/** An HTTP date has whole seconds. The second counts as over, so a deadline ends early rather than late. */
+export const headerTime = (value: string | null | undefined) => Date.parse(value ?? "") + 999

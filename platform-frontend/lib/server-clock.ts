@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { headerTime } from "./datetime.ts"
 
 /** `ahead` is how far the server's clock is ahead of the browser's, in milliseconds. */
 type Clock = { readAt: string | null | undefined; ahead: number; now: number }
@@ -22,9 +23,6 @@ const start = (readAt?: string | null): Clock => {
 
 /** The server's time as far as this page knows it, or the browser's. */
 export const serverNow = () => Date.now() + (Number.isFinite(known) ? known : 0)
-
-/** An HTTP date has whole seconds. The second counts as over, so a deadline ends early rather than late. */
-export const headerTime = (value: string | null | undefined) => Date.parse(value ?? "") + 999
 
 /** Sends as `send` does and keeps the server's time of the last answer. */
 export function useAnswerTime<A extends unknown[]>(send: (...request: A) => Promise<Response>) {

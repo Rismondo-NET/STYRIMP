@@ -1,5 +1,4 @@
-import { formatDate, formatDateTime, viennaDayNumber } from "./datetime.ts"
-import { headerTime } from "./server-clock.ts"
+import { formatDate, formatDateTime, headerTime, viennaDayNumber } from "./datetime.ts"
 import { renewalDay } from "./renewal-requests.ts"
 
 /**
