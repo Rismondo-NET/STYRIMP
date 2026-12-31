@@ -52,6 +52,13 @@ public class LicenseSubscription
     [Column("raw_payload", TypeName = "jsonb")]
     public string? RawPayload { get; set; }
 
+    /// <summary>The last read of what happens at the end of the term: action, date, seats and, after a failure, the time of the last attempt. Never the raw answer.</summary>
+    [System.Text.Json.Serialization.JsonIgnore, Column("end_of_term", TypeName = "jsonb")]
+    public string? EndOfTerm { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore, Column("end_of_term_read_at")]
+    public DateTimeOffset? EndOfTermReadAt { get; set; }
+
     [Column("last_seen_at")]
     public DateTimeOffset LastSeenAt { get; set; }
 

@@ -16,6 +16,8 @@ public sealed class PartnerInvoice
     [Column("imported_at")] public DateTimeOffset ImportedAt { get; set; }
     [Column("complete")] public bool Complete { get; set; }
     [Column("matched_amount")] public string? MatchedAmount { get; set; }
+    /// <summary>The amount Microsoft listed, kept only when the lines do not add up to it.</summary>
+    [Column("listed_amount")] public decimal? ListedAmount { get; set; }
 }
 
 [Table("partner_invoice_lines"), PrimaryKey(nameof(InvoiceNumber), nameof(LineNumber))]
