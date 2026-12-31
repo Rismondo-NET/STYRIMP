@@ -81,6 +81,14 @@ test("mixed cart distinguishes subscription lookup, price failure and a confirme
   const partial = cartSummary([purchase, missing, reduction])
   assert.match(partial.warning, /1 of 2 items has no price/)
   assert.match(partial.totals[0], /14,00 per month/)
+  // No offer or seat count to look up. Reloading would not help, so the known total stays.
+  for (const line of [cartLinePrice({ kind: "purchase", trial: false, offer: undefined, prices: undefined }),
+    cartLinePrice({ ...addition, item: { ...item, quantity: null } })]) {
+    assert.equal(line.unit, "Price on request")
+    const known = cartSummary([purchase, line])
+    assert.match(known.totals[0], /14,00 per month/)
+    assert.match(known.warning, /1 of 2 items has no price/)
+  }
   const complete = cartSummary([purchase, cartLinePrice(addition), reduction])
   assert.equal(complete.warning, null)
   assert.match(complete.totals[0], /20,40 per month/)
