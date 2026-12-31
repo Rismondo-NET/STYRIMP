@@ -7,8 +7,10 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "platform-frontend"
@@ -78,21 +80,41 @@ def select():
         print(f"{job}={str(job in jobs).lower()}")
 
 
-def deploy_tests(folder=ROOT / "deploy/tests"):
-    """Run every installer test file in its own process, at the same time. Each uses its own temporary folders."""
+# A renamed or lost file fails here. A new file runs by itself and is added to this list.
+INSTALLER_TESTS = ("certificate", "client-secrets", "compose-environment", "images", "installer", "restore", "settings", "updater")
+
+
+def run_test(script, limit):
+    """Exit code and output. A file keeps the output of a test that hangs, even if its children still hold it open."""
+    with tempfile.TemporaryFile() as output:
+        test = subprocess.Popen([sys.executable, script], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code = test.wait(limit)
+        except subprocess.TimeoutExpired:
+            os.killpg(test.pid, signal.SIGKILL)
+            test.wait()
+            code = f"no result after {limit} seconds"
+        output.seek(0)
+        return code, output.read()
+
+
+def deploy_tests(folder=ROOT / "deploy/tests", expected=INSTALLER_TESTS, limit=720):
+    """Run every installer test file in its own process, at the same time. Each uses its own temporary folders.
+    The limit stays below the 15 minutes of the job, so a hanging file still shows its output."""
     scripts = sorted(folder.glob("*_test.py"))
-    if not scripts:
-        raise SystemExit("No installer tests found")
+    if missing := {f"{name}_test.py" for name in expected} - {script.name for script in scripts}:
+        raise SystemExit("Installer tests not found: " + ", ".join(sorted(missing)))
+    print("Running " + ", ".join(script.name for script in scripts), flush=True)
     failed = []
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        running = {pool.submit(subprocess.run, [sys.executable, script], cwd=ROOT, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT): script.name for script in scripts}
+        running = {pool.submit(run_test, script, limit): script.name for script in scripts}
         for done in as_completed(running):
-            result = done.result()
-            print(f"== {running[done]} (exit {result.returncode})", flush=True)
-            sys.stdout.buffer.write(result.stdout)
+            code, output = done.result()
+            print(f"== {running[done]} (exit {code})", flush=True)
+            sys.stdout.buffer.write(output)
             sys.stdout.flush()
-            if result.returncode:
+            if code != 0:
                 failed.append(running[done])
     if failed:
         raise SystemExit("Installer tests failed: " + ", ".join(sorted(failed)))

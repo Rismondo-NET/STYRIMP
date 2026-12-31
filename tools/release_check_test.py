@@ -205,22 +205,34 @@ class ReleaseCheck(unittest.TestCase):
         self.assertIn("python3 tools/ci.py deploy\n", (r.ROOT / ".github/workflows/deploy.yml").read_text())
         with tempfile.TemporaryDirectory() as folder:
             tests = Path(folder)
-            with self.assertRaises(SystemExit):
-                ci.deploy_tests(tests)
+            with self.assertRaises(SystemExit) as missing:
+                ci.deploy_tests(tests, ("a", "b"))
+            self.assertEqual("Installer tests not found: a_test.py, b_test.py", str(missing.exception))
             (tests / "a_test.py").write_text("print('ran a')")
             (tests / "b_test.py").write_text("raise SystemExit(1)")
             (tests / "c_test.py").write_text("print('ran c')")
             (tests / "fixture.py").write_text("raise SystemExit(1)")
             output = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
             with redirect_stdout(output), self.assertRaises(SystemExit) as failure:
-                ci.deploy_tests(tests)
+                ci.deploy_tests(tests, ("a", "b"))
             self.assertEqual("Installer tests failed: b_test.py", str(failure.exception))
             text = output.buffer.getvalue().decode()
             for expected in ("ran a", "ran c", "== b_test.py (exit 1)"):
                 self.assertIn(expected, text)
+            # The child process keeps the output open after its parent is gone.
+            (tests / "b_test.py").write_text("import subprocess, time\nprint('started b', flush=True)\n"
+                                             "subprocess.Popen(['sleep', '30'])\ntime.sleep(30)")
+            output = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with redirect_stdout(output), self.assertRaises(SystemExit):
+                ci.deploy_tests(tests, ("a", "b"), 2)
+            self.assertIn("== b_test.py (exit no result after 2 seconds)\nstarted b", output.buffer.getvalue().decode())
             (tests / "b_test.py").write_text("")
             with redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
-                ci.deploy_tests(tests)
+                ci.deploy_tests(tests, ("a", "b"))
+
+    def test_the_named_installer_tests_are_the_ones_in_the_folder(self):
+        self.assertEqual({p.name for p in (r.ROOT / "deploy/tests").glob("*_test.py")},
+                         {f"{name}_test.py" for name in ci.INSTALLER_TESTS})
 
     def test_summary_requires_jobs_selections_and_results(self):
         choices = {name: "true" for name in ci.PATHS}
