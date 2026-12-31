@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react"
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react"
 import { CheckCircle2, ChevronDown, Expand, Minimize2, Plus, ScanLine, Undo2, Upload } from "lucide-react"
 import Modal from "@/components/ui/modal"
 import { Button } from "@/components/ui/button"
@@ -28,34 +28,38 @@ type Props = {
   refresh: () => Promise<boolean | undefined>
   uncertain: () => void
   operations?: (id: string) => void
-  resume: (label: string) => void
 }
 const modes = { serial: "Serial + manufacturer + model", hardwareHash: "Hardware hash", windowsProductId: "Windows product ID" }
 const initial = () => [blank("serial")]
 
-export function Registration({ ref, draftKey, groups, customer, create, upload, enabled, loading, request, base, refresh, uncertain, operations, resume }: Props) {
-  const [kept] = useState(() => registrationDrafts.get(draftKey))
+export function Registration({ ref, draftKey, groups, customer, create, upload, enabled, loading, request, base, refresh, uncertain, operations }: Props) {
+  // Read once by the initial values below and not held, so finished and discarded rows can be freed.
+  const kept = () => registrationDrafts.get(draftKey)?.draft
   const [open, setOpen] = useState(false)
   const [wide, setWide] = useState(false)
-  const [target, setTarget] = useState(kept?.target ?? "")
-  const [name, setName] = useState(kept?.name ?? "")
+  const [target, setTarget] = useState(() => kept()?.target ?? "")
+  const [name, setName] = useState(() => kept()?.name ?? "")
   const [pending, setPending] = useState<string>()
   const [clear, setClear] = useState(false)
-  const [mode, setMode] = useState<Mode>(kept?.mode ?? "serial")
-  const [reuse, setReuse] = useState(kept?.reuse ?? true)
-  const [rows, setRows] = useState<Row[]>(kept?.rows ?? initial)
-  const [undo, setUndo] = useState(kept?.undo)
+  const [mode, setMode] = useState<Mode>(() => kept()?.mode ?? "serial")
+  const [reuse, setReuse] = useState(() => kept()?.reuse ?? true)
+  const [rows, setRows] = useState<Row[]>(() => kept()?.rows ?? initial())
+  const [undo, setUndo] = useState(() => kept()?.undo)
   const [focus, setFocus] = useState<{ index: number; field?: Field } | null>(null)
   const [error, setError] = useState("")
-  const [retryAt, setRetryAt] = useState(kept?.retryAt ?? 0)
+  const [retryAt, setRetryAt] = useState(() => kept()?.retryAt ?? 0)
   const [ignoredUser, setIgnoredUser] = useState(false)
   const [notice, setNotice] = useState("")
-  const [unknown, setUnknown] = useState(kept?.unknown ?? false)
-  const [busy, setBusy] = useState(false)
+  const [unknown, setUnknown] = useState(() => kept()?.unknown ?? false)
+  const [working, setWorking] = useState(false)
   const [result, setResult] = useState<{ id: string; summary: string; completed: boolean }>()
   const [templates, setTemplates] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const locked = useRef(false)
+  // The store owns a request in progress, so an editor that was opened again knows about it too.
+  const entry = useSyncExternalStore(registrationDrafts.subscribe, () => registrationDrafts.get(draftKey), () => undefined)
+  const sending = Boolean(entry?.sending)
+  const busy = working || sending
   useBusy(busy)
 
   const checks = useMemo(() => validate(rows), [rows])
@@ -78,17 +82,37 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
     return () => window.clearTimeout(timer)
   }, [retryAt])
 
-  // The page is rebuilt for every customer. The unsent draft waits here for this one, and the store warns before a reload.
-  const draft = { label: destination, target, name, mode, reuse, rows, undo, unknown, retryAt }
-  useEffect(() => {
-    // While a request runs, the request itself writes the draft.
-    if (!locked.current) registrationDrafts.keep(draftKey, dirty ? draft : undefined)
-  })
+  // The page is rebuilt for every customer. The unsent draft waits in the store for this one.
+  // Right after a switch the groups are still loading. The button keeps the name it had meanwhile.
+  const label = target && !creating && !group ? kept()?.label ?? destination : destination
+  const draft = { label, target, name, mode, reuse, rows, undo, unknown, retryAt }
+  useEffect(() => registrationDrafts.keep(draftKey, dirty ? draft : undefined))
 
   function reset() {
     setRows(initial()); setUndo(undefined); setName(""); setMode("serial"); setTarget(""); setReuse(true); setWide(false)
     setNotice(""); setError(""); setFocus(null); setIgnoredUser(false)
   }
+
+  // The answer of a request, also one that another editor of this draft sent.
+  const answer = entry?.answer
+  const [taken, setTaken] = useState<symbol>()
+  if (answer && answer.id !== taken) {
+    setTaken(answer.id)
+    const next = answer.draft
+    setError(answer.error ?? "")
+    if (next) {
+      setRows(next.rows); setUndo(next.undo); setUnknown(next.unknown); setRetryAt(next.retryAt)
+      if (answer.row !== undefined) setFocus({ index: answer.row })
+    } else {
+      reset(); setResult(answer.result); setOpen(true)
+    }
+  }
+  useEffect(() => {
+    if (!answer) return
+    registrationDrafts.read(draftKey)
+    if (answer.draft?.unknown) uncertain()
+    else if (!answer.draft) void refresh()
+  })
 
   function choose(id: string) {
     if (id === target) return
@@ -101,7 +125,7 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
       if (!dirty) {
         reset()
         setTarget(id ?? (upload && groups.length === 1 ? groups[0].deviceGroupId : ""))
-      } else if (id !== undefined && !unknown) choose(id)
+      } else if (id !== undefined && !unknown && !sending) choose(id)
       setOpen(true)
     },
   }))
@@ -109,7 +133,6 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
   function close() {
     if (busy) return
     setOpen(false); setResult(undefined); setPending(undefined); setClear(false); setTemplates(false)
-    resume(dirty ? destination : "")
   }
 
   function replace(next: Row[], label = "") {
@@ -137,20 +160,20 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
   }
 
   async function importFile(input?: File) {
-    if (!input || locked.current || unknown) return
+    if (!input || locked.current || sending || unknown) return
     if (!/\.csv$/i.test(input.name)) { setError("Choose a CSV file. For Excel, copy the cells and paste them into the list."); return }
     locked.current = true
-    setBusy(true)
+    setWorking(true)
     try {
       const bytes = await input.arrayBuffer().catch(() => null)
       if (!bytes) setError("Could not read the file. Save it as UTF-8 CSV and try again.")
       else insert(decodeCsv(bytes))
     } catch (reason) { setError((reason as Error).message) }
-    finally { locked.current = false; setBusy(false) }
+    finally { locked.current = false; setWorking(false) }
   }
 
   async function submit() {
-    if (!ready || locked.current) return
+    if (!ready || registrationDrafts.get(draftKey)?.sending) return
     const csv = new File([registrationCsv(rows)], "devices.csv", { type: "text/csv;charset=utf-8" })
     if (csv.size > maxBytes) { setError("The completed CSV exceeds 10 MB. Split the list and try again."); return }
     const body = new FormData()
@@ -159,19 +182,16 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
       body.set("deviceGroupId", groupName)
       body.set("deviceGroupName", groupName)
     }
-    locked.current = true
-    setBusy(true); setError(""); setNotice("")
-    // Someone can leave the page before the answer. Until then the outcome is unknown, so a returned draft is locked.
-    registrationDrafts.keep(draftKey, { ...draft, unknown: true })
+    setError(""); setNotice("")
+    // Whoever shows this draft when the answer arrives applies it. This editor may be gone by then.
+    const settle = registrationDrafts.send(draftKey, draft)
     try {
       const response = await request(base + "/device-groups" + (creating ? "" : "/" + encodeURIComponent(target) + "/devices/upload"), { method: "POST", body })
       const data: ApiErrorResponse & Partial<AutopilotTrackedWriteResponse> = await response.json().catch(() => null) ?? {}
       if (!data || notConfirmed(response.status, data) || data.error?.code === "PARTNER_CENTER_RESULT_UNKNOWN") throw new Error()
       if (!response.ok) {
         if (response.status === 429) {
-          const until = Date.now() + Math.max(1, retrySeconds(response.headers.get("Retry-After"))) * 1000
-          registrationDrafts.keep(draftKey, { ...draft, retryAt: until })
-          setRetryAt(until)
+          settle({ draft: { ...draft, retryAt: Date.now() + Math.max(1, retrySeconds(response.headers.get("Retry-After"))) * 1000 } })
           return
         }
         const message = response.status === 401 ? "Sign in again before registering devices." :
@@ -179,24 +199,20 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
           data.error?.message || data.message || "Registration refused. Check the device details and try again."
         const next = refusals(rows, data.error?.details, message)
         const index = next.findIndex(row => row.refusal)
-        registrationDrafts.keep(draftKey, { ...draft, rows: next, undo: undefined })
-        setRows(next); setUndo(undefined)
-        setError(index < 0 ? message : "Check the highlighted rows and correct or remove each device.")
-        if (index >= 0) setFocus({ index })
+        settle({ draft: { ...draft, rows: next, undo: undefined }, row: index < 0 ? undefined : index,
+          error: index < 0 ? message : "Check the highlighted rows and correct or remove each device." })
         return
       }
       if (!data.operationId && !["accepted", "success", "completed"].includes(data.status ?? "")) throw new Error()
-      setResult({ completed: data.status === "completed" || data.status === "success", id: data.operationId ?? "", summary: destination + " · " + complete + (complete === 1 ? " device" : " devices") })
-      registrationDrafts.keep(draftKey, undefined)
-      reset(); resume(""); refresh()
-    } catch { setUnknown(true); uncertain() }
-    finally { locked.current = false; setBusy(false) }
+      settle({ result: { completed: data.status === "completed" || data.status === "success", id: data.operationId ?? "",
+        summary: destination + " · " + complete + (complete === 1 ? " device" : " devices") } })
+    } catch { settle({ draft: { ...draft, unknown: true } }) }
   }
 
   async function unlock() {
-    setBusy(true)
+    setWorking(true)
     const refreshed = await refresh()
-    setBusy(false)
+    setWorking(false)
     if (refreshed) { setUnknown(false); setError("") }
     else setError("Could not refresh all device groups. Keep the draft locked and check again.")
   }
@@ -228,7 +244,7 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
     </> : <>
       <div className={styles.summary}><strong>{destination}</strong><span>{complete} complete · {fix} to fix</span></div>
       <Button className={styles.closeDraft} variant="ghost" disabled={busy} onClick={close}>Close draft</Button>
-      <Button disabled={!ready} onClick={submit}>{busy ? "Working…" : action}</Button>
+      <Button disabled={!ready} onClick={submit}>{sending ? "Sending…" : busy ? "Working…" : action}</Button>
     </>}>
     {result ? <div className={styles.result}><CheckCircle2 size={32} /><h3>{result.completed ? "Check finished" : "Accepted, not yet registered"}</h3>
       <p>{result.summary}</p><p>{operations && result.id ? "Check Operations for each device’s result." : "Check Partner Center for the final registration results."}</p></div>

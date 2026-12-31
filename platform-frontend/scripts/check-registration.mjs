@@ -226,4 +226,83 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
     await click("Start empty")
     await click("Close draft")
   }
+  // A request in progress belongs to the draft: an editor opened again can neither unlock nor send it a second time.
+  await resize(1440)
+  const name = 'document.querySelector(".customer-switcher-name").textContent'
+  const switchTo = async customer => {
+    await evaluate('document.querySelector(".customer-switcher-trigger").click()')
+    const option = `[...document.querySelectorAll(".customer-switcher-option")].find(o => o.getAttribute("aria-selected") === "false"${customer ? ` && o.querySelector("strong")?.textContent === ${JSON.stringify(customer)}` : ""})`
+    await wait(option)
+    await evaluate(option + ".click()")
+    if (customer) await wait(name + ` === ${JSON.stringify(customer)}`)
+  }
+  const answer = () => evaluate('window.dispatchEvent(new Event("styrimp:preview-answer"))')
+  const sends = () => evaluate("window.submissions")
+  const unloads = () => evaluate('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+  const hold = async () => {
+    await visit("admin-devices?state=held")
+    const own = await evaluate(name)
+    // Two entries in the history of this document, so that Back and Forward keep it.
+    await switchTo()
+    await wait(name + ` !== ${JSON.stringify(own)}`)
+    await switchTo(own)
+    await click("Register devices")
+    await wait(first)
+    await choose("preview-office")
+    await paste(sample)
+    await wait(button("Register 2 devices") + " && !" + button("Register 2 devices") + ".disabled")
+    await evaluate(`(() => {
+      window.submissions = 0
+      const original = FormData.prototype.set
+      FormData.prototype.set = function (...args) {
+        if (args[0] === "file") window.submissions++
+        return original.apply(this, args)
+      }
+    })()`)
+    await click("Register 2 devices")
+    await wait(button("Sending…"))
+    return own
+  }
+  const move = async (direction, own) => {
+    await evaluate(`history.${direction}()`)
+    await wait(name + (direction === "back" ? " !== " : " === ") + JSON.stringify(own) + ' && !document.querySelector(".modal-card")')
+  }
+  let own = await hold()
+  await move("back", own)
+  await move("forward", own)
+  await click("Resume draft · Office laptops")
+  await wait(button("Sending…"))
+  assert.ok(await evaluate(button("Sending…") + ".disabled && document.querySelector(\"#add-device-group\").matches(\":disabled\")"))
+  assert.ok(!await evaluate(button("I checked both · unlock draft") + " || " + button("Register 2 devices")), "nothing to unlock or send again")
+  await evaluate(button("Sending…") + ".click()")
+  assert.equal(await sends(), 1)
+  await answer()
+  await wait(button("Open Operations"))
+  assert.equal(await sends(), 1)
+  await click("Done")
+  await wait('!' + button("Resume draft · Office laptops"))
+  assert.equal(await unloads(), true)
+
+  // The answer arrives while another customer is shown.
+  own = await hold()
+  await move("back", own)
+  await answer()
+  assert.ok(!await evaluate('document.querySelector(".modal-card")'), "another customer learns nothing")
+  await evaluate("history.forward()")
+  await wait(name + ` === ${JSON.stringify(own)} && ` + button("Open Operations"))
+  await click("Done")
+
+  // Sign-out drops the draft also when the page stays, as after a cancelled unload warning. The late answer changes nothing.
+  own = await hold()
+  await move("back", own)
+  await move("forward", own)
+  assert.equal(await unloads(), false)
+  await evaluate('document.querySelector(".portal-signout-button").click()')
+  await wait('!' + button("Resume draft · Office laptops"))
+  assert.equal(await unloads(), true)
+  await answer()
+  await click("Register devices")
+  await wait(first + '.value === ""')
+  assert.ok(!await evaluate(button("Open Operations") + " || " + button("I checked both · unlock draft")))
+  await click("Close draft")
 }

@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { registrationDrafts } from "./registration-drafts"
 
 // Use the customer instance without changing next-auth/react's global base path.
 export function useCustomerAction() {
@@ -19,6 +20,8 @@ export function useCustomerAction() {
         field.value = value
         form.append(field)
       }
+      // Only now is the sign-out certain to be sent.
+      if (action === "signout") registrationDrafts.clear()
       document.body.append(form)
       form.submit()
     } catch {

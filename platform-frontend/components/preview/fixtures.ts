@@ -138,6 +138,9 @@ export function registrationRequest(state: string | null): typeof fetch {
         }
         return Response.json({ operationId: "preview-upload", status: "completed" })
       }
+      // The browser check answers when it is ready, to leave the page while the request runs.
+      if (state === "held") return new Promise<Response>(resolve => window.addEventListener("styrimp:preview-answer", () =>
+        resolve(Response.json({ operationId: "preview-upload", status: "accepted" }, { status: 202 })), { once: true }))
       if (state === "row-errors") return Response.json({ error: {
         message: "Review these devices.", details: [
           { rowNumber: 2, message: "Already in another device group. Check the serial number." },

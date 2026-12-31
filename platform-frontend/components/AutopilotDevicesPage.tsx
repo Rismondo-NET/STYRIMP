@@ -1,7 +1,7 @@
 "use client"
 
 import InventoryUpdate from "@/components/InventoryUpdate"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { AutopilotOperations, MoveDevicesDialog } from "@/components/AutopilotOperations"
 import Modal from "@/components/ui/modal"
 import { usePathname, useSearchParams } from "next/navigation"
@@ -186,8 +186,8 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
   const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null)
   const registration = useRef<Launcher>(null)
   const owner = selectedCustomerId + ":" + me.userId
-  const [savedDraft, setSavedDraft] = useState(() => ({ owner, label: registrationDrafts.get(owner)?.label ?? "" }))
-  const draft = savedDraft.owner === owner ? savedDraft.label : ""
+  const draft = useSyncExternalStore(registrationDrafts.subscribe, () => registrationDrafts.get(owner)?.draft?.label ?? "", () => "")
+  const signIn = useSyncExternalStore(registrationDrafts.subscribe, registrationDrafts.session, () => 0)
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false)
   const [moveDevices, setMoveDevices] = useState<AutopilotDevice[] | null>(null)
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false)
@@ -614,14 +614,14 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
         {devicesError ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesError}</p></div> : null}
       </div>}
 
-      {canUseOperations && <Registration key={owner} draftKey={owner} ref={registration} customer={customerName ?? me.customer?.name}
+      {canUseOperations && <Registration key={owner + ":" + signIn} draftKey={owner} ref={registration} customer={customerName ?? me.customer?.name}
         groups={sortedDeviceGroups} enabled={canStartUpload} loading={isLoading || isRefreshing} create={Boolean(capabilities?.canCreateDeviceGroup)}
         upload={Boolean(capabilities?.canUploadToExistingDeviceGroup)} request={requestData} base={buildBasePath(mode, selectedCustomerId)}
         uncertain={() => {
           setRefreshRequired(true)
           setActionNotice({ tone: "error", title: "Registration not confirmed", message: unknownWrite })
         }}
-        operations={id => showOperation(id, false)} refresh={refreshCurrentCustomer} resume={label => setSavedDraft({ owner, label })} />}
+        operations={id => showOperation(id, false)} refresh={refreshCurrentCustomer} />}
 
       {moveDevices && canWriteDevices && capabilities?.canMoveDevicesBetweenGroups ? (
         <MoveDevicesDialog key={selectedCustomerId} basePath={buildBasePath(mode, selectedCustomerId)}

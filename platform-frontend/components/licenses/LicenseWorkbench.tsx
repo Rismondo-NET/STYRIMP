@@ -17,7 +17,7 @@ import { changeNotice, matchesRenewal, matchesReturnWindow, renewalFilters, retu
 import { useServerNow } from "@/lib/server-clock"
 import { formatDateTime } from "@/lib/datetime"
 import { Tabs } from "@/components/ui/tabs"
-import { draftKeys, readDrafts, saveDrafts } from "./draft-storage"
+import { draftKeys, dropLegacyDrafts, readDrafts, saveDrafts } from "./draft-storage"
 import { validQuantity } from "@/lib/billing"
 import { cartLinePrice, cartSummary, seatSelection, type SeatPrices } from "@/lib/request-prices"
 import { useOfferPrices, useSeatPrices, type PreviewPrices } from "./useOfferPrices"
@@ -448,6 +448,14 @@ export default function LicenseWorkbench({
       // Storage can be blocked or contain a damaged draft. Keep the cart usable in memory.
     }
   }
+
+  useEffect(() => {
+    try {
+      dropLegacyDrafts(window.localStorage, keys)
+    } catch {
+      // Browsers can deny persistent storage.
+    }
+  }, [keys])
 
   useEffect(() => {
     if (!isHydrated || !keys.owned) return
