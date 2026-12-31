@@ -287,6 +287,7 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
             """).SingleAsync(token);
         // A policy stop before the first attempt says nothing about SMTP.
         var batches = db.NotificationOutbox.Where(x => (x.Decision == null ? settings.Enabled : settings.CustomerEnabled)
+                && (x.Kind != LicenseNoticeJob.Kind || x.Status != "typed_waiting" || x.DueAt != null)
                 && (changed == null || x.CreatedAt >= changed)
                 && (x.Attempts > 0 || x.Status != "failed" && x.Status != "typed_failed"))
             .GroupBy(x => x.BatchId)

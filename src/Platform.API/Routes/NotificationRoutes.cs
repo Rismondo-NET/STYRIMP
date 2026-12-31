@@ -77,7 +77,10 @@ public static partial class NotificationRoutes
         var rows = await db.NotificationOutbox.Where(x => x.Decision == null &&
             (requests.Contains(x.BatchId) || tests.Contains(x.BatchId)))
             .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.BatchId).ThenByDescending(x => x.UpdatedAt)
-            .Select(x => new { x.BatchId, Status = x.Kind == null ? x.Status : x.Status.Substring(6), x.UpdatedAt, x.UserErrorReason, Test = tests.Contains(x.BatchId) }).ToListAsync(token);
+            .Select(x => new { x.BatchId, Status = x.Kind == null ? x.Status : x.Status.Substring(6), x.UpdatedAt,
+                UserErrorReason = x.Kind == LicenseNoticeJob.Kind && x.Status == "typed_waiting" && x.DueAt == null
+                    ? "Waiting for current license data or reminder settings. STYRIMP checks again hourly." : x.UserErrorReason,
+                Test = tests.Contains(x.BatchId) }).ToListAsync(token);
         var deliveries = rows.GroupBy(x => x.BatchId).Select(batch =>
         {
             var sent = batch.Count(x => x.Status == "sent");

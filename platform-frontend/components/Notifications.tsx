@@ -253,7 +253,7 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
         </section>
         <section className={styles.panel} aria-labelledby="reminder-heading">
           <h2 id="reminder-heading">License reminders</h2>
-          <p>Both reminders are off by default. With Staff notifications on, each recipient above gets one summary of new deadlines per hourly check. Customers receive none.</p>
+          <p>Both reminders are off by default. With Staff notifications on, each hourly check sends staff up to 20 new deadlines in one email. The earliest come first. A second email can include deferred reminders. Customers receive none.</p>
           <label className={styles.row}>
             Term ends and renewals
             <input type="checkbox" className="customers-switch" role="switch" checked={form.renewalReminders}

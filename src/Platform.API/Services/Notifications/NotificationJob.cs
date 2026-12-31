@@ -54,20 +54,25 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 {
                     if (row.Status == "typed_waiting")
                     {
-                        var current = await LicenseNoticeJob.RecheckAsync(db, settings, row, DateTimeOffset.UtcNow, token);
-                        if (current.Count == 0)
-                        {
-                            // There is no skipped status. Retire only the unclaimed delivery, retaining
-                            // the deadlines and audit without reporting SMTP acceptance or failure.
-                            db.NotificationOutbox.Remove(row);
+                        var recipient = NotificationMail.ValidAddress(row.Recipient) &&
+                            settings.Recipients.Contains(row.Recipient, StringComparer.OrdinalIgnoreCase);
+                        var check = await LicenseNoticeDelivery.CheckAsync(db, row.BatchId, settings, now, token);
+                        if (check == null) { skipped.Add(row.Id); continue; }
+                        if (recipient && check.Deferred.Count > 0)
+                            await LicenseNoticeDelivery.DeferAsync(db, audit, row, check, now, token);
+                        var retire = !recipient || check.Ready.Count == 0 && check.Deferred.Count == 0;
+                        if (retire) db.NotificationOutbox.Remove(row);
+                        if (retire || check.Skipped > 0)
                             await audit.WriteAsync(null, null, "notifications.skipped", "notification_delivery", row.Id,
-                                "success", new { row.BatchId }, token);
+                                "success", new { row.BatchId, recipientRemoved = !recipient, skippedCount = check.Skipped }, token);
+                        if (!recipient || check.Ready.Count == 0)
+                        {
                             await tx.CommitAsync(token);
                             handled++;
                             continue;
                         }
                         if (problem == null)
-                            digest = LicenseNoticeDigest.Compose(current, [row.Recipient], ConsoleAddress())[row.Recipient];
+                            digest = LicenseNoticeDigest.Compose(check.Ready, [row.Recipient], ConsoleAddress())[row.Recipient];
                     }
                 }
                 else if (row.Kind != null)

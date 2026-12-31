@@ -10,14 +10,17 @@ internal static class LicenseNoticeDigest
     internal const int Limit = 20;
     private static readonly TimeZoneInfo Vienna = TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna");
 
+    internal static IEnumerable<LicenseNotice> Ordered(IEnumerable<LicenseNotice> notices) =>
+        notices.DistinctBy(n => n.Key).OrderBy(n => n.Deadline).ThenBy(n => n.Key.CustomerId)
+            .ThenBy(n => n.Key.SubscriptionId, StringComparer.Ordinal).ThenBy(n => n.Key.Kind, StringComparer.Ordinal);
+
     // Call once with the rechecked notices for the run and the still-enabled staff addresses.
     // No recipient address, request notes, raw payloads or prices belong in the message.
     public static IReadOnlyDictionary<string, NotificationMessage> Compose(IEnumerable<LicenseNotice> notices,
         IEnumerable<string> staffRecipients, Uri console)
     {
         var messages = new Dictionary<string, NotificationMessage>(StringComparer.OrdinalIgnoreCase);
-        var items = notices.DistinctBy(n => n.Key).OrderBy(n => n.Deadline)
-            .ThenBy(n => n.Key.CustomerId).ThenBy(n => n.Key.SubscriptionId, StringComparer.Ordinal).ToArray();
+        var items = Ordered(notices).ToArray();
         if (items.Length == 0) return messages;
 
         // Apply the limit before grouping so a large customer cannot crowd out earlier deadlines.

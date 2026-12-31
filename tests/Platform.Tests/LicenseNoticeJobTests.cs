@@ -27,8 +27,10 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
     private sealed class Sender(MailResult result) : INotificationSender
     {
         public List<NotificationMessage> Messages { get; } = [];
+        public List<string> Addresses { get; } = [];
         public Task<MailResult> SendAsync(NotificationSettings server, string recipient, NotificationMessage message, CancellationToken token)
         {
+            Addresses.Add(recipient);
             Messages.Add(message);
             return Task.FromResult(result);
         }
@@ -45,9 +47,9 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
         return true;
     });
 
-    private Task<List<NotificationMessage>> Deliver(MailResult result = MailResult.Accepted) => host.UseDatabaseAsync(async db =>
+    private Task<List<NotificationMessage>> Deliver(MailResult result = MailResult.Accepted, Sender? capture = null) => host.UseDatabaseAsync(async db =>
     {
-        var sender = new Sender(result);
+        var sender = capture ?? new Sender(result);
         await new NotificationJob(db, new AuditService(db), Mail, sender,
             host.Factory.Services.GetRequiredService<GeneralSettingsExchange>(),
             host.Factory.Services.GetRequiredService<CertificateExchange>(), new ConfigurationManager()).RunAsync(Token);
@@ -182,8 +184,6 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
     [InlineData("suspended")]
     [InlineData("module")]
     [InlineData("recipients")]
-    [InlineData("master")]
-    [InlineData("reminders")]
     public async Task Obsolete_digest_ends_without_mail_or_false_delivery_result(string change)
     {
         await Seed();
@@ -195,8 +195,6 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
             if (change == "suspended") customer.Status = "suspended";
             if (change == "module") customer.AllowedModules = ["autopilot"];
             if (change == "recipients") settings.Recipients = [];
-            if (change == "master") settings.Enabled = false;
-            if (change == "reminders") settings.RenewalReminders = false;
             return await db.SaveChangesAsync(Token);
         });
         Assert.Empty(await Deliver());
@@ -229,9 +227,13 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
         Assert.Equal("1 license deadline", message.Subject);
         Assert.Contains("Updated", message.Body);
         Assert.Contains("Renews with 42 seats", message.Body);
-        var row = await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(Token));
-        Assert.Equal("typed_sent", row.Status);
+        var row = await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(n => n.Status == "typed_sent", Token));
         Assert.Equal(2, row.Attempts);
+        await Settings(s => s.ReturnWindowReminders = true);
+        await Plan();
+        var resumed = Assert.Single(await Deliver());
+        Assert.Contains("Return window", resumed.Body);
+        Assert.DoesNotContain("Last day of term", resumed.Body);
     }
 
     [Fact]
@@ -254,7 +256,10 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync(
             $"{Path}/license-reminders/{other.Customer.Id}/{item}", dismiss, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync(path, dismiss, Token)).StatusCode);
-        Assert.Contains("Return window", Assert.Single(await Deliver()).Body);
+        var remaining = Assert.Single(await Deliver());
+        Assert.Contains("Return window", remaining.Body);
+        Assert.DoesNotContain("Last day of term", remaining.Body);
+        Assert.Equal("1 license deadline", remaining.Subject);
         var later = DateTimeOffset.UtcNow.AddDays(1);
         await Plan(later);
         Assert.False(await host.UseDatabaseAsync(db => db.LicenseNotices.AnyAsync(n => n.Stage == "7d", Token)));
@@ -304,5 +309,141 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
         Assert.Contains("Renews with 12 seats", html);
         Assert.Contains("Return window closes", html);
         Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(Token)));
+    }
+
+    private Task Sync(Guid id, string status) => host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == id)
+        .ExecuteUpdateAsync(set => set.SetProperty(c => c.LicensesLastSyncStatus, status), Token));
+
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("stale")]
+    [InlineData("retry")]
+    [InlineData("lead")]
+    [InlineData("switch")]
+    [InlineData("master")]
+    public async Task Unsent_stage_recovers_on_a_later_plan(string change)
+    {
+        var (user, _) = await Seed(change == "lead" ? 25 : 0);
+        await Plan();
+        if (change == "retry")
+        {
+            Assert.Single(await Deliver(MailResult.TemporaryFailure));
+            await host.UseDatabaseAsync(db => db.NotificationOutbox.ExecuteUpdateAsync(
+                set => set.SetProperty(n => n.DueAt, DateTimeOffset.UtcNow.AddMinutes(-1)), Token));
+        }
+        if (change is "failed" or "retry") await Sync(user.Customer.Id, "failed");
+        if (change == "stale")
+            await host.UseDatabaseAsync(db => db.Customers.ExecuteUpdateAsync(
+                set => set.SetProperty(c => c.LicensesLastSyncSuccessAt, DateTimeOffset.UtcNow.AddDays(-3)), Token));
+        if (change == "lead") await Settings(s => s.RenewalLeadDays = 10);
+        if (change == "switch") await Settings(s => s.RenewalReminders = false);
+        if (change == "master") await Settings(s => s.Enabled = false);
+        Assert.Empty(await Deliver());
+        var paused = await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(Token));
+        Assert.Equal("typed_waiting", paused.Status);
+        Assert.Null(paused.DueAt);
+        Assert.Null(paused.UserErrorReason);
+        await Plan();
+        Assert.Empty(await Deliver());
+        await Sync(user.Customer.Id, "success");
+        if (change == "stale")
+            await host.UseDatabaseAsync(db => db.Customers.ExecuteUpdateAsync(
+                set => set.SetProperty(c => c.LicensesLastSyncSuccessAt, user.Customer.LicensesLastSyncSuccessAt), Token));
+        await Settings(s => { s.RenewalLeadDays = 30; s.Enabled = s.RenewalReminders = true; });
+        await Plan();
+        Assert.Single(await Deliver());
+        await Plan();
+        Assert.Empty(await Deliver());
+        var sent = await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(n => n.Status == "typed_sent", Token));
+        Assert.Equal(change == "retry" ? 2 : 1, sent.Attempts);
+    }
+
+    [Fact]
+    public async Task Mixed_digest_defers_only_unverified_deadlines_for_recipients_still_waiting()
+    {
+        var (first, _) = await Seed(0);
+        await Seed(0, currency: "USD");
+        await Settings(s => s.Recipients = [Staff, "later@example.test", "also@example.test"]);
+        await Plan();
+        await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.Recipient != Staff)
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.DueAt, DateTimeOffset.UtcNow.AddHours(1)), Token));
+        Assert.Equal("2 license deadlines", Assert.Single(await Deliver()).Subject);
+        await Sync(first.Customer.Id, "failed");
+        await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.Status == "typed_waiting")
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.DueAt, DateTimeOffset.UtcNow.AddMinutes(-1)), Token));
+        var verified = await Deliver();
+        Assert.Equal(2, verified.Count);
+        Assert.All(verified, m => { Assert.Contains("Example USD", m.Body); Assert.DoesNotContain("Example EUR", m.Body); });
+        await Sync(first.Customer.Id, "success");
+        await Plan();
+        var recovered = new Sender(MailResult.Accepted);
+        await Deliver(capture: recovered);
+        Assert.Equal(["also@example.test", "later@example.test"], recovered.Addresses.Order().ToArray());
+        Assert.All(recovered.Messages, m => { Assert.Contains("Example EUR", m.Body); Assert.DoesNotContain("Example USD", m.Body); });
+        Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "notifications.deferred", Token)));
+    }
+
+    [Fact]
+    public async Task Busy_customer_does_not_block_unrelated_mail()
+    {
+        var (user, _) = await Seed(0);
+        await Plan();
+        await host.UseDatabaseAsync(async db =>
+        {
+            db.NotificationOutbox.AddRange(NotificationDelivery.CreateBatch([Staff], Guid.NewGuid(), DateTimeOffset.UtcNow));
+            return await db.SaveChangesAsync(Token);
+        });
+        await host.UseDatabaseAsync(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await db.Database.ExecuteSqlAsync($"SELECT id FROM customers WHERE id = {user.Customer.Id} FOR NO KEY UPDATE", Token);
+            var sending = Deliver();
+            if (await Task.WhenAny(sending, Task.Delay(TimeSpan.FromSeconds(4), Token)) != sending)
+                await tx.RollbackAsync(Token);
+            Assert.Equal("STYRIMP notification test", Assert.Single(await sending).Subject);
+            return true;
+        });
+        Assert.Equal("1 license deadline", Assert.Single(await Deliver()).Subject);
+    }
+
+    [Fact]
+    public async Task A_new_stage_supersedes_the_queued_stage_at_send_time()
+    {
+        await Seed(0);
+        await Plan();
+        // Simulate a 1-day digest still waiting at Vienna midnight, with the same occurrence.
+        await host.UseDatabaseAsync(db => db.LicenseNotices.ExecuteUpdateAsync(set => set.SetProperty(n => n.Stage, "1d"), Token));
+        Assert.Empty(await Deliver());
+        await Plan();
+        Assert.Single(await Deliver());
+        Assert.True(await host.UseDatabaseAsync(db => db.LicenseNotices.AnyAsync(n => n.Stage == "0d", Token)));
+    }
+
+    [Fact]
+    public async Task Overflow_stays_unrecorded_until_the_next_bounded_digest()
+    {
+        var (user, _) = await Seed(0);
+        await host.UseDatabaseAsync(async db =>
+        {
+            for (var i = 0; i < LicenseNoticeDigest.Limit + 2; i++)
+                db.LicenseSubscriptions.Add(new()
+                {
+                    Id = Guid.NewGuid(), CustomerId = user.Customer.Id, PartnerCenterSubscriptionId = $"item-{i:D2}",
+                    FriendlyName = $"Line {i:D2}", Status = "active", LastSeenAt = user.Customer.LicensesLastSyncSuccessAt!.Value,
+                    CommitmentEndAt = DateTimeOffset.UtcNow.AddDays(4)
+                });
+            return await db.SaveChangesAsync(Token);
+        });
+        await Plan();
+        Assert.Equal(LicenseNoticeDigest.Limit, await host.UseDatabaseAsync(db => db.LicenseNotices.CountAsync(Token)));
+        var first = Assert.Single(await Deliver());
+        Assert.Contains("Office", first.Body);
+        await Plan();
+        var next = Assert.Single(await Deliver());
+        Assert.Equal("3 license deadlines", next.Subject);
+        for (var i = 0; i < LicenseNoticeDigest.Limit + 2; i++)
+            Assert.NotEqual(first.Body.Contains($"Line {i:D2}"), next.Body.Contains($"Line {i:D2}"));
+        await Plan();
+        Assert.Empty(await Deliver());
     }
 }

@@ -47,10 +47,15 @@ export function DeadlineReminders({ customerId, item, preview }: {
   async function change(row: Deadline) {
     if (busy || !rows) return
     setBusy(true)
+    setError("")
     setResult("")
     const dismiss = !row.dismissedAt
     try {
       if (preview) {
+        if (new URLSearchParams(location.search).get("state") === "reminder-refused") {
+          setError("This reminder has changed. Reopen the subscription to check it.")
+          return
+        }
         setRows(rows.map(value => value === row ? { ...value, dismissedAt: dismiss ? new Date().toISOString() : null, canRestore: dismiss } : value))
       } else {
         const response = await fetch(path, {
@@ -68,8 +73,7 @@ export function DeadlineReminders({ customerId, item, preview }: {
     } finally { setBusy(false) }
   }
 
-  if (error) return <p role="alert">{error}</p>
-  if (!rows) return <p role="status">Checking staff reminders…</p>
+  if (!rows) return error ? <p role="alert">{error}</p> : <p role="status">Checking staff reminders…</p>
   if (!rows.length) return <p>No staff reminders recorded for these dates.</p>
   return <>
     <p>Dismiss a deadline to stop further emails for all staff for that date. You can restore it within 30 days.</p>
@@ -83,6 +87,7 @@ export function DeadlineReminders({ customerId, item, preview }: {
           </Button>}
       </div>
     })}
+    {error && <p role="alert">{error}</p>}
     <p role="status">{result}</p>
   </>
 }

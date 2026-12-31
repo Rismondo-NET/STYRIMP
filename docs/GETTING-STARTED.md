@@ -308,10 +308,10 @@ that sync is over 48 hours old. Suspended customers show the open request status
 
 In [Settings > Notifications](INSTALL.md#customer-request-email), partner administrators
 can turn on **License reminders**. Both switches start off. With **Staff notifications**
-on, each saved staff recipient gets one summary per hourly check when deadlines are due.
-It lists the earliest 20 deadlines across customers and counts any others. It includes
-the customer, subscription and dates, with the scheduled action when known. It contains
-no prices. Customers receive no summary.
+on, each hourly check queues one summary of up to 20 new deadlines per staff recipient.
+The earliest deadlines across customers come first. Any others stay eligible for the
+next hourly check while they still apply. The email lists the customer, subscription,
+dates and scheduled action when known. It contains no prices. Customers receive no summary.
 
 - **Term ends and renewals** starts 8 to 60 days before the last day of the term
   (default 30), then repeats 7 days before, 1 day before and on that day in Vienna.
@@ -321,7 +321,11 @@ no prices. Customers receive no summary.
 
 The hourly check needs an active customer, Licenses and Auto-sync on, and a successful
 inventory no older than 48 hours. After a pause, only the current reminder goes out.
-STYRIMP checks the dates, recipient and settings again before sending.
+STYRIMP checks the dates, recipient and settings again before sending. If a sync
+fails, the inventory gets too old or reminder settings change, verified deadlines
+still go out. Other deadlines wait for a later check. Each hour STYRIMP can send
+one additional summary of deferred reminders to staff who missed them. An expired
+deadline or a stage that has passed is skipped. Removed recipients get no further mail.
 
 In **Licenses > Subscriptions**, open a subscription with a recorded reminder.
 Choose **Dismiss deadline** beside the date to stop further emails for that deadline

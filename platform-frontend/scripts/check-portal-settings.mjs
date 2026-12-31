@@ -177,5 +177,13 @@ export async function checkLicenseReminders({ resize, visit, evaluate, wait, sch
     await evaluate(button("Restore deadline") + ".click()")
     await wait('document.querySelector("dialog[open]")?.innerText.includes("Deadline restored for all staff.")')
     await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
+    await visit("admin-licenses?customerId=cust-1&tab=subscriptions&renewal=60&state=reminder-refused")
+    await wait(row)
+    await evaluate(row + '.querySelector("[aria-haspopup=dialog]").click()')
+    await wait(button("Dismiss deadline"))
+    await evaluate(button("Dismiss deadline") + ".click()")
+    await wait('document.querySelector("dialog[open] [role=alert]")?.innerText.includes("This reminder has changed")')
+    assert.ok(await evaluate("Boolean(" + button("Dismiss deadline") + ")"), "a refused change must keep the deadline visible")
+    await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
   }
 }
