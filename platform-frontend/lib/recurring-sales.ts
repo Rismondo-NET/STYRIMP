@@ -10,7 +10,7 @@ type SalesCustomer = {
   id: string; name: string; markupMissing: boolean; subscriptionsReadAt: string | null; lastSyncStatus: string | null
   inventoryStale: boolean; incomplete: boolean; unpriced: number; totals: SalesTotal[]
 }
-export type RecurringSales = { asOf: string; customers: SalesCustomer[]; totals: SalesTotal[]; incomplete: boolean; unpriced: number }
+export type RecurringSales = { asOf: string; customers: SalesCustomer[]; totals: SalesTotal[]; incomplete: boolean; unpriced: number; notIncluded: number }
 export type SalesRow = { id: string; customer: SalesCustomer; total: SalesTotal | null; inventory: string; state: string; period: string }
 
 export function salesPeriod(t: SalesTotal) {
