@@ -94,7 +94,7 @@ test("the current Vienna month and prior month use actual names and flag unreada
     devices: { readAt: null, count: null, incomplete: true, changes: [] } })
   for (const text of ["Month to date, until 01.04.2024", "March 2024", "April 2024", "seat history could not be read",
     "Requests opened in earlier months are not listed", "Plan A", "20", "At renewal 01.05.2024", "Scheduled", "Plan B", "-3",
-    "Completed 01.04.2024", "device results could not be read"])
+    "Completed 01.04.2024", "device results could not be confirmed"])
     assert.ok(html.includes(text), text)
   assert.doesNotMatch(html, /Selected|Previous|No device results|No successful device/)
   assert.doesNotMatch(handout({}), /Month to date/)
@@ -117,10 +117,10 @@ test("renewal states, data warnings and estimated totals stay explicit in the ha
     "The last successful snapshot is shown.", "Excludes reservations and savings plans."])
     assert.ok(html.includes(text), text)
   assert.equal(html.split("This report is not an invoice.").length, 2)
-  assert.doesNotMatch(html, /selling price|Renews 30.03.2024/)
+  assert.doesNotMatch(html, /selling price|Renews 30.03.2024|Check the last reading/)
 })
 
-test("sender is text only, absent from form submissions, and the print title is restored", () => {
+test("sender is text only, scoped to this sign-in and absent from form submissions", () => {
   const props = { months: ["2024-03"], selected: "2024-03", back: "/msp/customer", customerId: "customer", report: example }
   const html = renderToStaticMarkup(createElement(components.CustomerReport, props))
   const input = html.match(/<input type="text"[^>]+>/)?.[0]
@@ -129,18 +129,26 @@ test("sender is text only, absent from form submissions, and the print title is 
   const sheet = renderToStaticMarkup(createElement(components.Handout, { report: example, sender: "<Example>" }))
   assert.match(sheet, /Prepared by &lt;Example&gt;/)
   assert.doesNotMatch(sheet, /<Example>/)
-  const document = { title: "Original" }
-  let restore
-  const react = { ...require("react"), useEffect: effect => { restore = effect() }, useSyncExternalStore: (_, read) => read() }
+  const react = { ...require("react"), useSyncExternalStore: (_, read) => read() }
   const values = new Map()
   const window = { sessionStorage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) } }
-  const { CustomerReport } = load("../components/CustomerReport.tsx", { ...imports, react }, { window, document })
+  const { CustomerReport } = load("../components/CustomerReport.tsx", { ...imports, react }, { window })
   values.set("styrimp:report-sender:session:customer", "Example team")
   assert.doesNotMatch(renderToStaticMarkup(createElement(CustomerReport, props)), /Example team/)
-  restore()
   const preview = renderToStaticMarkup(createElement(CustomerReport, { ...props, signedInAt: "session" }))
   assert.match(preview, /Prepared by Example team/)
-  assert.equal(document.title, "Example - Service report 2024-03")
-  restore()
-  assert.equal(document.title, "Original")
+})
+
+test("uncertain device actions show only confirmed counts and the uncertainty stays with the action", () => {
+  const html = handout({ devices: { readAt: asOf, count: 15, incomplete: true, changes: [
+    { kind: "Devices registered", count: 0, incomplete: true },
+    { kind: "Devices moved", count: 2, incomplete: true },
+    { kind: "Devices removed", count: 3, incomplete: false },
+  ] } })
+  assert.match(html, /Some device results could not be confirmed\./)
+  assert.match(html, /Devices registered.*Unknown/)
+  assert.doesNotMatch(html, />0</)
+  assert.match(html, /2 confirmed, some not confirmed/)
+  assert.match(html, />3</)
+  assert.doesNotMatch(html, /3 confirmed/)
 })

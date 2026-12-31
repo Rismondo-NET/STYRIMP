@@ -11,6 +11,7 @@ import { visibleAreas } from "../lib/activity.ts"
 import { buildCommands, buildLinks, buildNavigation } from "../lib/navigation.ts"
 import { buildAttention } from "../lib/overview-attention.ts"
 import { sourceLink } from "../lib/source.ts"
+import { checkReportTitle } from "./check-report-title.mjs"
 
 let webPort, apiPort, web
 const tenant = "00000000-0000-4000-8000-000000000001", customer = "00000000-0000-4000-8000-0000000000aa"
@@ -33,6 +34,7 @@ function answer(request, response) {
   calls.push(`${request.method} ${request.url}`)
   if (state.hold) return state.hold(request, response)
   const send = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)) }
+  if (state.report && state.report(url, send)) return
   if (url.pathname === "/health/ready") return send(200, { status: "ready", checks: { postgres: "ok", storage: "ok" } })
   if (url.pathname === "/organizations/oauth2/v2.0/token") return state.refreshError ? send(401, state.refreshError) : send(200, state.exchange)
   if (url.pathname === "/common/discovery/v2.0/keys") return send(200, { keys: [state.key] })
@@ -79,7 +81,7 @@ function answer(request, response) {
   return send(200, [])
 }
 
-async function get(path, options = {}) {
+async function sessionCookie(options = {}) {
   const secure = options.headers?.["x-forwarded-proto"] === "https"
   const staff = state.partner || options.staff
   const salt = staff ? (secure ? "__Secure-authjs.session-token" : "authjs.session-token") : (secure ? "__Host-customer.session" : "customer.session")
@@ -87,6 +89,11 @@ async function get(path, options = {}) {
   const cookie = await encode({ salt, secret: key, token: {
     name: "Test", rawClaims: options.rawClaims, oid: person, tid: tenant, roles: state.roles, accessToken: options.accessToken ?? accessToken(state.roles),
     refreshToken: "local", accessTokenExpiresAt: options.expired ? 1 : Date.now() + 3_600_000 } })
+  return { name: salt, value: cookie }
+}
+
+async function get(path, options = {}) {
+  const { name: salt, value: cookie } = await sessionCookie(options)
   // http.request keeps the path exactly as written; fetch would normalise it first.
   return new Promise((resolve, reject) => {
     const request = http.request({ host: "127.0.0.1", port: webPort, path, method: options.method ?? "GET", signal: options.signal,
@@ -135,6 +142,11 @@ after(async () => {
     next.kill()
     await exited
   }
+})
+
+test("customer report title follows the built console through navigation and Back", async () => {
+  state = { partner: true, roles: ["Partner.Admin"], modules: [] }
+  await checkReportTitle(web, customer, tenant, await sessionCookie(), state)
 })
 
 for (const [method, ends] of [["GET", true], ["POST", false]]) test(`a browser that gives up a ${method} ${ends ? "also ends" : "does not end"} it in the API`, async () => {

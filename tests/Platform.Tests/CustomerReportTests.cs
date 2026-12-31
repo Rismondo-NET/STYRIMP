@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Platform.API.Routes;
 using Platform.Core.Entities;
+using Platform.Core.Models;
 using Platform.Core.Modules.Customers;
 
 namespace Platform.Tests;
@@ -80,7 +82,7 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
                     SubscriptionName = "private", Service = "private", UsageDate = snapshot.Month });
                 db.AutopilotPartnerCenterDevices.Add(new() { CustomerId = key, SyncedAt = sync, Serial = "private", UploadedBy = "private" });
                 db.AuditEvents.Add(new() { CustomerId = key, Action = "autopilot.move.device_result", CreatedAt = at,
-                    Result = "success", Detail = """{"staff":"private"}""" });
+                    Result = "success", Detail = """{"Step":"moved","staff":"private"}""" });
                 foreach (var date in new[] { at, at.AddSeconds(-1), until })
                     db.LicenseCommerceActions.Add(new() { CustomerId = key, ActionType = "buy", CreatedAt = date,
                         Status = "executed", ConfirmationNote = "private", FailureReason = "private", ProviderResponseRaw = "private" });
@@ -247,7 +249,7 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
                 : order.GetProperty("renewal").ValueKind == JsonValueKind.Object
                     ? order.GetProperty("renewal").GetProperty("state").GetString() switch
                     {
-                        "needs_review" => "Check needed", "completed" => "Scheduled", "closed" => "Closed",
+                        "needs_review" => "Check needed", "completed" => "Was scheduled for 01.05.2024", "closed" => "Closed",
                         _ => throw new InvalidDataException()
                     }
                     : statuses[i] switch
@@ -260,10 +262,20 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
         }
         Assert.Equal("Rejected", rows[9].GetProperty("outcome").GetString());
         Assert.Equal("Could not complete", rows[10].GetProperty("outcome").GetString());
-        Assert.Equal("Scheduled", rows[13].GetProperty("outcome").GetString());
+        Assert.Equal("Was scheduled for 01.05.2024", rows[13].GetProperty("outcome").GetString());
         Assert.Equal("2024-05-01", rows[13].GetProperty("renewalDate").GetString());
         Assert.Equal(JsonValueKind.Null, rows[13].GetProperty("completedAt").ValueKind);
         Assert.Empty(host.PartnerCenter.Calls);
+    }
+
+    [Fact]
+    public void Renewal_outcome_changes_only_after_the_scheduled_day()
+    {
+        var date = new DateOnly(2026, 11, 12);
+        var order = new LicenseCommerceActionSummary { Status = "executed", Renewal = new(date, 5, "completed", null) };
+        Assert.Equal("Scheduled", CustomerReportRoutes.Outcome(order, date.AddDays(-1)));
+        Assert.Equal("Scheduled", CustomerReportRoutes.Outcome(order, date));
+        Assert.Equal("Was scheduled for 12.11.2026", CustomerReportRoutes.Outcome(order, date.AddDays(1)));
     }
 
     [Fact]
@@ -283,13 +295,15 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
                     Detail = detail, CreatedAt = at ?? new DateTimeOffset(2024, 3, 15, 0, 0, 0, TimeSpan.Zero) });
             Event("partner_center_sync.completed", "success", "{}", sync);
             Event("partner_center_sync.failed", "failure", "{}", sync.AddHours(1));
-            Event("upload.result", "failure", """{"Succeeded":49,"Failed":1}""");
-            Event("upload.result", "success", """{"Succeeded":2,"Failed":0}""");
+            Event("upload.result", "failure", """{"Succeeded":49,"Failed":1,"unknown":0}""");
+            Event("upload.result", "success", """{"Succeeded":2,"Failed":0,"unknown":0}""");
             Event("partner_center.devices.removed", "requested", "{}");
-            Event("partner_center.devices.removed", "failure", """{"succeededCount":8,"failedCount":4}""");
-            Event("partner_center.devices.removed", "success", """{"succeededCount":10}""");
-            Event("move.device_result", "success", "{}");
-            Event("move.device_result", "failure", "{}");
+            Event("partner_center.devices.removed", "failure", """{"succeededCount":8,"failedCount":4,"results":[{"Status":"failed"},{"Status":"not_attempted"}]}""");
+            Event("partner_center.devices.removed", "success", """{"succeededCount":10,"results":[{"Status":"success"}]}""");
+            Event("move.device_result", "success", """{"Step":"moved"}""");
+            foreach (var step in new[] { "failed", "skipped", "restored", "restore_failed" })
+                Event("move.device_result", "failure", JsonSerializer.Serialize(new { Step = step }));
+            Event("move.restore_result", "success", """{"outcome":"restored"}""");
             return db.SaveChangesAsync(Token);
         });
         var data = await Read(admin, id);
@@ -313,6 +327,72 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
             return db.SaveChangesAsync(Token);
         });
         Assert.True((await Read(admin, id)).GetProperty("devices").GetProperty("incomplete").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Mixed_batches_keep_confirmed_counts_and_flag_remaining_uncertainty()
+    {
+        var id = (await host.AddCustomerAsync()).Customer.Id;
+        using var admin = await host.AddPartnerAsync();
+        await host.UseDatabaseAsync(db =>
+        {
+            void Partial(string action, string detail) => db.AuditEvents.Add(new()
+            {
+                CustomerId = id, Action = "autopilot." + action, Result = "failure", Detail = detail,
+                CreatedAt = new(2024, 3, 17, 0, 0, 0, TimeSpan.Zero)
+            });
+            Partial("upload.result", """{"Succeeded":4,"Failed":2,"unknown":1}""");
+            Partial("partner_center.devices.removed",
+                """{"succeededCount":1,"results":[{"status":"success"},{"status":"unconfirmed"},{"status":"not_attempted"}]}""");
+            return db.SaveChangesAsync(Token);
+        });
+        var devices = (await Read(admin, id)).GetProperty("devices");
+        var rows = devices.GetProperty("changes").EnumerateArray().ToDictionary(c => c.GetProperty("kind").GetString()!);
+        Assert.True(devices.GetProperty("incomplete").GetBoolean());
+        Assert.All(rows.Values, row => Assert.True(row.GetProperty("incomplete").GetBoolean()));
+        Assert.Equal(4, rows["Devices registered"].GetProperty("count").GetInt32());
+        Assert.Equal(1, rows["Devices removed"].GetProperty("count").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("upload.result", "Devices registered", """{"Succeeded":0,"Failed":50,"unknown":50}""", """{"Succeeded":3,"Failed":0,"unknown":0}""", 3)]
+    [InlineData("partner_center.devices.removed", "Devices removed", """{"succeededCount":0,"results":[{"Status":"unconfirmed"}]}""", """{"succeededCount":1,"results":[{"Status":"success"}]}""", 1)]
+    [InlineData("move.device_result", "Devices moved", """{"Step":"unconfirmed"}""", """{"Step":"moved"}""", 1)]
+    public async Task Unconfirmed_device_results_stay_unknown_per_action_even_when_mixed_with_successes(
+        string action, string kind, string unknown, string success, int confirmed)
+    {
+        var id = (await host.AddCustomerAsync()).Customer.Id;
+        using var admin = await host.AddPartnerAsync();
+        AuditEvent Event(string operation, string result, string detail) => new()
+        {
+            CustomerId = id, Action = "autopilot." + operation, Result = result, Detail = detail,
+            CreatedAt = new(2024, 3, 17, 0, 0, 0, TimeSpan.Zero)
+        };
+        await host.UseDatabaseAsync(db =>
+        {
+            db.AuditEvents.Add(Event(action, "failure", unknown));
+            return db.SaveChangesAsync(Token);
+        });
+        var devices = (await Read(admin, id)).GetProperty("devices");
+        Assert.True(devices.GetProperty("incomplete").GetBoolean());
+        var only = Assert.Single(devices.GetProperty("changes").EnumerateArray());
+        Assert.True(only.GetProperty("incomplete").GetBoolean());
+        Assert.Equal(0, only.GetProperty("count").GetInt32());
+        await host.UseDatabaseAsync(db =>
+        {
+            db.AuditEvents.Add(Event(action, "success", success));
+            db.AuditEvents.Add(action == "move.device_result"
+                ? Event("upload.result", "success", """{"Succeeded":1,"Failed":0,"unknown":0}""")
+                : Event("move.device_result", "success", """{"Step":"moved"}"""));
+            return db.SaveChangesAsync(Token);
+        });
+        var mixed = (await Read(admin, id)).GetProperty("devices");
+        Assert.True(mixed.GetProperty("incomplete").GetBoolean());
+        var rows = mixed.GetProperty("changes").EnumerateArray().ToArray();
+        var affected = Assert.Single(rows, row => row.GetProperty("kind").GetString() == kind);
+        Assert.True(affected.GetProperty("incomplete").GetBoolean());
+        Assert.Equal(confirmed, affected.GetProperty("count").GetInt32());
+        Assert.False(Assert.Single(rows, row => row.GetProperty("kind").GetString() != kind).GetProperty("incomplete").GetBoolean());
     }
 
     [Fact]

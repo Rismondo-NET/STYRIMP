@@ -27,7 +27,7 @@ internal static class CustomerReportRoutes
         int? Quantity = null, int? SeatDelta = null, DateOnly? RenewalDate = null, DateTimeOffset? CompletedAt = null);
     private sealed record Devices(DateTimeOffset? ReadAt, int? Count, Activity[] Changes, bool Incomplete,
         bool SyncFailed, bool Stale);
-    private sealed record Activity(string Kind, long Count);
+    private sealed record Activity(string Kind, long Count, bool Incomplete);
     private sealed record Azure(DateTimeOffset? ReadAt, DateOnly? DataThrough, string? Currency, decimal? Amount, bool Stale);
 
     internal static void MapCustomerReportRoutes(this IEndpointRouteBuilder app, Func<int, string, IResult> jsonMessage)
@@ -62,7 +62,7 @@ internal static class CustomerReportRoutes
                 var report = new Report(customer.Name, month!, now,
                     licenses ? await ReadSeats(db, customerId, start, token) : null,
                     licenses || prices ? await ReadLicenses(estimates, customerId, prices, now, today, token) : null,
-                    await ReadRequests(db, orders, customerId, from, until, licenses, Enabled("azure"), Enabled("change-requests"), token),
+                    await ReadRequests(db, orders, customerId, from, until, today, licenses, Enabled("azure"), Enabled("change-requests"), token),
                     Enabled("autopilot") ? await ReadDevices(db, customers, customerId, from, until, now, token) : null,
                     Enabled("azure-costs") ? await ReadAzure(db, customer, start, token) : null);
                 await snapshot.CommitAsync(token);
@@ -115,7 +115,7 @@ internal static class CustomerReportRoutes
     }
 
     private static async Task<Request[]?> ReadRequests(PlatformDbContext db, ILicenseCommerceService orders, Guid id, DateTimeOffset from,
-        DateTimeOffset until, bool licenses, bool azure, bool changes, CancellationToken token)
+        DateTimeOffset until, DateOnly today, bool licenses, bool azure, bool changes, CancellationToken token)
     {
         if (!licenses && !azure && !changes) return null;
         List<Request> result = [];
@@ -131,7 +131,7 @@ internal static class CustomerReportRoutes
                 "reactivate" => "Reactivate subscription", "cancel" => "Cancel subscription",
                 "azure_plan_create" => "Create Azure plan", "azure_subscription_create" => "Create Azure subscription",
                 _ => "Subscription request"
-            }, Outcome(a), a.ProductTitle ?? (a.AzureSubscription ? "Azure subscription" : null),
+            }, Outcome(a, today), a.ProductTitle ?? (a.AzureSubscription ? "Azure subscription" : null),
                 a.RequestedQuantity, a.RequestedSeatDelta, a.Renewal?.Date,
                 a.Renewal == null && a.Status == "executed" ? a.ExecutedAt : null)));
         }
@@ -157,13 +157,14 @@ internal static class CustomerReportRoutes
     }
 
     // Customer Orders labels. A staff completion at renewal records scheduling, not execution.
-    internal static string Outcome(LicenseCommerceActionSummary request)
+    internal static string Outcome(LicenseCommerceActionSummary request, DateOnly today)
     {
         if (request.CouldNotComplete) return "Could not complete";
         if (request.Renewal is { } renewal) return renewal.State switch
         {
             "waiting" => "Waiting for approval", "approved" => "Approved", "due_soon" => "Due soon", "due" => "Due",
             "needs_review" => "Check needed", "unconfirmed" => "Cannot be confirmed",
+            "completed" when renewal.Date < today => "Was scheduled for " + renewal.Date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
             "completed" => "Scheduled", "closed" => "Closed", _ => "Unknown"
         };
         return request.Status switch
@@ -178,21 +179,43 @@ internal static class CustomerReportRoutes
     private const string Upload = "autopilot.upload.result", Move = "autopilot.move.device_result",
         Removal = "autopilot.partner_center.devices.removed";
 
-    private static int? SuccessfulDevices(string action, string? result, string? detail)
+    private static (int Count, bool Incomplete) DeviceResult(string action, string? result, string? detail)
     {
-        // Moves record one result per device. Uploads and removals can partially succeed.
-        if (action == Move) return result == "success" ? 1 : 0;
-        if (detail == null) return null;
+        // A failed batch may contain both confirmed successes and unconfirmed devices.
+        static int? Number(JsonElement row, string key) =>
+            row.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number &&
+            value.TryGetInt32(out var count) && count >= 0 ? count : null;
+
+        static string? State(JsonElement row, string key, string alternate) =>
+            row.ValueKind == JsonValueKind.Object &&
+            (row.TryGetProperty(key, out var value) || row.TryGetProperty(alternate, out value)) &&
+            value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        if (detail == null) return (0, true);
         try
         {
             using var json = JsonDocument.Parse(detail);
             var row = json.RootElement;
-            if (row.ValueKind != JsonValueKind.Object) return null;
-            var key = action == Upload ? "Succeeded" : "succeededCount";
-            return row.TryGetProperty(key, out var number) && number.ValueKind == JsonValueKind.Number &&
-                number.TryGetInt32(out var count) && count >= 0 ? count : null;
+            if (row.ValueKind != JsonValueKind.Object) return (0, true);
+            if (action == Move)
+                return State(row, "Step", "step") switch
+                {
+                    "moved" when result == "success" => (1, false),
+                    "failed" or "skipped" or "restored" or "restore_failed" => (0, false),
+                    _ => (0, true) // unconfirmed or unreadable
+                };
+            if (action == Upload)
+            {
+                var succeeded = Number(row, "Succeeded");
+                return (succeeded ?? 0, succeeded == null || Number(row, "unknown") != 0);
+            }
+            var removed = Number(row, "succeededCount");
+            var incomplete = removed == null || !row.TryGetProperty("results", out var results) ||
+                results.ValueKind != JsonValueKind.Array || results.EnumerateArray().Any(item =>
+                    State(item, "Status", "status") is not ("success" or "failed" or "not_attempted"));
+            return (removed ?? 0, incomplete);
         }
-        catch (JsonException) { return null; }
+        catch (JsonException) { return (0, true); }
     }
 
     private static async Task<Devices> ReadDevices(PlatformDbContext db, ICustomerAdminService customers, Guid id,
@@ -204,20 +227,16 @@ internal static class CustomerReportRoutes
         var events = db.AuditEvents.Where(e => e.CustomerId == id && e.CreatedAt >= from && e.CreatedAt < until &&
                 (e.Action == Upload || e.Action == Move || e.Action == Removal) && (e.Result == "success" || e.Result == "failure"))
             .Select(e => new { e.Action, e.Result, e.Detail }).AsAsyncEnumerable();
-        var totals = new SortedDictionary<string, long>();
-        var incomplete = false;
+        var totals = new SortedDictionary<string, Activity>();
         await foreach (var e in events.WithCancellation(token))
         {
-            if (SuccessfulDevices(e.Action, e.Result, e.Detail) is not { } succeeded)
-            {
-                incomplete = true;
-                continue;
-            }
+            var (count, incomplete) = DeviceResult(e.Action, e.Result, e.Detail);
             var kind = e.Action switch { Upload => "Devices registered", Move => "Devices moved", _ => "Devices removed" };
-            totals[kind] = totals.GetValueOrDefault(kind) + succeeded;
+            var prior = totals.GetValueOrDefault(kind);
+            totals[kind] = new(kind, (prior?.Count ?? 0) + count, incomplete || prior?.Incomplete == true);
         }
         return new(readAt, readAt == null ? null : customer.AutopilotPartnerCenterDeviceCount,
-            totals.Select(t => new Activity(t.Key, t.Value)).ToArray(), incomplete, failed, !RenewalWorkflow.Fresh(readAt, now));
+            totals.Values.ToArray(), totals.Values.Any(t => t.Incomplete), failed, !RenewalWorkflow.Fresh(readAt, now));
     }
 
     private static async Task<Azure> ReadAzure(PlatformDbContext db, Customer customer, DateOnly month, CancellationToken token)

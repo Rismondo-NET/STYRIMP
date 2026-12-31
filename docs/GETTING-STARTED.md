@@ -441,10 +441,12 @@ headers and footers to omit the console address. STYRIMP does not save or send a
 The current month covers the period to date in Vienna. Seat changes compare each product’s last
 saved reading with the previous month. Missing or unreadable readings leave changes unknown.
 The report lists only requests opened that month, with their current outcome. **Scheduled** means
-a change was arranged for renewal. Check the date before treating the change as complete.
+a change was arranged for renewal. After that date the report says **Was scheduled for**.
+Neither label confirms that Microsoft applied the change.
 
 Devices show the latest count and successful changes recorded that month, including individual
-successes in partly failed batches. Check warnings about missing results, failed updates and
+successes in partly failed batches. If some results are uncertain, the affected action shows the
+confirmed count with a warning, or **Unknown** if none were confirmed. Check for failed updates and
 inventories older than 48 hours. Upcoming renewals and estimated totals use the latest inventory
 and current prices. The customer’s portal settings control which sections and prices appear.
 Azure excludes reservations and savings plans. Provisional usage does not count as billed usage.

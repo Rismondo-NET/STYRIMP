@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { count } from "@/lib/billing"
 import { formatDate, formatDateTime, viennaDayNumber } from "@/lib/datetime"
@@ -25,7 +25,7 @@ export type ServiceReport = {
   } | null
   licenses: Inventory & { showPrices: boolean; listMonth: string | null; items: License[] } | null
   requests: Request[] | null
-  devices: Inventory & { count: number | null; changes: { kind: string; count: number }[]; incomplete: boolean } | null
+  devices: Inventory & { count: number | null; changes: { kind: string; count: number; incomplete: boolean }[]; incomplete: boolean } | null
   azure: { readAt: string | null; dataThrough: string | null; currency: string | null; amount: number | null; stale: boolean } | null
 }
 
@@ -47,7 +47,7 @@ function Rows({ headings, rows }: { headings: string[]; rows: ReactNode[][] }) {
 
 function Warning({ inventory }: { inventory: Inventory }) {
   if (inventory.syncFailed) return <p>The last inventory update failed. These details may be out of date.</p>
-  return inventory.readAt && inventory.stale ? <p>This inventory may be out of date. Check the last reading before using these figures.</p> : null
+  return inventory.readAt && inventory.stale ? <p>This inventory may be out of date.</p> : null
 }
 
 function term(item: License, today: string) {
@@ -101,9 +101,10 @@ export function Handout({ report, sender = "" }: { report: ServiceReport; sender
       <p>Inventory · {formatDateTime(devices.readAt, "No reading")} · Activity checked {generated}</p>
       <Warning inventory={devices} />
       <p>{devices.count == null ? "Device count unavailable." : `Devices at the latest read · ${count(devices.count)}`}</p>
-      {devices.incomplete && <p>Some device results could not be read. Counts may be incomplete.</p>}
+      {devices.incomplete && <p>Some device results could not be confirmed.</p>}
       {devices.changes.length ? <Rows headings={["Recorded activity in " + period, "Devices"]}
-        rows={devices.changes.map(c => [c.kind, count(c.count)])} /> : !devices.incomplete && <p>No device results recorded for this month.</p>}
+        rows={devices.changes.map(c => [c.kind, !c.incomplete ? count(c.count)
+          : c.count > 0 ? `${count(c.count)} confirmed, some not confirmed` : "Unknown"])} /> : !devices.incomplete && <p>No device results recorded for this month.</p>}
       <p>Counts include successful changes recorded in STYRIMP. Historical device counts are unavailable.</p>
     </section>}
     {azure && <section>
@@ -148,13 +149,6 @@ export function CustomerReport({ customerId, signedInAt, back, months, selected,
   const saved = useSyncExternalStore(unchanged, () => key ? readSender(key) : "", () => "")
   const [edited, setEdited] = useState<string>()
   const sender = edited ?? saved
-  const title = ready ? `${report.customer} - Service report ${report.month}` : null
-  useEffect(() => {
-    if (!title) return
-    const original = document.title
-    document.title = title
-    return () => { if (document.title === title) document.title = original }
-  }, [title])
   function updateSender(text: string) {
     setEdited(text)
     if (!key) return

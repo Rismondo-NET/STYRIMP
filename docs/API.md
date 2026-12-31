@@ -329,13 +329,16 @@ are null. All reads use one database snapshot.
   `seatDelta`, `renewalDate` and `completedAt` for saved requests opened that month in enabled
   areas (`licenses`, `azure`, `change-requests`). The latest decision distinguishes **Could not
   complete** from **Rejected**. A change marked complete at renewal shows **Scheduled**
-  with the requested renewal date. For immediate changes `completedAt` records completion
-  in STYRIMP. No free-text notes or people are included.
+  through the renewal date in Vienna, then **Was scheduled for DD.MM.YYYY**. Neither label
+  confirms that Microsoft applied the change. For immediate changes `completedAt` records
+  completion in STYRIMP. No free-text notes or people are included.
 - `devices` (autopilot) has the latest `readAt`, `count`, `syncFailed`, `stale`, `incomplete` and
-  monthly `changes` of `kind` and `count`. Counts include successful device registrations,
-  moves and removals, including successes within partly failed batches. Unreadable results
-  set `incomplete`. These events cannot establish historical device counts. Both inventories
-  set `stale` for a missing read, a future read or a read older than 48 hours.
+  monthly `changes` of `kind`, `count` and `incomplete`. Each count includes confirmed registrations,
+  moves or removals, including successes within partly failed batches. Unconfirmed or unreadable
+  results set `incomplete` on the affected action and the section. In that case, display a positive
+  count as partial and zero confirmed as **Unknown**. These events cannot establish historical
+  device counts. Both inventories set `stale` for a missing read, a future read or a read older
+  than 48 hours.
 - `azure` (azure-costs) has `readAt`, `dataThrough`, `currency` and estimated `amount` before tax
   for this customer’s billed usage that month, excluding reservations and savings plans.
   Without a billed snapshot containing this customer, all four are null. Current provisional
