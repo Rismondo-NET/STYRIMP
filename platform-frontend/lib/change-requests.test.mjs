@@ -173,7 +173,7 @@ test("a missing administrator address calls for an access check even without a m
   const result = await facts(block, { matchesAuthor: false, administrator: null, administratorAddressMissing: true })
   assert.equal(result?.warning, true)
   assert.match(result.message, /no saved address for at least one approved administrator.*Microsoft 365.*another administrator keeps access/)
-  assert.doesNotMatch(result.message, /request author|matches/)
+  assert.doesNotMatch(result.message, /request author|matches|Confirm the account/)
 })
 
 test("a missing author address alone calls for account confirmation", async () => {
@@ -187,9 +187,9 @@ test("missing addresses and known matches appear together, including the last ad
   const last = await facts(block, { matchesAuthor: false, administrator: "last", authorAddressMissing: true })
   assert.match(last.message, /matches.*last approved STYRIMP administrator.*no saved address for the request author.*Do not block/)
   const partial = await facts(block, { matchesAuthor: true, administrator: "oneOfMany", administratorAddressMissing: true })
-  assert.match(partial.message, /matches the request author and an approved STYRIMP administrator.*no saved address.*another administrator keeps access/)
+  assert.match(partial.message, /matches the request author and an approved STYRIMP administrator.*no saved address.*another administrator keeps access.*Confirm the account/)
   const both = await facts(block, { matchesAuthor: false, administrator: null, authorAddressMissing: true, administratorAddressMissing: true })
-  assert.match(both.message, /no saved address for the request author and at least one approved administrator/)
+  assert.match(both.message, /no saved address for the request author and at least one approved administrator.*another administrator keeps access.*Confirm the account/)
 })
 
 const unavailable = { message: "Could not read the saved details. Reopen this request to try again.", warning: true }

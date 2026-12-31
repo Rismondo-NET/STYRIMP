@@ -236,9 +236,10 @@ export async function readPreview(row: ChangeRequest, send: (path: string, init?
     if (matched) warnings.push(`This address matches ${matched}.`)
     if (missing) warnings.push(`STYRIMP has no saved address for ${missing}.`)
     const next = administrator === "last" ? "Do not block sign-in until another administrator has access." :
-      administratorAddressMissing ? "Check in Microsoft 365 that another administrator keeps access." :
+      administratorAddressMissing && "Check in Microsoft 365 that another administrator keeps access."
+    const confirm = administrator !== "last" && (matched || authorAddressMissing) &&
       "Confirm the account with the customer before blocking sign-in."
-    return { message: [...warnings, next].join(" "), warning: true }
+    return { message: [...warnings, next, confirm].filter(Boolean).join(" "), warning: true }
   } catch {
     return unavailable
   }
