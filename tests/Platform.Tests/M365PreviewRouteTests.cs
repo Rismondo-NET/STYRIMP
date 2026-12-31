@@ -57,7 +57,8 @@ public sealed class M365PreviewRouteTests(DatabaseFactory db) : IClassFixture<Da
         var list = await person.Client.GetFromJsonAsync<JsonElement>(portal, Token);
         Assert.Equal(2, list.GetProperty("items").GetArrayLength());
         foreach (var item in list.GetProperty("items").EnumerateArray())
-            foreach (var field in new[] { "matchesAuthor", "administrator", "inventory", "purchasedSeats", "syncedAt", "preview" })
+            foreach (var field in new[] { "matchesAuthor", "administrator", "authorAddressMissing", "administratorAddressMissing",
+                "inventory", "purchasedSeats", "syncedAt", "preview" })
                 Assert.False(item.TryGetProperty(field, out _));
         Assert.False((await person.Client.GetAsync($"{portal}/{row.Id}/preview", Token)).IsSuccessStatusCode);
 
@@ -124,6 +125,11 @@ public sealed class M365PreviewRouteTests(DatabaseFactory db) : IClassFixture<Da
         await Expect(true, "last");
         using var second = await db.AddPortalUserAsync(customer, "Customer.Admin");
         await Expect(true, "oneOfMany");
+        await db.UseDatabaseAsync(d => d.Users.Where(u => u.CustomerId == customer.Id && u.Id != row.CreatedByUserId)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.Email, " "), Token));
+        var partial = await Preview(staff, row);
+        Assert.Equal("oneOfMany", partial.GetProperty("administrator").GetString());
+        Assert.True(partial.GetProperty("administratorAddressMissing").GetBoolean());
         await db.UseDatabaseAsync(d => d.CustomerIdentities.Where(i => i.CustomerId == customer.Id && i.Email == null && i.Role == "Customer.Admin")
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.Status, IdentityState.Pending).SetProperty(i => i.Role, (string?)null), Token));
         await Expect(true, "last");
@@ -131,6 +137,47 @@ public sealed class M365PreviewRouteTests(DatabaseFactory db) : IClassFixture<Da
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.Status, IdentityState.Suspended), Token));
         await Expect(true, null);
         Assert.DoesNotContain(db.Logs, line => line.Contains(row.SubjectAddress));
+    }
+
+    [Fact]
+    public async Task A_contact_address_alone_can_match_the_author_and_last_administrator()
+    {
+        using var staff = await db.AddPartnerAsync();
+        var customer = (await db.AddCustomerAsync()).Customer;
+        var row = await Request(customer, "disable_user");
+        await db.UseDatabaseAsync(d => d.Users.Where(u => u.Id == row.CreatedByUserId)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.Email, "")
+                .SetProperty(u => u.ContactEmail, $" {row.SubjectAddress.ToUpperInvariant()} "), Token));
+
+        var facts = await Preview(staff, row);
+        Assert.True(facts.GetProperty("matchesAuthor").GetBoolean());
+        Assert.Equal("last", facts.GetProperty("administrator").GetString());
+        Assert.Equal(new[] { "administrator", "matchesAuthor" }, facts.EnumerateObject().Select(x => x.Name).Order());
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Missing_addresses_are_reported_by_role_without_hiding_matches(bool authorMissing, bool adminMissing)
+    {
+        using var staff = await db.AddPartnerAsync();
+        var customer = (await db.AddCustomerAsync("Customer.Viewer")).Customer;
+        var row = await Request(customer, "disable_user");
+        using var admin = await db.AddPortalUserAsync(customer, "Customer.Admin");
+        await db.UseDatabaseAsync(d => d.Users.Where(u => u.CustomerId == customer.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.Email, u => u.Id == row.CreatedByUserId
+                ? (authorMissing ? "" : row.SubjectAddress) : (adminMissing ? " \t" : row.SubjectAddress))
+                .SetProperty(u => u.ContactEmail, " "), Token));
+        await db.UseDatabaseAsync(d => d.CustomerIdentities.Where(i => i.CustomerId == customer.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Email, "  "), Token));
+
+        var facts = await Preview(staff, row);
+        Assert.Equal(authorMissing, facts.TryGetProperty("authorAddressMissing", out var author) && author.GetBoolean());
+        Assert.Equal(adminMissing, facts.TryGetProperty("administratorAddressMissing", out var administrator) && administrator.GetBoolean());
+        Assert.Equal(!authorMissing, facts.GetProperty("matchesAuthor").GetBoolean());
+        Assert.Equal(adminMissing ? null : "last", facts.GetProperty("administrator").GetString());
+        Assert.Equal(2 + (authorMissing ? 1 : 0) + (adminMissing ? 1 : 0), facts.EnumerateObject().Count());
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
@@ -10,7 +11,9 @@ namespace Platform.API.Services;
 internal static class ChangeRequestPreview
 {
     internal sealed record Seats(string Inventory, long? PurchasedSeats = null, DateTimeOffset? SyncedAt = null);
-    internal sealed record Matches(bool MatchesAuthor, string? Administrator);
+    internal sealed record Matches(bool MatchesAuthor, string? Administrator,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AuthorAddressMissing = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AdministratorAddressMissing = false);
 
     internal static async Task<Seats> SeatsAsync(PlatformDbContext db, Customer customer, ChangeRequest row, CancellationToken token)
     {
@@ -43,7 +46,10 @@ internal static class ChangeRequestPreview
                             }).ToListAsync(token);
         bool Match(string? address) => string.Equals(address?.Trim(), row.SubjectAddress, StringComparison.OrdinalIgnoreCase);
         var matches = people.Where(p => Match(p.Email) || Match(p.ContactEmail) || Match(p.UserEmail)).ToArray();
+        var missing = people.Where(p => string.IsNullOrWhiteSpace(p.Email) && string.IsNullOrWhiteSpace(p.ContactEmail)
+            && string.IsNullOrWhiteSpace(p.UserEmail)).ToArray();
         return new(matches.Any(p => p.Author), !matches.Any(p => p.Administrator) ? null :
-            people.Count(p => p.Administrator) == 1 ? "last" : "oneOfMany");
+            people.Count(p => p.Administrator) == 1 ? "last" : "oneOfMany",
+            missing.Any(p => p.Author), missing.Any(p => p.Administrator));
     }
 }

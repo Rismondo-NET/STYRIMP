@@ -204,8 +204,12 @@ product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Micros
   - `disable_user` returns `{matchesAuthor,administrator}`. The boolean reports an address
     match with the author. A match with an approved STYRIMP customer administrator gives
     `last` for the only approved administrator or `oneOfMany` otherwise. Without a match
-    `administrator` is null. Comparisons use this customer's saved addresses, ignoring case.
-    They never establish identity or prove that blocking sign-in is safe.
+    `administrator` is null. Comparisons use this customer's saved identity, contact and user
+    email addresses, ignoring case and surrounding whitespace. If all three are absent or
+    blank for the author, the response adds `authorAddressMissing: true`. If this applies to
+    any approved administrator, it adds `administratorAddressMissing: true`. Both flags are
+    optional and can appear alongside a match. The comparison never establishes identity
+    or proves that blocking sign-in is safe.
 - POST `A/decision` takes `{"action":"approve","expectedStatus":"pending"}` or
   `{"action":"reject","expectedStatus":"pending","reason":"..."}`
   for pending requests. A partner administrator can also reject an approved request when

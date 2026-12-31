@@ -157,7 +157,7 @@ test("purchased seats show the inventory time in Vienna and leave availability t
   }
 })
 
-test("a block only warns about matching addresses and singles out the last approved administrator", async () => {
+test("a block warns about matching addresses and singles out the last approved administrator", async () => {
   assert.equal(await facts(block, { matchesAuthor: false, administrator: null }), null)
   const author = await facts(block, { matchesAuthor: true, administrator: null })
   assert.equal(author.warning, true)
@@ -169,10 +169,54 @@ test("a block only warns about matching addresses and singles out the last appro
   assert.match(both.message, /request author.*last approved STYRIMP administrator.*Do not block/)
 })
 
+test("a missing administrator address calls for an access check even without a match", async () => {
+  const result = await facts(block, { matchesAuthor: false, administrator: null, administratorAddressMissing: true })
+  assert.equal(result?.warning, true)
+  assert.match(result.message, /no saved address for at least one approved administrator.*Microsoft 365.*another administrator keeps access/)
+  assert.doesNotMatch(result.message, /request author|matches/)
+})
+
+test("a missing author address alone calls for account confirmation", async () => {
+  const result = await facts(block, { matchesAuthor: false, administrator: null, authorAddressMissing: true })
+  assert.equal(result?.warning, true)
+  assert.match(result.message, /no saved address for the request author.*Confirm the account/)
+  assert.doesNotMatch(result.message, /administrator|matches/)
+})
+
+test("missing addresses and known matches appear together, including the last administrator warning", async () => {
+  const last = await facts(block, { matchesAuthor: false, administrator: "last", authorAddressMissing: true })
+  assert.match(last.message, /matches.*last approved STYRIMP administrator.*no saved address for the request author.*Do not block/)
+  const partial = await facts(block, { matchesAuthor: true, administrator: "oneOfMany", administratorAddressMissing: true })
+  assert.match(partial.message, /matches the request author and an approved STYRIMP administrator.*no saved address.*another administrator keeps access/)
+  const both = await facts(block, { matchesAuthor: false, administrator: null, authorAddressMissing: true, administratorAddressMissing: true })
+  assert.match(both.message, /no saved address for the request author and at least one approved administrator/)
+})
+
+const unavailable = { message: "Could not read the saved details. Reopen this request to try again.", warning: true }
+
+test("a current inventory with zero purchased seats is unusable", async () => {
+  assert.deepEqual(await facts(assign, { inventory: "current", purchasedSeats: 0, syncedAt: "2026-12-30T07:00:00Z" }), unavailable)
+})
+
+for (const status of [503, 403]) {
+  test(`a ${status} without a suspension message shows the local read warning`, async () => {
+    const result = await readPreview(block, async () => Response.json({ message: "Other error" }, { status }), signal)
+    assert.deepEqual(result, unavailable)
+  })
+}
+
+for (const status of [404, 409]) {
+  test(`a ${status} says the request is no longer open`, async () => {
+    const result = await readPreview(block, async () => new Response(null, { status }), signal)
+    assert.deepEqual(result, { message: "This request is no longer open. Refresh the list.", warning: true })
+  })
+}
+
 test("refused, failed and malformed reads have a local message distinct from no match", async () => {
   const denied = await readPreview(block, async () => Response.json({ message: suspendedRequest }, { status: 403 }), signal)
   assert.match(denied.message, /Reactivate/)
-  for (const response of [new Response(null, { status: 403 }), Response.json({}), Response.json({ matchesAuthor: false })]) {
+  for (const response of [new Response(null, { status: 403 }), Response.json({}), Response.json({ matchesAuthor: false }),
+    Response.json({ matchesAuthor: false, administrator: null, administratorAddressMissing: "yes" })]) {
     const result = await readPreview(block, async () => response, signal)
     assert.equal(result.warning, true)
     assert.match(result.message, /Could not read/)

@@ -223,15 +223,22 @@ export async function readPreview(row: ChangeRequest, send: (path: string, init?
       return { message: `Partner Center showed ${purchasedSeats} purchased ${purchasedSeats === 1 ? "seat" : "seats"} on ${formatDateTime(syncedAt)}. Check how many seats are free in Microsoft 365.` }
     }
 
-    const { matchesAuthor, administrator } = data
-    if (typeof matchesAuthor !== "boolean" || ![null, "last", "oneOfMany"].includes(administrator)) return unavailable
+    const { matchesAuthor, administrator, authorAddressMissing = false, administratorAddressMissing = false } = data
+    if (typeof matchesAuthor !== "boolean" || ![null, "last", "oneOfMany"].includes(administrator) ||
+      typeof authorAddressMissing !== "boolean" || typeof administratorAddressMissing !== "boolean") return unavailable
     const who = matchesAuthor ? "the request author" : ""
     const admin = administrator === "last" ? "the customer’s last approved STYRIMP administrator" :
       administrator === "oneOfMany" ? "an approved STYRIMP administrator for this customer" : ""
-    if (!who && !admin) return null
+    const matched = [who, admin].filter(Boolean).join(" and ")
+    const missing = [authorAddressMissing && "the request author", administratorAddressMissing && "at least one approved administrator"].filter(Boolean).join(" and ")
+    if (!matched && !missing) return null
+    const warnings = []
+    if (matched) warnings.push(`This address matches ${matched}.`)
+    if (missing) warnings.push(`STYRIMP has no saved address for ${missing}.`)
     const next = administrator === "last" ? "Do not block sign-in until another administrator has access." :
+      administratorAddressMissing ? "Check in Microsoft 365 that another administrator keeps access." :
       "Confirm the account with the customer before blocking sign-in."
-    return { message: `This address matches ${[who, admin].filter(Boolean).join(" and ")}. ${next}`, warning: true }
+    return { message: [...warnings, next].join(" "), warning: true }
   } catch {
     return unavailable
   }

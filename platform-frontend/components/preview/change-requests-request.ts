@@ -76,6 +76,8 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
         return reply(403, suspendedRequest)
       }
       if (state === "preview-error") return reply(503)
+      if (row.kind === "disable_user" && state === "preview-missing-address")
+        return Response.json({ matchesAuthor: false, administrator: null, administratorAddressMissing: true })
       if (row.kind === "disable_user") return Response.json({ matchesAuthor: false, administrator: "last" })
       if (row.kind !== "assign_license") return reply(400)
       const product = products.find(item => item.productId === row.productId)

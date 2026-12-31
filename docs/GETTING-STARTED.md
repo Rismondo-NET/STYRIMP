@@ -375,6 +375,10 @@ Check free seats in Microsoft 365. For a sign-in block, STYRIMP warns if the add
 the author or an approved customer administrator. If the last approved administrator matches,
 make sure another administrator has access first.
 
+STYRIMP also warns when it has no saved address for the author or an approved administrator.
+Confirm the author's account with the customer if their address is missing. If an administrator's
+address is missing, check in Microsoft 365 that another administrator will keep access.
+
 **STYRIMP does not read the customer's directory.** A sign-in address can differ from an
 address saved in STYRIMP. Even without a warning, verify the tenant, accounts and permissions
 in Microsoft 365. Make the change manually and verify the result before marking it complete.
