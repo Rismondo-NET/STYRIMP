@@ -1,4 +1,4 @@
-import NextAuth from "next-auth"
+import type {} from "next-auth"
 
 type DebugClaims = {
   iss?: string
@@ -39,6 +39,11 @@ declare module "next-auth/jwt" {
     tid?: string
     idToken?: string
     accessToken?: string
+    accessTokenExpiresAt?: number
+    refreshToken?: string
+    signedInAt?: string
+    staffSynced?: boolean
+    error?: unknown
     roles?: string[]
     rawClaims?: DebugClaims
     accessTokenClaims?: DebugClaims

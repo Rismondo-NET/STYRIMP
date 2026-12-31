@@ -82,6 +82,7 @@ export function buildLinks({ variant, customerId = null, unavailableId, preview 
     guests: withQuery(preview ? "/preview/customer-sign-in/former-guests" : `${paths.settings}/customer-sign-in/former-guests`, { customerId: customerId ?? "all" }),
     recovery: preview ? "/preview/access-recovery" : `${paths.settings}/customer-sign-in/recovery`,
     customer: withQuery(paths.customer, customer),
+    customerReport: withQuery(paths.customer + "/report", customer),
     settings: admin ? paths.settings : preview ? "/preview/customer-modules" : "/settings/modules",
     clientSecrets: preview ? "/preview/client-secrets" : `${ADMIN_PREFIX}/settings/client-secrets`,
     accounting: preview ? "/preview/accounting" : `${ADMIN_PREFIX}/settings/accounting`,

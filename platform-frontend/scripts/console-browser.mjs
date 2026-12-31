@@ -91,8 +91,27 @@ async function stop(child) {
 
 export async function withPreview(run) {
   const origin = process.env.PORT ? "http://127.0.0.1:" + Number(process.env.PORT) : await previewOrigin()
-  const profile = mkdtempSync(join(tmpdir(), "console-"))
   const server = spawn(process.execPath, ["scripts/demo.mjs"], { env: { ...process.env, PORT: new URL(origin).port }, stdio: ["ignore", "pipe", "inherit"] })
+  try {
+    server.stdout.resume()
+    for (let i = 0; i < 200; i++) {
+      if (server.exitCode !== null || i === 199) throw new Error("Preview server failed to start")
+      const response = await fetch(origin + "/preview/admin-overview", { redirect: "error" }).catch(() => null)
+      if (response) {
+        await response.body.cancel()
+        if (!response.ok) throw new Error("Preview returned HTTP " + response.status)
+        break
+      }
+      await delay(50)
+    }
+    await withChrome(origin, run)
+  } finally {
+    await stop(server)
+  }
+}
+
+export async function withChrome(origin, run) {
+  const profile = mkdtempSync(join(tmpdir(), "console-"))
   const chrome = spawn("google-chrome", ["--headless", "--no-first-run", "--disable-background-networking", "--disable-component-update",
     "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"])
   try {
@@ -108,20 +127,9 @@ export async function withPreview(run) {
     })
     const browser = await connect(url)
     const http = "http://" + new URL(url).host
-    server.stdout.resume()
-    for (let i = 0; i < 200; i++) {
-      if (server.exitCode !== null || i === 199) throw new Error("Preview server failed to start")
-      const response = await fetch(origin + "/preview/admin-overview", { redirect: "error" }).catch(() => null)
-      if (response) {
-        await response.body.cancel()
-        if (!response.ok) throw new Error("Preview returned HTTP " + response.status)
-        break
-      }
-      await delay(50)
-    }
     await run(onEvent => newTab(browser, http, origin, onEvent))
   } finally {
-    await Promise.all([stop(chrome), stop(server)])
+    await stop(chrome)
     rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
   }
 }

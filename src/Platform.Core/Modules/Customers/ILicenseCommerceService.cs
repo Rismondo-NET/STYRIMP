@@ -24,7 +24,8 @@ public interface ILicenseCommerceService
     Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, bool staff, CancellationToken cancellationToken = default);
     Task<CustomerLicenseSubscriptionsSummary> SyncSubscriptionsAsync(Guid customerId, AuthenticatedUserContext? actor, CancellationToken cancellationToken = default, string trigger = "scheduled");
     Task<LicenseCommerceActionSummary> CreateActionAsync(Guid customerId, CreateLicenseCommerceActionInput input, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
-    Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
+    Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken,
+        (DateTimeOffset From, DateTimeOffset Until)? opened = null);
     Task<PartnerRequestList> ListPartnerRequestsAsync(AuthenticatedUserContext actor, Guid? requestId, CancellationToken cancellationToken);
     Task<RequestPage> PageRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, RequestPosition? after, Guid? requestId, CancellationToken token);
     Task<byte[]> ExportRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, string[] columns, CancellationToken token);

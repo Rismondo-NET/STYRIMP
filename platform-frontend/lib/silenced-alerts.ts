@@ -39,7 +39,13 @@ export function readSilenced(text: string | null, now = Date.now()): Silenced {
 
 export function splitSilenced<T extends { id: string; transient?: boolean }>(items: readonly T[], silenced: Silenced) {
   const hidden = (item: T) => !item.transient && Object.hasOwn(silenced, preferenceId(item.id))
-  return { shown: items.filter(item => !hidden(item)), hidden: items.filter(hidden) }
+  // Count, silence and restore a condition once, even when two sources report it.
+  const conditions = new Map<string, T>()
+  for (const item of items) {
+    if (!conditions.has(item.id) || item.transient) conditions.set(item.id, item)
+  }
+  const unique = [...conditions.values()]
+  return { shown: unique.filter(item => !hidden(item)), hidden: unique.filter(hidden) }
 }
 
 function preference(id: string, until: number | null): Preference {

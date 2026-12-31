@@ -221,11 +221,19 @@ internal sealed partial class EstimateService(PlatformDbContext db)
         var now = DateTimeOffset.UtcNow;
         // The inventory and its sync timestamp must come from the same snapshot.
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
+        var estimate = await EstimateInSnapshotAsync(customerId, now, token);
+        await snapshot.CommitAsync(token);
+        return estimate;
+    }
+
+    // The service report reads visibility and all sections in the same repeatable-read transaction.
+    internal async Task<AdminEstimate> EstimateInSnapshotAsync(Guid customerId, DateTimeOffset now, CancellationToken token)
+    {
         var subscriptions = await ActiveSubscriptions().Where(s => s.CustomerId == customerId)
             .OrderBy(s => s.CommitmentEndAt).ThenBy(s => s.FriendlyName).ToListAsync(token);
         var identified = subscriptions.Select(s => (Sub: s, Key: Pricing.Identify(s))).ToArray();
         var book = await LoadAsync(customerId, identified.Select(x => x.Key), now, token);
-        await snapshot.CommitAsync(token);
+
         var lines = identified.Select(pair => EstimateLine(pair.Sub, pair.Key, book.Rows, book.Markup, book.Currency, now)).ToArray();
         return new(now, book.List?.Month, lines, Pricing.Totals(lines.Select(x => x.Subscription)),
             book.Customer.LicensesLastSyncSuccessAt, book.Customer.LicensesLastSyncStatus);

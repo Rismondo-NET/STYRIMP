@@ -19,7 +19,7 @@ test("a silenced alert returns when its condition changes, and other customers a
 })
 
 test("a new request or suspension is a new alert although the count is the same", () => {
-  const first = { waiting: 1, newestWaitingAt: "2026-12-01T08:00:00Z", toOrder: 1, newestApprovedAt: "2026-12-01T09:00:00Z", suspended: 2, suspendedIds: ["b", "a"] }
+  const first = { licensesLastSyncSuccessAt: "2026-12-28T03:00:00Z", waiting: 1, newestWaitingAt: "2026-12-01T08:00:00Z", toOrder: 1, newestApprovedAt: "2026-12-01T09:00:00Z", suspended: 2, suspendedIds: ["b", "a"] }
   const silenced = readSilenced(JSON.stringify(Object.fromEntries(alerts(first).map((item) => [item.id, null]))))
   const shown = (change) => splitSilenced(alerts({ ...first, ...change }), silenced).shown.length
   assert.equal(shown({ suspendedIds: ["a", "b"] }), 0)

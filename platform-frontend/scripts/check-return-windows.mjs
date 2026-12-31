@@ -1,8 +1,31 @@
 import assert from "node:assert/strict"
 
+// A screen-reader label below the fold must scroll with its row, without extending the dialog.
+export async function checkBellScroll({ visit, resize, evaluate, wait }) {
+  await resize(390, 520)
+  await visit("admin-overview?state=windows")
+  await evaluate('document.querySelector(".topbar-button[title=\\"Needs your attention\\"]").click()')
+  await wait('document.querySelectorAll(".attention-panel[open] .attention-group li .sr-only").length >= 6')
+  const sizes = await evaluate(`(() => {
+    const panel = document.querySelector(".attention-panel[open]")
+    const list = panel.querySelector(".attention-body")
+    const height = panel.scrollHeight
+    panel.scrollTop = height
+    list.scrollTop = list.scrollHeight
+    const last = [...list.querySelectorAll("li")].at(-1)
+    return { height, visible: panel.clientHeight, outer: panel.scrollTop, inner: list.scrollTop,
+      bottom: last.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom }
+  })()`)
+  assert.equal(sizes.height, sizes.visible, "the bell dialog has no second scrollbar")
+  assert.equal(sizes.outer, 0)
+  assert.ok(sizes.inner > 0 && Math.abs(sizes.bottom) <= 2, "the list scrolls to the last row without blank space")
+  await evaluate('document.querySelector(".attention-panel[open]").close()')
+}
+
 // Return windows with fictional data: Overview alerts for all customers and for one, the bell, the subscription filter, old data,
 // alerts and rows that end by themselves, in both themes and three widths.
 export async function checkReturnWindows({ visit, resize, evaluate, wait, scheme }) {
+  await checkBellScroll({ visit, resize, evaluate, wait })
   const rows = '[...document.querySelectorAll("tbody tr")]'
   const texts = `${rows}.map(row => row.innerText)`
   const noOverflow = async label => assert.equal(await evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0, label + ": no sideways scrolling")
@@ -15,7 +38,7 @@ export async function checkReturnWindows({ visit, resize, evaluate, wait, scheme
       await resize(width)
       const label = `${theme} ${width}px`
 
-      // All customers: the earliest deadline leads, subscriptions are named, and old data joins the one sync alert.
+      // All customers: the earliest deadline leads, subscriptions are named, and old deadlines remain separate from the sync alert.
       await visit("admin-overview?state=windows")
       await wait('document.querySelectorAll("#attention .attention-rows li").length > 3')
       const alerts = await evaluate(alertTexts)
@@ -29,8 +52,12 @@ export async function checkReturnWindows({ visit, resize, evaluate, wait, scheme
       assert.ok(alerts.indexOf(windows[0]) < alerts.indexOf(windows[1]), "most urgent first")
       const sync = alerts.filter(text => text.includes("Licenses were last synced on 17.04.2026, 12:00"))
       assert.equal(sync.length, 1, label + ": one alert about the sync\n" + alerts.join("\n"))
-      assert.ok(sync[0].includes("Sync needed to check up to 1 return window."), sync[0])
-      assert.ok(!alerts.some(text => /Sync needed to check a return window/.test(text)), "no second alert about the windows")
+      assert.doesNotMatch(sync[0], /return window/)
+      const recorded = alerts.find(text => text.includes("Recorded return deadline 21.04.2026, 13:00 Vienna time: Project Plan 3"))
+      assert.match(recorded, /Based on data from 17.04.2026, 12:00 Vienna time, not confirmed since/)
+      assert.match(recorded, /Sync licenses before/)
+      assert.doesNotMatch(recorded, /open until|seats can be returned/)
+      assert.ok(await evaluate('[...document.querySelectorAll("#attention a")].some(a => a.innerText.includes("Recorded return deadline") && a.hash === "#sync")'))
       assert.ok(await evaluate('[...document.querySelectorAll("#attention .attention-rows a")].filter(a => /Review return windows/.test(a.innerText)).every(a => a.href.includes("renewal=window"))'), "the link opens the filtered list")
       assert.ok(await evaluate('[...document.querySelectorAll("#attention .attention-rows a")].every(a => a.offsetHeight >= 44)'), "rows are large enough to tap")
       await noOverflow(label + " overview")
@@ -70,12 +97,12 @@ export async function checkReturnWindows({ visit, resize, evaluate, wait, scheme
       assert.ok(await evaluate('!document.querySelector(".license-console-operational-note")?.innerText.includes("open until")'))
       await noOverflow(label + " licenses with old data")
 
-      // Overview of one customer with old data: one alert about the sync, with the count.
+      // Overview of one customer with old data: the sync warning and the recorded deadlines.
       await visit("admin-overview?customerId=cust-1&state=windows-stale")
       await wait('document.querySelectorAll("#attention .attention-rows li").length > 0')
       const oldOwn = await evaluate(alertTexts)
       assert.equal(oldOwn.filter(text => /Licenses were last synced on 17\.04\.2026, 12:00/.test(text)).length, 1, oldOwn.join("\n"))
-      assert.ok(oldOwn.some(text => text.includes("Sync needed to check up to 2 return windows.")), oldOwn.join("\n"))
+      assert.ok(oldOwn.some(text => text.includes("2 recorded return deadlines") && text.includes("21.04.2026, 01:00 Vienna time")), oldOwn.join("\n"))
       assert.ok(!oldOwn.some(isWindow), "old data shows no open window")
     }
   }

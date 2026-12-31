@@ -1,7 +1,7 @@
 import { lookupSubscriptions } from "../components/licenses/subscription-lookup.ts"
 import test from "node:test"
 import assert from "node:assert/strict"
-import { draftKeys, readDrafts, saveDrafts } from "../components/licenses/draft-storage.ts"
+import { draftKeys, dropLegacyDrafts, readDrafts, saveDrafts } from "../components/licenses/draft-storage.ts"
 import { subscriptionChanges, exportPath } from "../components/licenses/subscription-status.ts"
 
 test("drafts are private to the user, tenant and audience, and unowned drafts are discarded", () => {
@@ -11,6 +11,8 @@ test("drafts are private to the user, tenant and audience, and unowned drafts ar
   const drafts = [{ id: "item", actionType: "buy", targetSkuId: "sku", confirmationNote: "Owned note" }]
   storage.setItem("licenses-basket:customer:tenant", JSON.stringify(drafts))
   assert.deepEqual(readDrafts(storage, keys), [])
+  assert.equal(saved.size, 1, "reading changes nothing")
+  dropLegacyDrafts(storage, keys)
   assert.equal(saved.size, 0)
   saveDrafts(storage, keys.owned, drafts)
   for (const other of [draftKeys("admin", "tenant", "user"), draftKeys("customer", "tenant", "other"),

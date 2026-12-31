@@ -5,6 +5,7 @@ import { hasOnlyKnownRoles } from "./roles"
 import { headers } from "next/headers"
 import { customerApp, customerConfig, customerCookies } from "./customer-auth"
 import NextAuth, { type NextAuthConfig } from "next-auth"
+import type { JWT } from "next-auth/jwt"
 import { MspRollbackPendingError, mspRollbackPending, readMspApp, staffSessionKey, type StaffApp } from "@/lib/client-secrets/store.mjs"
 
 const tenantId = process.env.AZURE_AD_TENANT_ID
@@ -105,7 +106,7 @@ function getAccessTokenExpiry(accessToken: string): number | undefined {
 // expired client secret, is temporary for the user and keeps the session.
 const rejectedRefresh = new Set<unknown>(["invalid_grant", "interaction_required", "login_required", "consent_required"])
 
-async function refreshAccessToken(token: any, app: StaffApp) {
+async function refreshAccessToken(token: JWT, app: StaffApp) {
   // Without a refresh token the user signs in again. Auth.js ends the session for null.
   if (!token.refreshToken) return null
 
@@ -231,7 +232,7 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
           prompt: "select_account",
         },
       },
-      profile(profile: any) {
+      profile(profile) {
         return {
           id: profile.oid,
           name: profile.name ?? profile.preferred_username ?? null,
@@ -254,7 +255,7 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
       console.warn(`Staff sign-in refused: ${code}.`)
       return `${staffLogin}?error=${code}`
     },
-    async jwt({ token, account, profile }: any) {
+    async jwt({ token, account, profile }) {
       if (mode === "customer" || mspRollbackPending(app) || (account && !account.access_token)) return null
       if (account?.id_token) {
         const claims = decodeJwtPayload(account.id_token)
@@ -301,7 +302,7 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
       }
       return mspRollbackPending(app) ? null : { ...current, ...identity }
     },
-    async session({ session, token }: any) {
+    async session({ session, token }) {
       if (session.user) {
         session.user.signedInAt = token.signedInAt
         session.user.oid = token.oid

@@ -5,7 +5,7 @@ import { reportWatch } from "@/lib/azure-sync"
 import { useRouter, useSearchParams } from "next/navigation"
 import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
-import { dailyBars, reportSubscriptions, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
+import { dailyBars, forecastCoverage, forecastMethod, forecastReason, reportSubscriptions, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
 import { billing, date, money, month, percent } from "@/lib/billing"
 import { BillingTabs, type PortalBilling } from "@/components/billing/AzureUsage"
 import styles from "./Costs.module.css"
@@ -21,18 +21,34 @@ function download(data: Usage, admin: boolean) {
 
 function Report({ data, admin }: { data: Usage; admin: boolean }) {
   const price = (value?: number | null) => value == null ? "On request" : money(value, data.currency)
+  const forecast = data.forecast
+  const reason = forecast && forecastReason(forecast.reason, data.month!)
+  const subscriptions = reportSubscriptions(data)
+  const coverage = forecast && forecastCoverage(forecast, subscriptions.length === 1)
+  // Without any projection the forecast only repeats the amount so far.
+  const projection = forecast && forecast.withoutProjection !== subscriptions.length ? forecast : null
+  const method = projection && forecastMethod(projection)
   const useCost = admin && data.total == null
   const previous = useCost ? data.previousCost : data.previousTotal
   const values = data.days.map(item => (useCost ? item.cost : item.total) ?? 0)
   const { zero, bars } = dailyBars(values)
   const width = 100 / bars.length
+  function amount(label: string, value?: number | null, projected?: number | null) {
+    return <td data-label={label}><span>{price(value)}</span>
+      {projected != null && <span className={styles.projected}>Month-end {price(projected)}</span>}
+    </td>
+  }
+  const projected = (item: Amount) => item.forecast?.withoutProjection ? undefined : item.forecast
   function table(title: string, rows: Amount[], daily = false) {
     return <TableWrap className="autopilot-table-wrap">
       <table className={`ui-table ${styles.amounts}`} aria-label={`Amounts by ${title.toLowerCase()}`}>
         <thead><tr><th>{title}</th>{admin && <th>Microsoft cost</th>}<th>{admin ? "Customer price" : "Price"}</th></tr></thead>
         <tbody>{rows.map(item => <tr key={item.id ?? item.name}>
-          <td>{daily ? date(item.name) : item.name}{item.id && item.id !== item.name && <code className="table-secondary-text">{item.id}</code>}</td>
-          {admin && <td>{price(item.cost)}</td>}<td>{price(item.total)}</td>
+          <td>{daily ? date(item.name) : item.name}{item.id && item.id !== item.name && <code className="table-secondary-text">{item.id}</code>}
+            {item.forecast && subscriptions.length > 1 && <span className="table-secondary-text">{forecastCoverage(item.forecast, true)}</span>}
+          </td>
+          {admin && amount("Microsoft cost", item.cost, projected(item)?.cost)}
+          {amount(admin ? "Customer price" : "Price", item.total, projected(item)?.total)}
         </tr>)}</tbody>
       </table>
     </TableWrap>
@@ -54,14 +70,22 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
         <option value="">All subscriptions</option>
         {data.subscriptions.map(item => <option key={item.id} value={item.id!}>{item.name}</option>)}
       </select></label>
-      <span>Provisional · Data through {date(data.dataThrough)} · Updated {date(data.lastSyncedAt)}</span>
+      <span>Provisional · Data through {date(data.dataThrough)} · Updated {date(data.lastSyncedAt, true)} (Vienna)</span>
       <Button variant="outline" onClick={() => download(data, admin)}>Download CSV</Button>
     </div>
     {data.stale && <p className="notice-banner notice-banner-warning" role="status">These estimates may be out of date. The last successful snapshot is shown.</p>}
     <div className={styles.summary}>
-      <div><span>{admin ? "Customer price" : "Estimated total"}</span><strong>{price(data.total)}</strong></div>
-      {admin && <><div>Microsoft cost<strong>{price(data.cost)}</strong></div><div>Azure markup<strong>{percent(data.markupPercent ?? null)}</strong></div></>}
+      <div>{admin ? "Customer price" : "Estimated total"}{forecast && " so far"}<strong>{price(data.total)}</strong></div>
+      {projection?.total != null && <div>{admin ? "Forecast customer price" : "Month-end forecast"}<strong>{price(projection.total)}</strong></div>}
+      {admin && <>
+        <div>Microsoft cost{forecast && " so far"}<strong>{price(data.cost)}</strong></div>
+        {projection?.cost != null && <div>Forecast Microsoft cost<strong>{price(projection.cost)}</strong></div>}
+        <div>Azure markup<strong>{percent(data.markupPercent ?? null)}</strong></div>
+      </>}
       {previous != null && <div>Previous month · same days{useCost && " · Microsoft cost"}<strong>{price(previous)}</strong></div>}
+      {reason && <div className={styles.forecastNote}>{reason}</div>}
+      {coverage && <div className={styles.forecastNote}>{coverage}</div>}
+      {method && <div className={styles.forecastNote}>{method}</div>}
     </div>
     <p className="table-secondary-text">Estimate before tax, not an invoice. Excludes reservations and savings plans.</p>
     {data.total == null && <p className="notice-banner notice-banner-info">{admin ? "Set a markup to show customer prices." : "Ask your partner for pricing."}</p>}
@@ -77,7 +101,7 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
       <div className={styles.axis}>{data.days.map((d, i) => <span key={d.name}>{i % Math.ceil(bars.length / 8) === 0 ? d.name.slice(-2) : ""}</span>)}</div>
       <details><summary>Daily amounts</summary>{table("Date", data.days, true)}</details>
     </section>}
-    <section><h2>Subscriptions</h2>{table("Subscription", reportSubscriptions(data))}</section>
+    <section><h2>Subscriptions</h2>{table("Subscription", subscriptions)}</section>
     <section><h2>Services</h2>{table("Service", data.services)}</section>
   </>
 }

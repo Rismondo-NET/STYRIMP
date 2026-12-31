@@ -68,10 +68,12 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       </section>
       {guestCount > 0 && <section className={styles.panel}>
         <h2>Former guest accounts</h2>
-        <p>These people need to sign in through their organisation and get a role before they can use the portal.</p>
-        <div className={styles.actions}>
-          <a className="summary-link" href={guestLink()}>Review former guest accounts ({guestCount})</a>
-          <a className="summary-link" href={guestGuide} target="_blank" rel="noreferrer">Retire guest accounts in Entra</a>
+        <div className={styles.section}>
+          <p>These people need to sign in through their organisation and get a role before they can use the portal.</p>
+          <div className={styles.actions}>
+            <a className="summary-link" href={guestLink()}>Review former guest accounts ({guestCount})</a>
+            <a className="summary-link" href={guestGuide} target="_blank" rel="noreferrer">Retire guest accounts in Entra</a>
+          </div>
         </div>
       </section>}
       <section className={styles.panel}>

@@ -147,6 +147,7 @@ public sealed class BillingTests
         Assert.Throws<BillingError>(() => PriceListReader.Read(new MemoryStream([0xff, 0xfe, 0]), Upload(), _ => { }, CancellationToken.None));
         Assert.False(PriceListReader.ValidName("../bad.csv"));
         Assert.False(PriceListReader.ValidName("bad.txt"));
+        Assert.False(PriceListReader.ValidName("prices.xlsx"));
     }
 
     [Theory]

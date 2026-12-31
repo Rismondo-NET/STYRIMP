@@ -26,6 +26,12 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     internal const string NavigationLink = "@odata.navigationLink";
     internal Func<Task> CheckEnabled { get; set; } = () => Task.CompletedTask;
     internal TimeSpan BodyTimeout { get; init; } = TimeSpan.FromMinutes(1);
+    /// <summary>A stalled file ends after this long.</summary>
+    internal TimeSpan FileTimeout { get; init; } = TimeSpan.FromMinutes(3);
+    /// <summary>All files of one export together. Without it 128 slow files could each use their own limit.</summary>
+    internal TimeSpan DownloadTimeout { get; init; } = TimeSpan.FromMinutes(15);
+    /// <summary>Counts both download limits.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
     private readonly IntegrationGraphToken credential = new(http, config, secrets, cache);
 
     private Task<JsonElement> Json(HttpResponseMessage response, CancellationToken token) =>
@@ -182,16 +188,45 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         var tenant = IntegrationGraphToken.TenantId(config) ?? throw new SyncProblem("signin");
         var (names, host, sas) = await Read("manifest-answer", () => Task.FromResult(Files(manifest, tenant)));
         long total = 0;
+        // Nothing is published until every file has arrived, so ending early never stores a part of a month.
+        using var wholeLimit = new CancellationTokenSource(DownloadTimeout, Clock);
+        using var whole = CancellationTokenSource.CreateLinkedTokenSource(token, wholeLimit.Token);
         foreach (var name in names)
         {
             var url = new Uri(host!.AbsoluteUri.TrimEnd('/') + "/" + name + "?" + sas);
             if (url.Authority != host.Authority) throw Invalid("manifest-address");
             await CheckEnabled();
-            using var response = await Transfer(() => http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token), token);
+            // The file limit also covers the wait for the headers.
+            using var fileLimit = new CancellationTokenSource(FileTimeout, Clock);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(whole.Token, fileLimit.Token);
+            // A limit can pass while a call still succeeds, so every transfer step asks again. The caller's own
+            // cancellation stays a cancellation.
+            void Within()
+            {
+                token.ThrowIfCancellationRequested();
+                if (wholeLimit.IsCancellationRequested) throw new SyncProblem("temporary", reason: "download-too-slow");
+                if (fileLimit.IsCancellationRequested) throw new SyncProblem("temporary", reason: "download-interrupted");
+            }
+            // A broken connection or a passed limit. Its message can name the address, so it goes no further.
+            async Task<T> Transfer<T>(Func<Task<T>> read)
+            {
+                try { return await read(); }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+                {
+                    Within();
+                    throw new SyncProblem("temporary", reason: "download-interrupted");
+                }
+            }
+            // Also covers a limit that passed during the check above: no request is sent then.
+            Within();
+            using var response = await Transfer(() => http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token));
+            token.ThrowIfCancellationRequested();
+            // A refusal keeps its own reason and waiting time, also when it arrives after a limit.
             if (response.StatusCode != HttpStatusCode.OK)
                 throw (int)response.StatusCode is 403 or 410
                     ? new SyncProblem("expired", IntegrationGraphToken.Retry(response), reason: "download-refused")
                     : new SyncProblem("temporary", IntegrationGraphToken.Retry(response), reason: "download-interrupted");
+            Within();
             // A proxy may leave the length out. The limits then apply while reading. Without a length only a chunked answer
             // or HTTP/2 shows where the file ends. A plain connection that just closes could be cut between two gzip members.
             var stated = response.Content.Headers.ContentLength;
@@ -206,32 +241,23 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             var part = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), options);
             parts.Add(part);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromMinutes(3));
-            await using var stream = await Transfer(() => response.Content.ReadAsStreamAsync(timeout.Token), token);
+            await using var stream = await Transfer(() => response.Content.ReadAsStreamAsync(timeout.Token));
+            Within();
             var buffer = new byte[65536];
             while (true)
             {
-                var n = await Transfer(() => stream.ReadAsync(buffer, timeout.Token).AsTask(), token);
+                var n = await Transfer(() => stream.ReadAsync(buffer, timeout.Token).AsTask());
+                Within();
                 if (n == 0) break;
                 if (part.Position + n > length) throw Invalid("file-size");
-                await part.WriteAsync(buffer.AsMemory(0, n), timeout.Token);
+                await part.WriteAsync(buffer.AsMemory(0, n), token);
+                Within();
             }
             if (part.Length < 18 || stated != null && part.Length != length) throw Invalid("file-size");
             total += part.Length;
             part.Position = 0;
+            Within();
         }
         return total;
-    }
-
-    // A broken connection, not a full disk or bad data. Its message can name the address, so it goes no further.
-    private static async Task<T> Transfer<T>(Func<Task<T>> read, CancellationToken token)
-    {
-        try { return await read(); }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
-        {
-            token.ThrowIfCancellationRequested();
-            throw new SyncProblem("temporary", reason: "download-interrupted");
-        }
     }
 }

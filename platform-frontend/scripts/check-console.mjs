@@ -28,6 +28,7 @@ import { checkPartnerInvoices } from "./check-partner-invoices.mjs"
 import { checkFavourites } from "./check-favourites.mjs"
 import { checkConnectionStatus } from "./check-connection-status.mjs"
 import { checkSecurityChecks } from "./check-security-checks.mjs"
+import { checkRecurringSales } from "./check-recurring-sales.mjs"
 import { withPreview } from "./console-browser.mjs"
 
 const file = readFileSync(new URL("../../tools/console-reference.json", import.meta.url))
@@ -321,6 +322,7 @@ await withPreview(async newTab => {
   await checkConnectionStatus(other)
   await checkAccounting(other)
   await checkQuotations(other)
+  await checkRecurringSales(other)
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)

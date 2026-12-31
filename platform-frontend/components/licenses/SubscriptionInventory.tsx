@@ -132,13 +132,13 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
   const previous = (item: Item) => item.renewalPlan?.seatsLastMonth?.toLocaleString("de-AT") ?? "Not recorded"
   const name = (item: Item) => item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId
   const subject = rowSubjects(rows, name)
-  const requestAction = (item: Item, close?: () => void) => action(item, subject(item), close)
-  function planAction(item: Item, close?: () => void) {
+  const requestAction = (item: Item, close?: () => void, position?: number) => action(item, subject(item, position), close)
+  function planAction(item: Item, close?: () => void, position?: number) {
     const request = item.renewalPlan?.openRequestId
     if (request) return <a className="summary-link" href={orders + (orders.includes("?") ? "&" : "?") + "requestId=" + encodeURIComponent(request)}>View open request</a>
     const reason = planningIssue(item, canRequest, now)
     if (reason) return <span>{reason}</span>
-    return <Button type="button" variant="outline" size="sm" aria-label={`Record renewal request for ${subject(item)}`} onClick={() => { close?.(); onPlan(item) }}>Record renewal request</Button>
+    return <Button type="button" variant="outline" size="sm" aria-label={`Record renewal request for ${subject(item, position)}`} onClick={() => { close?.(); onPlan(item) }}>Record renewal request</Button>
   }
   const counts = pages ? pages.server.page?.counts ?? {} : Object.fromEntries((Object.keys(statuses) as SubscriptionFilter[]).map(key =>
     [key, matching.filter(item => matchesSubscriptionStatus(item.status, key)).length]))
@@ -152,7 +152,7 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
         {matchesSubscriptionStatus(item.status) && <small>{cancellationLabel(item, now)}</small>}
         {item.status?.trim().toLowerCase() === "not_returned" && <small>Last seen {formatDateTime(item.lastSeenAt)}</small>}
       </> },
-    { key: "request", label: "Request", width: 182, min: 130, max: 360, text: requestLabel, cell: item => requestAction(item) ?? "—" },
+    { key: "request", label: "Request", width: 182, min: 130, max: 360, text: requestLabel, cell: (item, position) => requestAction(item, undefined, position) ?? "—" },
     { key: "billing", label: "Billing", width: 110, min: 90, max: 280, text: item => item.billingCycle },
     { key: "term", label: "Term", width: 100, min: 80, max: 280, text: item => item.termDuration },
     { key: "sku", label: "SKU", width: 180, min: 110, max: 420, text: item => item.skuPartNumber },
@@ -163,7 +163,7 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
   if (planner) columns.push(
     { key: "endOfTerm", label: "End of term", width: 195, min: 138, max: 420, sortable: false, text: () => null, cell: item => term(item) },
     { key: "previous", label: "Seats last month", width: 150, min: 118, max: 320, sortable: false, text: previous },
-    { key: "open", label: "Open request", width: 225, min: 210, max: 420, sortable: false, text: () => null, cell: item => planAction(item) },
+    { key: "open", label: "Open request", width: 225, min: 210, max: 420, sortable: false, text: () => null, cell: (item, position) => planAction(item, undefined, position) },
   )
   const layout = planner ? plannerLayout : canRequest ? defaults : { ...defaults, keys: defaults.keys.filter(key => key !== "request") }
   return <>

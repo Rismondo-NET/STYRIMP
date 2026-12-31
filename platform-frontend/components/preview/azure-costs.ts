@@ -1,4 +1,4 @@
-import type { Usage } from "@/lib/azure-costs"
+import type { Forecast, Usage } from "@/lib/azure-costs"
 import type { SyncStatus } from "@/lib/azure-sync"
 
 const snapshots = ["2026-12-22", "2026-11-30"].map((day, i) => ({
@@ -58,7 +58,7 @@ export function syncDemo(state?: string): SyncStatus {
   }
 }
 
-export function usageDemo(selectedMonth: string | null, admin: boolean, empty: boolean, stale: boolean, subscriptionId?: string, markupPercent = 10): Usage {
+export function usageDemo(selectedMonth: string | null, admin: boolean, empty: boolean, stale: boolean, subscriptionId?: string, markupPercent = 10, state?: string): Usage {
   const months = ["2026-12", "2026-11"]
   const past = selectedMonth === months[1]
   const month = months[Number(past)]
@@ -69,17 +69,38 @@ export function usageDemo(selectedMonth: string | null, admin: boolean, empty: b
   }))
   const selected = subscriptions.findIndex(item => item.id === subscriptionId)
   const split = (value: number, index: number) => index < 0 ? value : index ? 8 : value - 8
-  const values = amounts(past).map(value => split(value, selected))
+  const start = !past && (state === "new-subscription" || state === "partial") ? 18 : 1
+  const gap = !past && state === "gap"
+  const series = subscriptions.map((_, index) => amounts(past).map((value, i) =>
+    index === 1 && (i + 1 < start || (gap && (i === 2 || i === 6))) ? null : split(value, index)))
+  const values = selected < 0 ? series[0].map((v, i) => v! + (series[1][i] ?? 0)) : series[selected]
   const sum = (items: number[]) => items.reduce((a, b) => a + b, 0)
   const amount = (cost: number) => ({ total: Math.round(cost * (100 + markupPercent)) / 100, ...(admin ? { cost } : {}) })
-  const total = sum(values)
+  function forecast(index: number): Forecast | undefined {
+    if (past || empty) return undefined
+    if (stale) return { through: null, monthDays: 31, total: null, reason: "stale" }
+    const projected = series.map((days, i) => {
+      const current = sum(days.map(d => d ?? 0))
+      const sample = sum(days.slice(0, 20).map(d => d ?? 0))
+      const count = i === 1 ? 21 - start : 20
+      return count < 7 ? current : Math.max(current, sample * (count + 11) / count)
+    })
+    return { from: index === 1 && start === 18 ? "2026-12-18" : "2026-12-01", through: "2026-12-20",
+      monthDays: 31, reason: null, missingDays: gap && index !== 0 ? 2 : 0, withoutProjection: start === 18 && index !== 0 ? 1 : 0,
+      ...amount(index < 0 ? sum(projected) : projected[index]) }
+  }
+  const total = sum(values.map(v => v ?? 0))
   const previous = sum(amounts(true).slice(0, 22).map(value => split(value, selected)))
   return { month: empty ? null : month, months, stale, lastSyncedAt: snapshots[Number(past)].syncedAt, dataThrough: snapshots[Number(past)].dataThrough, currency: "EUR",
-    ...amount(total), previousTotal: past ? null : amount(previous).total, ...(admin ? { markupPercent } : {}),
-    days: values.map((value, i) => ({ name: month + "-" + String(i + 1).padStart(2, "0"), ...amount(value) })),
+    ...amount(total), forecast: forecast(selected), previousTotal: past ? null : amount(previous).total, ...(admin ? { markupPercent } : {}),
+    days: values.flatMap((value, i) => value == null ? [] : [{ name: month + "-" + String(i + 1).padStart(2, "0"), ...amount(value) }]),
     subscriptionId: subscriptions[selected]?.id,
-    subscriptions: subscriptions.map((item, index) => ({ ...item, ...amount(sum(amounts(past).map(value => split(value, index)))) })),
-    services: ["Virtual Machines", "Storage", "Azure SQL Database", "Bandwidth"].map((name, i) =>
+    subscriptions: subscriptions.map((item, index) => {
+      const days = series[index].map(v => v ?? 0)
+      return { ...item, ...amount(sum(days)), forecast: !stale && (selected < 0 || selected === index) ? forecast(index) : undefined }
+    }),
+    services: !past && selected === 1 && (gap || start > 1) ? [{ name: "Storage", ...amount(total) }] :
+      ["Virtual Machines", "Storage", "Azure SQL Database", "Bandwidth"].map((name, i) =>
       ({ name, ...amount([total - 144, 72, 48, 24][i]) })),
   }
 }

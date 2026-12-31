@@ -83,13 +83,23 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         client.CheckEnabled = () => Check(db, generation, token);
         var currency = await db.BillingSettings.Select(x => x.Currency).SingleAsync(token);
         var deadline = now.AddMinutes(2);
-        foreach (var period in new[] { "current", "last" })
+        string? left = null;
+        // The period that has been due longest goes first, so a slow one cannot keep the other from its turn. "current" wins a tie.
+        var periods = (await db.Set<AzureCostOperation>().AsNoTracking().ToListAsync(token))
+            .OrderBy(DueAt).ThenBy(x => x.Period, StringComparer.Ordinal).Select(x => x.Period).ToArray();
+        foreach (var period in periods)
         {
             db.ChangeTracker.Clear();
             try
             {
                 var op = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == period, token);
                 if (op.Completed || op.PollAt > DateTimeOffset.UtcNow || op.RetryAt > DateTimeOffset.UtcNow) continue;
+                // One run must stay well below the 30 minutes after which Hangfire hands the job out again.
+                if (client.Clock.GetUtcNow() >= deadline)
+                {
+                    left = period;
+                    break;
+                }
                 await Period(op, currency, generation, deadline, timings, token);
             }
             catch (SyncProblem ex) when (ex.Code == "off") { return; }
@@ -99,7 +109,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 var problem = ex as SyncProblem ?? new SyncProblem(ex switch
                 {
                     HttpRequestException or HttpIOException or OperationCanceledException => "temporary",
-                    DbException or DbUpdateException or IOException => "storing",
+                    DbException or DbUpdateException or IOException or UnauthorizedAccessException => "storing",
                     _ => "invalid"
                 });
                 var stored = problem.Reason == null ? problem.Code : problem.Code + ":" + problem.Reason;
@@ -154,6 +164,12 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         }
         else status.UserErrorReason = status.Problem = null;
         status.NextAttemptAt = NextAttempt(pending, started, now);
+        // A period that this run had no time to start is due at the next check, unless Microsoft asked to wait.
+        if (pending.SingleOrDefault(x => x.Period == left) is { } next)
+        {
+            var due = next.PollAt > now ? next.PollAt.Value : now;
+            if (due < status.NextAttemptAt) status.NextAttemptAt = due;
+        }
         await db.SaveChangesAsync(token);
         await finish.CommitAsync(token);
     }
@@ -161,8 +177,10 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
     // Wake for the first period that may continue. A delay holds back only its own period.
     // The daily run counts from the start, so a run that passes 03:00 UTC does not skip it.
     internal static DateTimeOffset NextAttempt(IEnumerable<AzureCostOperation> pending, DateTimeOffset started, DateTimeOffset now) =>
-        pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
-            .Append(Daily(started)).Min();
+        pending.Select(x => DueAt(x) ?? now.AddMinutes(5)).Append(Daily(started)).Min();
+
+    // The later of both waiting times. Null when the period may continue at once, which sorts first.
+    private static DateTimeOffset? DueAt(AzureCostOperation x) => x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt;
 
     /// <summary>
     /// When the job continues a failed period: at RetryAt, but the daily run at 03:00 UTC clears RetryAt, and never before

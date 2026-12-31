@@ -169,7 +169,19 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
   <img alt="Customers page with fictional customers, their devices, portal access and tags" src="images/customers-light.png">
 </picture>
 
-On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines. Partner administrators can add the filter **Return window open** to list the subscriptions that can still be cancelled or reduced, nearest deadline first. Overview and the bell name the ones that close within 48 hours (up to three, then "and N more"), with the deadline in Vienna time. The date is the one Microsoft stored at the last sync and says nothing about how many seats can be returned. Prepare a change for the subscription to read that number from Microsoft. If the last sync is older than 48 hours, STYRIMP asks for a sync instead of showing a window.
+On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines. Partner administrators can add the filter **Return window open** to list the subscriptions that can still be cancelled or reduced, nearest deadline first. Overview and the bell name the ones that close within 48 hours (up to three, then "and N more"), with the deadline in Vienna time. The date is the one Microsoft stored at the last sync and says nothing about how many seats can be returned. Prepare a change for the subscription to read that number from Microsoft. The subscription filter requires a sync within 48 hours.
+
+### Review customer alerts
+
+On **Overview** and in the bell, **All customers** groups alerts by customer. The most urgent visible problem comes first. Choose **Silence alert** to hide a condition for yourself for one day, seven days or until it changes. Open **Silenced** and choose **Show again** to restore it.
+
+License alerts show the inventory date in Vienna time. After six hours or a failed sync, the last recorded deadlines, term ends and suspensions stay visible with the date of the last complete sync. If the date is missing or in the future, the inventory is marked as not checked. A recorded return deadline stays visible until it passes or a complete sync changes it. Sync licenses before acting on an unconfirmed deadline. Only Microsoft can confirm whether any seats can still be returned.
+
+Choose **Open license sync**, then **Sync now** and reload Overview. A complete sync clears conditions that no longer apply. Silencing a failed sync leaves the other alerts visible, including the first-sync prompt if no inventory has been saved. If a page has been open for a while, choose **Reload page** to check for newer data.
+
+A manual sync counts even with Auto-sync off. Partners can still see saved alerts when a customer cannot use Licenses. If the customer uses only Azure, Overview prompts for the first subscription sync.
+
+Open renewal requests still need a decision in **Orders**. Their dates come from the request. A completed request can still show a difference from an earlier check while STYRIMP checks the new inventory.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/subscriptions-dark.png">
@@ -440,6 +452,28 @@ upgraded may try once to recreate a missing group. If a device is missing, a ret
 is unconfirmed, note the original group and check all groups and pending
 requests in Partner Center. Wait for those requests to finish and check again. If the device is still
 missing, ask an administrator to [restore its registration and profile](INSTALL.md#autopilot-move-recovery).
+
+## Print a customer service report
+
+As a partner administrator, open **Customers**, choose an active customer and select **Preview report**.
+Choose one of the last 24 months and select **Preview report** again. Check the customer name and dates.
+Optionally enter up to 200 characters in **Prepared by**. This line prints under the title and stays
+in this browser tab for this customer and sign-in. Choose **Print or save PDF** and turn off browser
+headers and footers to omit the console address. STYRIMP does not save or send a copy.
+
+The current month covers the period to date in Vienna. Seat changes compare each product’s last
+saved reading with the previous month. Missing or unreadable readings leave changes unknown.
+The report lists only requests opened that month, with their current outcome. **Scheduled** means
+a change was arranged for renewal. After that date the report says **Was scheduled for**.
+Neither label confirms that Microsoft applied the change.
+
+Devices show the latest count and successful changes recorded that month, including individual
+successes in partly failed batches. If some results are uncertain, the affected action shows the
+confirmed count with a warning, or **Unknown** if none were confirmed. Check for failed updates and
+inventories older than 48 hours. Upcoming renewals and estimated totals use the latest inventory
+and current prices. The customer’s portal settings control which sections and prices appear.
+Azure excludes reservations and savings plans. Provisional usage does not count as billed usage.
+The report is not an invoice.
 
 ## End service for a customer
 

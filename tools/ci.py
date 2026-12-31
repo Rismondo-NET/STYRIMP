@@ -1,13 +1,17 @@
-"""Path selection for pull requests and the reviewed frontend diagnostic limits."""
+"""Path selection for pull requests, the installer tests and the reviewed frontend diagnostic limits."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "platform-frontend"
@@ -15,7 +19,7 @@ BUILD = ("src/*", "global.json", "Platform.sln", "Directory.*", "*.props", "*.ta
          "NuGet.config", "nuget.config")
 PATHS = {
     "backend": (*BUILD, "tests/*", "platform-frontend/public/third-party-licenses.txt"),
-    "frontend": ("platform-frontend/*", "deploy/questions.py", "tools/console-reference.json", "VERSION", "README.md", "docs/DESIGN.md", "LICENSE", "THIRD-PARTY-NOTICES.md"),
+    "frontend": ("platform-frontend/*", "deploy/questions.py", "tools/console-reference.json", "VERSION", "LICENSE", "THIRD-PARTY-NOTICES.md"),
     "installer": ("deploy/*", "platform-frontend/lib/client-secrets/manifest-template.json", "VERSION"),
     # Both Docker build contexts, the bundle helper and imports, and smoke-test Compose mounts.
     "images": (*BUILD, "platform-frontend/*", "VERSION", ".dockerignore", "*.Dockerfile", "*.Dockerfile.dockerignore",
@@ -27,6 +31,8 @@ PATHS = {
 
 NO_BUILD = ("docs/*.md", "docs/images/*", ".github/ISSUE_TEMPLATE/*", ".github/pull_request_template.md",
             "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docker-compose.yml",
+            # The repository job runs the only tests that read it and docs/DESIGN.md.
+            "README.md",
             # The repository job tests them, and only a release uses them.
             "tools/image_sources.py", "tools/image-sources.lock")
 
@@ -73,6 +79,49 @@ def select():
         jobs = selected(changed.decode().split("\0")[:-1])
     for job in PATHS:
         print(f"{job}={str(job in jobs).lower()}")
+
+
+# A renamed or lost file fails here. A new file runs by itself and is added to this list.
+INSTALLER_TESTS = ("certificate", "client-secrets", "compose-environment", "images", "installer", "restore", "settings", "updater")
+
+
+def run_test(script, limit, deadline):
+    """Exit code and output. A file keeps the output of a test that hangs, even if its children still hold it open."""
+    if deadline <= time.monotonic():
+        return f"not started within {limit} seconds", b""
+    with tempfile.TemporaryFile() as output:
+        test = subprocess.Popen([sys.executable, script], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code = test.wait(max(1, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            os.killpg(test.pid, signal.SIGKILL)
+            test.wait()
+            code = f"no result within {limit} seconds"
+        output.seek(0)
+        return code, output.read()
+
+
+def deploy_tests(folder=ROOT / "deploy/tests", expected=INSTALLER_TESTS, limit=720):
+    """Run every installer test file in its own process, at the same time. Each uses its own temporary folders.
+    One limit for all, waiting for a free processor included, stays below the 15 minutes of the job.
+    A hanging file therefore still shows its output."""
+    scripts = sorted(folder.glob("*_test.py"))
+    if missing := {f"{name}_test.py" for name in expected} - {script.name for script in scripts}:
+        raise SystemExit("Installer tests not found: " + ", ".join(sorted(missing)))
+    print("Running " + ", ".join(script.name for script in scripts), flush=True)
+    failed, deadline = [], time.monotonic() + limit
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        running = {pool.submit(run_test, script, limit, deadline): script.name for script in scripts}
+        for done in as_completed(running):
+            code, output = done.result()
+            print(f"== {running[done]} (exit {code})", flush=True)
+            sys.stdout.buffer.write(output)
+            sys.stdout.flush()
+            if code != 0:
+                failed.append(running[done])
+    if failed:
+        raise SystemExit("Installer tests failed: " + ", ".join(sorted(failed)))
 
 
 def diagnostic_text(message):
@@ -128,4 +177,4 @@ def frontend():
 
 
 if __name__ == "__main__":
-    {"paths": select, "frontend": frontend, "summary": lambda: summary(json.loads(os.environ["RESULTS"]))}[sys.argv[1]]()
+    {"paths": select, "frontend": frontend, "deploy": deploy_tests, "summary": lambda: summary(json.loads(os.environ["RESULTS"]))}[sys.argv[1]]()

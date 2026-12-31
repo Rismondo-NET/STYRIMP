@@ -17,7 +17,8 @@ export type Column<T> = ColumnSize & {
   sort?: (row: T) => SortValue
   /** False for a column with actions. */
   sortable?: false
-  cell?: (row: T) => ReactNode
+  /** `position` is the row's aria-rowindex, for names that have to tell equal rows apart. */
+  cell?: (row: T, position?: number) => ReactNode
 }
 
 /** The narrowest each header can be without breaking a word. Measured with the font in use, so it holds for any system font. */
@@ -97,7 +98,7 @@ type Props<T> = {
   selectable?: boolean
   selection?: { rows: T[]; ids: Set<string>; change: (ids: string[]) => void; actions: ReactNode }
   order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
-  actions?: (row: T, close: () => void) => ReactNode
+  actions?: (row: T, close: () => void, position?: number) => ReactNode
   onSelectedView?: (enabled: boolean) => void
   initialSort?: InventorySort
   /** The row whose details are open at the start, for a link to one item. */
@@ -448,7 +449,9 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const { visible, folded } = fitColumns(sized, widths, available)
   // A column may grow only as far as the others keep their place in the table.
   const spare = available - visible.reduce((sum, { column }) => sum + (widths[column.key] ?? column.width), 0)
-  const cell = (column: Column<T>, row: T) => column.cell ? column.cell(row) : column.text(row) || "—"
+  const cell = (column: Column<T>, row: T, position: number) => column.cell ? column.cell(row, position) : column.text(row) || "—"
+  // A row that has left the shown list has no row number.
+  const position = (item: T) => { const index = shown.findIndex(row => row.id === item.id); return index < 0 ? undefined : index + 2 }
   const close = () => {
     setLaunched(active)
     setActive(undefined)
@@ -553,9 +556,9 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
               </button>
               {identity.copy && <CopyValue label={identity.copy} value={identity.copy} />}
             </div>
-            {folded.map(column => <div className={styles.folded} key={column.key}><span>{column.label} · </span>{cell(column, row)}</div>)}
+            {folded.map(column => <div className={styles.folded} key={column.key}><span>{column.label} · </span>{cell(column, row, index + 2)}</div>)}
           </td>
-          {visible.slice(1).map(({ column }) => <td key={column.key}>{cell(column, row)}</td>)}
+          {visible.slice(1).map(({ column }) => <td key={column.key}>{cell(column, row, index + 2)}</td>)}
           <td><ChevronRight size={16} /></td>
         </tr>
       }}</InventoryBody>
@@ -572,7 +575,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     </div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
     {item && <Drawer busy={props.detailBusy} title={columns[0].text(item) || "Details"} close={close} footer={<>
-      <Button variant="outline" disabled={props.detailBusy} onClick={close}>Close</Button>{props.actions?.(item, close)}
+      <Button variant="outline" disabled={props.detailBusy} onClick={close}>Close</Button>{props.actions?.(item, close, position(item))}
     </>}>{props.details(item, close)}</Drawer>}
   </div>
 }

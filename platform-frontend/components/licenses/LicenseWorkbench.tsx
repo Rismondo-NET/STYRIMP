@@ -16,13 +16,14 @@ import { ProductMark } from "./ProductMark"
 import { changeNotice, matchesRenewal, matchesReturnWindow, renewalFilters, returnWindowFilter, returnWindowView, type ViewFilter } from "@/lib/subscription-dates"
 import { useServerNow } from "@/lib/server-clock"
 import { formatDateTime } from "@/lib/datetime"
-import { draftKeys, readDrafts, saveDrafts } from "./draft-storage"
+import { Tabs } from "@/components/ui/tabs"
+import { draftKeys, dropLegacyDrafts, readDrafts, saveDrafts } from "./draft-storage"
 import { validQuantity } from "@/lib/billing"
 import { cartLinePrice, cartSummary, seatSelection, type SeatPrices } from "@/lib/request-prices"
 import { useOfferPrices, useSeatPrices, type PreviewPrices } from "./useOfferPrices"
 import { useBusy } from "@/lib/busy"
 import { buildLinks } from "@/lib/navigation"
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode, useSyncExternalStore } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -360,6 +361,8 @@ function CartLine({ draft, item, audience, changes, price, timing, isSubmitting,
   </article>
 }
 
+const subscribeNothing = () => () => {}
+
 export default function LicenseWorkbench({
   audience,
   tenantId,
@@ -416,7 +419,10 @@ export default function LicenseWorkbench({
   const renewal = filter && (Object.hasOwn(renewalFilters, filter) || audience === "admin" && Object.hasOwn(returnWindowFilter, filter)) ? filter as ViewFilter : ""
   const [subscriptionSearch, setSubscriptionSearch] = useState("")
   const [drafts, setDrafts] = useState<LicenseBasketDraft[]>(initialDrafts || [])
-  const [isHydrated, setIsHydrated] = useState(false)
+  // False on the server and during hydration, where browser storage must not change the first render.
+  const inBrowser = useSyncExternalStore(subscribeNothing, () => true, () => false)
+  const [loadedKeys, setLoadedKeys] = useState<ReturnType<typeof draftKeys>>()
+  const isHydrated = loadedKeys !== undefined
   const [isReviewOpen, setIsReviewOpen] = useState(false)
   const [plan, setPlan] = useState<LicenseBasketDraft>()
   const planner = activeTab === "subscriptions" && isPlanner(audience === "admin", renewal)
@@ -433,14 +439,22 @@ export default function LicenseWorkbench({
   }, [localNotice])
 
   const keys = useMemo(() => draftKeys(audience, tenantId, userId), [audience, tenantId, userId])
-  useEffect(() => {
+  if (inBrowser && loadedKeys !== keys) {
+    setLoadedKeys(keys)
     try {
       const saved = readDrafts(window.localStorage, keys)
       if (saved.length) setDrafts(saved)
     } catch {
       // Storage can be blocked or contain a damaged draft. Keep the cart usable in memory.
     }
-    setIsHydrated(true)
+  }
+
+  useEffect(() => {
+    try {
+      dropLegacyDrafts(window.localStorage, keys)
+    } catch {
+      // Browsers can deny persistent storage.
+    }
   }, [keys])
 
   useEffect(() => {
@@ -834,17 +848,7 @@ export default function LicenseWorkbench({
       {notice ? <div className={`notice-banner notice-banner-${notice.tone}`} role="status">{notice.message}</div> : null}
       {error ? <div className="notice-banner notice-banner-error" role="alert">{error} Try loading the page again.</div> : null}
       {moduleDisabled ? <div className="notice-banner notice-banner-info" role="status">{moduleDisabledMessage || "Licenses are not enabled. Ask your organisation’s administrator about portal access."}</div> : !effectiveCanManageActions && mode !== "view_only" ? <p className="license-console-operational-note">New requests are unavailable with your current access. Ask your partner administrator.</p> : null}
-      <div className="autopilot-workspace-tabs" role="tablist" aria-label="License views" onKeyDown={(event) => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
-        event.preventDefault()
-        const index = tabs.findIndex(([tab]) => tab === activeTab)
-        const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length
-        const nextTab = tabs[nextIndex][0]
-        setTab(nextTab)
-        document.getElementById(`license-tab-${nextTab}`)?.focus()
-      }}>
-        {tabs.map(([tab, label]) => <button key={tab} type="button" id={`license-tab-${tab}`} role="tab" aria-controls={`license-panel-${tab}`} aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1} className={activeTab === tab ? "is-active" : ""} onClick={() => setTab(tab)}>{label}</button>)}
-      </div>
+      <Tabs id="license" label="License views" active={activeTab} onChange={setTab} tabs={tabs.map(([key, label]) => ({ key, label }))} />
       <div className="license-workspace-with-cart">
         <section id={`license-panel-${activeTab}`} role="tabpanel" aria-labelledby={`license-tab-${activeTab}`} className="autopilot-table-region">
           {!isLoading && !error && !comparing && activeTab === "subscriptions" ? <span className="sr-only" role="status">{page?.total ?? filteredSubscriptions.length} subscriptions</span> : null}

@@ -319,6 +319,51 @@ against stale edits. A different set under the row lock returns 409 without chan
 partner access, integration reads, device jobs, automatic syncs and subscriptions unchanged.
 People still receive decision emails for commerce requests they submitted. Microsoft 365 change requests send no mail.
 
+## Customer service report
+
+`GET /api/v1/admin/customers/{customerId}/service-report?month=YYYY-MM` requires exact
+`Partner.Admin` and an active customer. Read-only, `Cache-Control: no-store`. One Vienna
+calendar month up to the current month is required (400 for invalid input, 403 for denied
+access or suspension, 404 for an unknown customer, 503 if stored data cannot be read).
+No sync, document storage or mail. The console offers the latest 24 months.
+
+The result contains `customer` (display name), `month`, `asOf` (UTC) and the nullable sections
+below. A section outside the customer’s effective modules is null. Unknown numbers and dates
+are null. All reads use one database snapshot.
+
+- `seats` (licenses) has `beforeAt`, `readAt`, `beforeUnreadable`, `unreadable` and `items`
+  of `name`, `before`, `after`, `change`. As in Compare monthly seats, each row compares a
+  product across the last saved readings of the previous and selected months. Replacing
+  a subscription for the same product does not create an extra change. Missing or unreadable
+  readings leave the corresponding quantity and net change unknown. An unreadable reading
+  sets the matching flag and leaves the other sections available.
+- `licenses` (licenses or costs) has `readAt`, `syncFailed`, `stale`, `showPrices`, `listMonth` and
+  `items` of `name`, `quantity`, `cycle`, `renewal`, `renewalUnknown`, `termEnd`, `noEndDate`,
+  `autoRenew`, `currency`, `sellingPrice`. These are the latest active non-Azure subscriptions.
+  Only future or current term dates with auto-renew on appear in `renewal`. Only `costs`
+  enables current estimated totals per subscription and billing cycle before tax, currency
+  and list month. The store’s `prices` switch alone does not.
+- `requests` lists `createdAt`, `kind`, current `outcome` and nullable `product`, `quantity`,
+  `seatDelta`, `renewalDate` and `completedAt` for saved requests opened that month in enabled
+  areas (`licenses`, `azure`, `change-requests`). The latest decision distinguishes **Could not
+  complete** from **Rejected**. A change marked complete at renewal shows **Scheduled**
+  through the renewal date in Vienna, then **Was scheduled for DD.MM.YYYY**. Neither label
+  confirms that Microsoft applied the change. For immediate changes `completedAt` records
+  completion in STYRIMP. No free-text notes or people are included.
+- `devices` (autopilot) has the latest `readAt`, `count`, `syncFailed`, `stale`, `incomplete` and
+  monthly `changes` of `kind`, `count` and `incomplete`. Each count includes confirmed registrations,
+  moves or removals, including successes within partly failed batches. Unconfirmed or unreadable
+  results set `incomplete` on the affected action and the section. In that case, display a positive
+  count as partial and zero confirmed as **Unknown**. These events cannot establish historical
+  device counts. Both inventories set `stale` for a missing read, a future read or a read older
+  than 48 hours.
+- `azure` (azure-costs) has `readAt`, `dataThrough`, `currency` and estimated `amount` before tax
+  for this customer’s billed usage that month, excluding reservations and savings plans.
+  Without a billed snapshot containing this customer, all four are null. Current provisional
+  exports never supply a billed amount. With a snapshot, `stale` follows the Azure costs page.
+
+The optional **Prepared by** text stays in the browser and is never part of this API.
+
 ## Provider error handling
 
 Every provider failure stores two distinct fields:
@@ -1617,7 +1662,7 @@ Example response with fictional identifiers
 }
 ```
 
-- Before a successful sync, `inventoryReadAt` and `plans` are null. An empty `plans` array means the last successful inventory contains no current plan. `inventoryStale` is true when the last sync failed or the last successful read is more than 48 hours old. Turning Auto-sync off does not make the inventory stale by itself.
+- Before a successful sync, `inventoryReadAt` and `plans` are null. An empty `plans` array means the last successful inventory contains no current plan. `inventoryStale` is true when the last sync failed or the last successful read is more than 48 hours old or dated more than five minutes in the future. Turning Auto-sync off does not make the inventory stale by itself.
 - A plan's `friendlyName` and `status` may be null. Its `id` is the parent Partner Center subscription ID. Each child's `id` is the Azure subscription ID. Microsoft describes the [entitlement status as a string](https://learn.microsoft.com/en-us/rest/api/partner-center/azure-spending/get-a-list-of-azure-entitlements-for-a-subscription) without a fixed list of values.
 - `readAt` is the UTC time the complete subscription list was read. Only successful lists are cached in API memory for two minutes, keyed by local customer, Partner Center customer, plan and inventory timestamp. Access checks still run on every request. An empty `subscriptions` array means Partner Center confirmed an empty plan.
 - Errors use a plain-language `message`. Access denied returns 403, missing customer or plan 404, throttling 429 with `Retry-After` when supplied, and provider or incomplete-response failures 502. An invalid item, inconsistent count, wrong parent, duplicate ID or unusable next page fails the read.
@@ -1932,14 +1977,16 @@ change whose access record could not be written returns 503 with
 Both return `{ readAt, updateVersion, customers }`. `updateVersion` is a STYRIMP release ready to review, only for the exact role Partner.Admin and otherwise null. The UTC `readAt` is when STYRIMP read the database. Neither route calls Microsoft.
 Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devices`. Customer users receive null for areas outside their role or disabled for their organisation. `Partner.DeviceOperator` receives null for `licenses` and `azureRequests`. Partner administrators see the full Orders counts in `licenses` for active customers regardless of portal settings. For inactive customers, request counts are zero and newest request timestamps are null in both sections. The devices section still requires the Autopilot module.
 
-- `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. When Auto-sync is on, Overview and alerts flag the last successful sync if it was more than six hours before `readAt`. `syncPaused` is true while the scheduled sync leaves the customer out because Licenses is not permitted or the customer is not active. No sync alert is shown then, and the figures keep the date of the last sync.
+- `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. Overview and alerts use the last complete sync, including a manual one. `syncPaused` is true while the scheduled sync leaves the customer out because Licenses is not permitted or the customer is not active. While paused, stored alerts keep their dates without a scheduled sync warning. Partner Overview still prompts for the first subscription sync of an active Azure-only customer. The first-sync prompt stays visible even if a failed attempt is silenced. The customer portal omits scheduling details and first-sync prompts.
+- `licenses.inventoryState` describes the snapshot at `readAt`. It is `failed` after a failed attempt, `unchecked` for a missing or future success time, `stale` after six elapsed hours, or `current` otherwise. Exactly six hours still counts as current. `licensesSyncEnabled` and `syncPaused` describe scheduling separately. Subscription alerts use rows seen in the last complete sync. When the success time is missing or in the future, stored counts and keys remain visible as unchecked. A later complete sync removes conditions it disproves.
+- The console groups alerts by customer ID, most urgent visible condition first. Stored suspensions, term ends and return deadlines keep their own IDs and priority when the inventory ages or a sync fails. One separate sync warning per customer covers any windows without reliable dates. Silencing it leaves the dated alerts visible. Turning off Auto-sync alone raises no warning for an empty inventory. A page left open past the six-hour mark asks for a reload because it cannot know whether a later sync ran.
 - `licenses` also contains `suspendedIds` (subscription IDs), `newestWaitingAt` (creation of the newest waiting request) and, for partner staff, `newestApprovedAt` (last change of the newest approved request). They let the console tell a new condition from the one it replaced. `azureRequests` contains `newestWaitingAt` as well.
-- `licenses.differingRequestIds` lists completed requests that differ from Partner Center for partner administrators. It is null for customer users.
+- `licenses.differingRequestIds` lists completed requests whose last check differed from Partner Center for partner administrators. `licenses.oldestDifferenceAt` is the earliest of those check times, or null when no difference is recorded or any time is missing, invalid or in the future. Both fields are null for customer users. A later sync can precede the next request check.
 - `licenses.renewals` is null for customer users. For partner administrators it contains `dueSoon`, `due`, `needsReview`,
   `newestAt` (last change of these requests) and `nextDate` (earliest date still ahead). It includes requests
   awaiting approval as well as approved ones. These never enter `toOrder`.
 - `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. `ending` means auto-renew off and calls for a check, without predicting cancellation. `renewing` means auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
-- `licenses.returnWindows` is optional and only for partner staff with access to licenses whose role is exactly `Partner.Admin` (casing included). Customer users, `Partner.DeviceOperator` and other spellings receive null. It is null too when nothing closes soon, and for a customer that is not active, has no Licenses module or has automatic license sync off. Otherwise it is `{ syncNeeded, count, closing, syncedAt }` for active subscriptions whose stored `cancellationAllowedUntilDate` lies after `readAt` and no later than 48 hours after it. The comparison uses UTC instants. A deadline exactly at `readAt` is closed, one exactly 48 hours ahead is included. `closing` lists `{ id, until, name }` (Partner Center subscription ID, UTC deadline and the subscription's display name, at most 120 characters) with the nearest deadline first. Azure plans and legacy subscriptions appear only when Microsoft stored a date. The windows and the customer's sync time are read in one statement and only rows saved by that sync count, so a sync running in parallel cannot mix old and new data. `syncedAt` is the time of that sync. It has to be at most 48 hours old. If it is older, `syncNeeded` is true, `closing` is empty, no date is read and `count` is an upper bound: the number of active subscriptions whose stored deadline falls on a day that could still be open. No open window is claimed. The date says until when Microsoft allows a cancellation or seat reduction, never how many seats can be returned. The keys `id` and `until` distinguish a changed set from a silenced alert. The console merges `syncNeeded` into the customer's existing sync alert.
+- `licenses.returnWindows` is optional and only for partner staff with access to licenses whose role is exactly `Partner.Admin` (casing included). Customer users, `Partner.DeviceOperator` and other spellings receive null. It is null too when nothing closes soon, and for an inactive customer. For active customers, partner administrators retain stored deadlines even when the customer lacks permission for Licenses or Auto-sync is off. The object is `{ syncNeeded, count, closing, syncedAt }` for active subscriptions whose stored `cancellationAllowedUntilDate` lies after `readAt` and no later than 48 hours after it. The comparison uses UTC instants. A deadline exactly at `readAt` is closed, one exactly 48 hours ahead is included. `closing` lists `{ id, until, name }` (Partner Center subscription ID, UTC deadline and the subscription's display name, at most 120 characters) with the nearest deadline first. Azure plans and legacy subscriptions appear only when Microsoft stored a date. The windows and the customer's sync time are read in one statement and only rows saved by that sync count, so a sync running in parallel cannot mix old and new data. `syncedAt` is the time of that sync. The 48 hours limit how far ahead the deadline can be. A complete sync of any age supplies `closing` until the deadline passes, even after a later attempt failed. For an unconfirmed deadline, the console shows the inventory time and directs staff to sync before acting. The Subscriptions filter and export still require a sync within 48 hours. For a sync in the future, only the calendar day is checked for possible deadlines. Then `syncNeeded` is true, `closing` is empty and `count` is an upper bound. No open window is claimed. The date says until when Microsoft allows a cancellation or seat reduction, never how many seats can be returned. The keys `id` and `until` distinguish a changed set from a silenced alert. The console merges `syncNeeded` into the customer's existing sync alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
 - `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.
 
@@ -2337,6 +2384,36 @@ places. Both months use the first configured markup in this order — customer A
 partner Azure, customer license, partner license. Without a markup, prices are null. Round to cents with midpoint ties away from zero. Each
 breakdown line is the difference between consecutive rounded cumulative amounts in display
 order, so each breakdown adds up to the displayed total.
+
+Both reports support an optional `forecast` for the current unbilled UTC month.
+It follows `subscriptionId` when supplied. Subscription rows in scope also have
+`forecast` when the report has an amount. An absent or null object means no forecast
+applies. All amounts use the snapshot currency and the report's current pricing.
+
+| Forecast field | Meaning |
+| --- | --- |
+| `total` | Nullable customer price. Only partner reports can also include `cost` (Microsoft cost). |
+| `reason` | Null with an amount. Otherwise gives the reason the forecast is unavailable. |
+| `from`, `through` | Inclusive ISO dates in UTC, nullable. First usage in the sample (earliest across subscriptions) and the date three days before publication. |
+| `monthDays` | Number of days in the billing month (28–31). |
+| `missingDays` | Calendar days without rows from first usage through the cutoff, summed separately for each subscription. These count as zero in the average. |
+| `withoutProjection` | Number of subscriptions with fewer than seven calendar days from first usage through the cutoff, including those with no sample rows. Their recorded totals are included without extrapolation. |
+
+Reasons are `tooEarly` (before the update on the 10th), `unpriced` (customer only),
+`stale` (retained snapshot or snapshot over 48 hours old), `off` and `failed` (current
+period awaiting recovery). Customers receive `stale` for `off` and `failed`.
+The report's existing `stale` flag still tracks success across both periods.
+A failed previous period alone does not prevent a current forecast.
+
+Within each subscription, a service with positive daily totals on two or more
+sample days counts as recurring. Divide these positive totals by the calendar
+days from first usage in the month through the cutoff. Multiply by the days left
+in the month after the cutoff, then subtract positive amounts already reported
+for the same service after the cutoff in that month. Do this for each service and
+add only positive remainders to the full amount so far. This counts net credits and single-day
+purchases once. Combine subscriptions before rounding. Each displayed forecast
+is at least its corresponding amount so far, including any allocated cent.
+See [forecast limits](AZURE-COSTS.md#month-end-forecast).
 
 ## License quotations
 
@@ -2815,7 +2892,8 @@ The console checks the origin of writes.
   read), `unavailable` (last read failed) and `refreshing`. No connection settings are exposed.
 
 Opening partner status or visible portal software starts a background read if the last attempt was over 15 minutes ago.
-Concurrent refreshes share one read. Suspended customers are skipped. The nullable summary contains
+Concurrent refreshes share one read. Suspended customers are skipped. A reporting answer without an app list, or an
+update health answer without an `issues` array, is a failed read and keeps the last summary. The nullable summary contains
 `total`, `healthy`, `attention`, `unknown`, `openIssues`, `newestReportAt` and at most 20
 `apps` with `name`, `state` and a locally generated `issue`. Missing counts are null.
 A failed deployment, missing installation or open update issue needs attention. Healthy requires
