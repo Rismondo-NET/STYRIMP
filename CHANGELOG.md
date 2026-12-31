@@ -16,11 +16,13 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Connection status.** **Settings > Connection status** shows in one list whether syncs, invoices, accounting, FLYTIMP, mail, webhooks, backups, the certificate and app secrets work, with the last success, the affected customers and the next step.
 - **Recurring sales.** **Billing > Recurring sales** shows partner administrators the selling price, partner cost and margin of all active license subscriptions at current list prices, separate by currency and billing cycle. Missing prices and outdated inventories are marked.
 - **Estimated request costs.** The license cart estimates added seats and says when a price is missing. In **Orders**, partner administrators see today's selling price and partner cost in the request details. STYRIMP saves no price with the request.
+- **Azure month-end forecast.** Azure costs show what the current month is likely to reach, for each subscription and in total. The forecast is available from the update on the 10th of the month (UTC). It continues recurring usage, counts one-off charges and credits once and says what it leaves out. Customers see their own price only. See [how it is calculated](docs/AZURE-COSTS.md#month-end-forecast).
+- **Alerts by customer.** Overview and the bell group alerts by customer and show when the license inventory was last confirmed. Return deadlines, term ends and suspensions stay visible after a failed sync. Silencing the sync warning leaves other alerts unchanged. A few warnings silenced before the update can appear once more.
 
 ### Changed
 
 - **Azure usage and Microsoft invoices.** Both workers check every minute. Turning on Azure sync queues the first run immediately. Follow each month in **Billing > Azure sync** and open estimates as soon as they are available.
-- **Microsoft invoices.** Failed imports now show what stopped the import, what to do next and a support line you can copy without sharing invoice data.
+- **Microsoft invoices.** Failed imports now show what stopped the import, what to do next and a support line you can copy without sharing invoice data. When you import a failed invoice again and its amount is verified, the comparison is available at once.
 - **First installation.** Setup asks for the console name, certificate and two required apps. It checks each secret immediately and lets you correct one value or pause while consent takes effect. Use `--advanced` for optional settings. Status shows machine readiness, administrator sign-in and the last saved Partner Center result separately. Switching or returning to an MSP app requires a fresh administrator sign-in.
 - **Reinstalling with retained data.** If the original MSP or Partner Center registration was retired, setup continues when it can verify an active replacement for that app.
 - **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.
@@ -35,6 +37,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Fixed
 
+- **FLYTIMP.** An answer without an app list or an issue list counts as a failed read. STYRIMP keeps the last software report instead of replacing it with an incomplete one.
 - **Safer device moves.** STYRIMP checks every page before removal, requires an existing destination and leaves at least one device in each source group. It blocks separate removals from the groups involved and can restore the saved profile when a new registration has none. Older moves that already removed a device can try once to create a missing group. If a device is missing, a return fails or a move is unconfirmed, Operations names the original group and explains what to check before registering again.
 - **Webhooks and setup.** A request that could not be completed is no longer reported as rejected. Setup refuses host names that are too long for a Microsoft sign-in address.
 
