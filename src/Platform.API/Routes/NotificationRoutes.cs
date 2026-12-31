@@ -74,12 +74,18 @@ public static partial class NotificationRoutes
             .Select(g => g.Key).Take(limit);
         var requests = Recent(false, 5);
         var tests = Recent(true, 1);
+        var enabledBatches = db.LicenseNotices.Where(n => n.DismissedAt == null &&
+            (n.Kind == "return_window" ? settings.ReturnWindowReminders : settings.RenewalReminders)).Select(n => n.BatchId);
         var rows = await db.NotificationOutbox.Where(x => x.Decision == null &&
             (requests.Contains(x.BatchId) || tests.Contains(x.BatchId)))
             .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.BatchId).ThenByDescending(x => x.UpdatedAt)
             .Select(x => new { x.BatchId, Status = x.Kind == null ? x.Status : x.Status.Substring(6), x.UpdatedAt,
                 UserErrorReason = x.Kind == LicenseNoticeJob.Kind && x.Status == "typed_waiting" && x.DueAt == null
-                    ? "Waiting for current license data or reminder settings. STYRIMP checks again hourly." : x.UserErrorReason,
+                    ? !settings.Enabled ? "Waiting because staff notifications are off."
+                        : (!settings.RenewalReminders || !settings.ReturnWindowReminders) && !enabledBatches.Contains(x.BatchId)
+                            ? "Waiting because license reminders are off for these deadlines."
+                            : "Waiting for current license data or reminder settings. STYRIMP checks again hourly."
+                    : x.UserErrorReason,
                 Test = tests.Contains(x.BatchId) }).ToListAsync(token);
         var deliveries = rows.GroupBy(x => x.BatchId).Select(batch =>
         {

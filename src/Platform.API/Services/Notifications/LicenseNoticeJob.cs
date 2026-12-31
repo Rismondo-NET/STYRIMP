@@ -15,18 +15,21 @@ internal sealed class LicenseNoticeJob(PlatformDbContext db, IAuditService audit
     [AutomaticRetry(Attempts = 0)]
     public async Task RunAsync(CancellationToken token)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(token);
-        // Serialize even direct calls and workers whose Hangfire lock was lost.
-        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('license_notice'))", token);
-        var settings = await db.NotificationSettings.FromSqlRaw("SELECT * FROM notification_settings FOR SHARE")
-            .AsNoTracking().SingleAsync(token);
-        if (!settings.Enabled || !(settings.RenewalReminders || settings.ReturnWindowReminders) ||
-            !mail.JobsEnabled || mail.SetupMessage(settings) != null) return;
-        var recipients = settings.Recipients.Where(NotificationMail.ValidAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (recipients.Length == 0) return;
+        var time = clock ?? TimeProvider.System;
+        // A deferred batch can lock a later customer first. Release those locks before
+        // planning takes customer locks in the same order as access recovery.
+        await using (var resume = await db.Database.BeginTransactionAsync(token))
+        {
+            var current = await ReadSettingsAsync(token);
+            if (current == null) return;
+            await LicenseNoticeDelivery.ResumeAsync(db, audit, current, time.GetUtcNow(), token);
+            await resume.CommitAsync(token);
+        }
 
-        var now = (clock ?? TimeProvider.System).GetUtcNow();
-        await LicenseNoticeDelivery.ResumeAsync(db, audit, settings, now, token);
+        await using var tx = await db.Database.BeginTransactionAsync(token);
+        var settings = await ReadSettingsAsync(token);
+        if (settings == null) return;
+        var now = time.GetUtcNow();
         var ids = await db.Customers.Where(c => c.Status == "active" && c.LicensesSyncEnabled && c.AllowedModules.Contains("licenses"))
             .OrderBy(c => c.Id).Select(c => c.Id).ToArrayAsync(token);
         var batch = Guid.NewGuid();
@@ -55,17 +58,26 @@ internal sealed class LicenseNoticeJob(PlatformDbContext db, IAuditService audit
             Id = Guid.NewGuid(), CustomerId = n.Key.CustomerId, BatchId = batch, CreatedAt = now,
             PartnerCenterSubscriptionId = n.Key.SubscriptionId, Kind = n.Key.Kind, Occurrence = n.Key.Occurrence, Stage = n.Key.Stage
         }).ToArray();
-        if (records.Length == 0)
-        {
-            await tx.CommitAsync(token);
-            return;
-        }
+        if (records.Length == 0) return;
+        var recipients = settings.Recipients.Where(NotificationMail.ValidAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         db.LicenseNotices.AddRange(records);
         await db.SaveChangesAsync(token);
         db.NotificationOutbox.AddRange(NotificationDelivery.CreateBatch(recipients, batch, now, kind: Kind));
         await audit.WriteAsync(null, null, "notifications.license_notice", "notification_batch", batch, "success",
             new { deadlineCount = records.Length, recipientCount = recipients.Length }, token);
         await tx.CommitAsync(token);
+    }
+
+    private async Task<NotificationSettings?> ReadSettingsAsync(CancellationToken token)
+    {
+        // Serialize even direct calls and workers whose Hangfire lock was lost.
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('license_notice'))", token);
+        var settings = await db.NotificationSettings.FromSqlRaw("SELECT * FROM notification_settings FOR SHARE")
+            .AsNoTracking().SingleAsync(token);
+        if (!settings.Enabled || !(settings.RenewalReminders || settings.ReturnWindowReminders) ||
+            !mail.JobsEnabled || mail.SetupMessage(settings) != null ||
+            !settings.Recipients.Any(NotificationMail.ValidAddress)) return null;
+        return settings;
     }
 
     internal static bool Enabled(NotificationSettings settings, LicenseNoticeKey key) =>

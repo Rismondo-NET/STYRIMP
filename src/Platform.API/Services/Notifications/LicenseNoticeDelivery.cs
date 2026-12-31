@@ -106,6 +106,8 @@ internal static class LicenseNoticeDelivery
             SELECT * FROM notification_outbox WHERE kind = 'license_notice'
               AND status = 'typed_waiting' AND due_at IS NULL ORDER BY created_at, id FOR UPDATE SKIP LOCKED
             """).ToArrayAsync(token);
+        IGrouping<Guid, NotificationDelivery>? nearest = null;
+        var earliest = DateTimeOffset.MaxValue;
         foreach (var group in paused.GroupBy(n => n.BatchId))
         {
             var check = await CheckAsync(db, group.Key, settings, now, token);
@@ -117,11 +119,17 @@ internal static class LicenseNoticeDelivery
                     new { recipientCount = group.Count() }, token);
                 continue;
             }
-            foreach (var delivery in group) delivery.DueAt = delivery.UpdatedAt = now;
-            await audit.WriteAsync(null, null, "notifications.resumed", "notification_batch", group.Key, "success",
-                new { recipientCount = group.Count() }, token);
-            // Bound catch-up even after a long inventory outage.
-            break;
+            // Only deadlines that can actually go out count towards priority.
+            var deadline = check.Ready.Min(n => n.Deadline);
+            if (deadline >= earliest) continue;
+            nearest = group;
+            earliest = deadline;
         }
+
+        // Bound catch-up even after a long inventory outage.
+        if (nearest == null) return;
+        foreach (var delivery in nearest) delivery.DueAt = delivery.UpdatedAt = now;
+        await audit.WriteAsync(null, null, "notifications.resumed", "notification_batch", nearest.Key, "success",
+            new { recipientCount = nearest.Count() }, token);
     }
 }

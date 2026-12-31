@@ -156,7 +156,7 @@ public static class ActivityActions
         ["webhook.test"] = new("settings", ActivityAudience.Administrator, "Tested a webhook receiver.", "notifications"),
         ["webhook.failed"] = new("settings", ActivityAudience.Administrator, "Stopped sending an event to a webhook receiver.", "notifications"),
         ["notifications.license_notice"] = new("settings", ActivityAudience.Administrator, "Queued license reminders.", "notifications"),
-        ["notifications.skipped"] = new("settings", ActivityAudience.Administrator, "Skipped license reminders that no longer applied.", "notifications"),
+        ["notifications.skipped"] = new("settings", ActivityAudience.Administrator, "Skipped license reminders.", "notifications"),
         ["notifications.deferred"] = new("settings", ActivityAudience.Administrator, "Held license reminders for a later check.", "notifications"),
         ["notifications.resumed"] = new("settings", ActivityAudience.Administrator, "Queued deferred license reminders for delivery.", "notifications"),
         ["notifications.dismissed"] = new("settings", ActivityAudience.Administrator, "Dismissed a license deadline for staff.", "notifications"),

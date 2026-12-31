@@ -324,8 +324,10 @@ inventory no older than 48 hours. After a pause, only the current reminder goes 
 STYRIMP checks the dates, recipient and settings again before sending. If a sync
 fails, the inventory gets too old or reminder settings change, verified deadlines
 still go out. Other deadlines wait for a later check. Each hour STYRIMP can send
-one additional summary of deferred reminders to staff who missed them. An expired
-deadline or a stage that has passed is skipped. Removed recipients get no further mail.
+one additional summary of deferred reminders to staff who missed them. The nearest
+deadline ready to send takes priority. If notifications or reminders are off,
+delivery history explains why the summary is waiting. STYRIMP skips expired
+deadlines and past stages. Removed recipients get no further mail.
 
 In **Licenses > Subscriptions**, open a subscription with a recorded reminder.
 Choose **Dismiss deadline** beside the date to stop further emails for that deadline

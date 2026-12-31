@@ -2081,7 +2081,8 @@ Neither password nor ciphertext is returned, logged or included in audit details
 At minute 50 each hour UTC, staff license reminders queue up to 20 new
 deadlines per saved recipient in one digest across eligible customers. The earliest
 come first. Overflow remains unrecorded for the next check. One additional
-deferred batch can resume per check. Term reminders use the lead setting,
+deferred batch can resume per check. The batch with the nearest ready deadline
+goes first. Term reminders use the lead setting,
 then 7, 1 and 0 Vienna calendar days before term end. Return reminders use 48
 and 24 elapsed hours. Only the most urgent current stage is queued. A changed
 action or lead does not repeat a stage. Open renewal requests have their own
@@ -2089,10 +2090,12 @@ reminders and exclude the term from the digest. The sender checks each stage,
 inventory, dismissal, settings and recipient again on each attempt. A busy customer
 leaves the digest queued for the next worker run. Failed or stale inventory, a
 disabled reminder or a shorter lead can defer some or all deadlines. Deferred
-deliveries report `waiting` with a reason. They keep the remaining recipients and
-SMTP attempt counts. The verified part goes out separately. STYRIMP audits skips,
-deferrals and resumptions. It retires obsolete deliveries without counting them
-as sent, failed or a test. No prices or request notes appear in the digest.
+deliveries report `waiting` with a reason. The reason indicates when staff
+notifications or the relevant reminders are off. Deferred deliveries keep the
+remaining recipients and SMTP attempt counts. The verified part goes out
+separately. STYRIMP audits skips, deferrals and resumptions. It retires obsolete
+deliveries without counting them as sent, failed or a test. No prices or request
+notes appear in the digest.
 
 Customer license and Azure requests snapshot enabled recipients in the request
 transaction. Partner requests never queue mail. The separate `customerEnabled`

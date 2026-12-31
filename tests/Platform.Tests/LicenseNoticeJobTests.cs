@@ -24,15 +24,16 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static readonly NotificationMail Mail = new(NotificationTests.NewStore(), "https://console.example.test", true);
 
-    private sealed class Sender(MailResult result) : INotificationSender
+    private sealed class Sender(MailResult result, Func<Task>? duringSend = null) : INotificationSender
     {
         public List<NotificationMessage> Messages { get; } = [];
         public List<string> Addresses { get; } = [];
-        public Task<MailResult> SendAsync(NotificationSettings server, string recipient, NotificationMessage message, CancellationToken token)
+        public async Task<MailResult> SendAsync(NotificationSettings server, string recipient, NotificationMessage message, CancellationToken token)
         {
             Addresses.Add(recipient);
             Messages.Add(message);
-            return Task.FromResult(result);
+            if (duringSend != null) await duringSend();
+            return result;
         }
     }
 
@@ -229,6 +230,9 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
         Assert.Contains("Renews with 42 seats", message.Body);
         var row = await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(n => n.Status == "typed_sent", Token));
         Assert.Equal(2, row.Attempts);
+        var deferred = await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(n => n.Status == "typed_waiting", Token));
+        Assert.Null(deferred.DueAt);
+        Assert.Equal(1, deferred.Attempts);
         await Settings(s => s.ReturnWindowReminders = true);
         await Plan();
         var resumed = Assert.Single(await Deliver());
@@ -381,6 +385,154 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
         Assert.Equal(["also@example.test", "later@example.test"], recovered.Addresses.Order().ToArray());
         Assert.All(recovered.Messages, m => { Assert.Contains("Example EUR", m.Body); Assert.DoesNotContain("Example USD", m.Body); });
         Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "notifications.deferred", Token)));
+    }
+
+    private async Task<Guid> Defer(int days, string currency = "EUR", bool window = false)
+    {
+        var (user, _) = await Seed(days, window, currency);
+        await Plan();
+        await Sync(user.Customer.Id, "failed");
+        Assert.Empty(await Deliver());
+        return user.Customer.Id;
+    }
+
+    [Fact]
+    public async Task Resume_releases_later_customer_before_planning_waits_on_the_first_and_survives_interruption()
+    {
+        await Seed();
+        await Seed(currency: "USD");
+        var ids = await host.UseDatabaseAsync(db => db.Customers.OrderBy(c => c.Id).Select(c => c.Id).ToArrayAsync(Token));
+        await Sync(ids[0], "failed");
+        await Plan();
+        await Sync(ids[1], "failed");
+        Assert.Empty(await Deliver());
+        foreach (var id in ids) await Sync(id, "success");
+
+        await host.UseDatabaseAsync(async recovery =>
+        {
+            await using var tx = await recovery.Database.BeginTransactionAsync(Token);
+            await recovery.Database.ExecuteSqlAsync($"SELECT id FROM customers WHERE id = {ids[0]} FOR NO KEY UPDATE", Token);
+            return await host.UseDatabaseAsync(async planner =>
+            {
+                await planner.Database.OpenConnectionAsync(Token);
+                var pid = await planner.Database.SqlQueryRaw<int>("SELECT pg_backend_pid() AS \"Value\"").SingleAsync(Token);
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+                var job = new LicenseNoticeJob(planner, new AuditService(planner), Mail).RunAsync(stop.Token);
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                    while (!await recovery.Database.SqlQuery<bool>(
+                        $"SELECT pg_backend_pid() = ANY(pg_blocking_pids({pid})) AS \"Value\"").SingleAsync(timeout.Token))
+                        await Task.Delay(20, timeout.Token);
+                    // Access recovery must be able to take the next lock in customer order.
+                    await recovery.Database.ExecuteSqlAsync($"SELECT id FROM customers WHERE id = {ids[1]} FOR NO KEY UPDATE NOWAIT", Token);
+                    Assert.True(await recovery.NotificationOutbox.AnyAsync(n => n.DueAt != null, Token));
+                    Assert.True(await recovery.AuditEvents.AnyAsync(e => e.Action == "notifications.resumed", Token));
+                }
+                finally
+                {
+                    await stop.CancelAsync();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job);
+                }
+                return true;
+            });
+        });
+
+        await Plan();
+        var messages = await Deliver();
+        Assert.Equal(2, messages.Count);
+        Assert.Single(messages, m => m.Body.Contains("Example EUR"));
+        Assert.Single(messages, m => m.Body.Contains("Example USD"));
+        await Plan();
+        Assert.Empty(await Deliver());
+    }
+
+    [Fact]
+    public async Task Last_day_batch_resumes_before_an_older_25_day_batch()
+    {
+        var later = await Defer(25);
+        var urgent = await Defer(0, "USD");
+        await Sync(later, "success");
+        await Sync(urgent, "success");
+        await Plan();
+        Assert.Contains("Example USD", Assert.Single(await Deliver()).Body);
+        await Plan();
+        Assert.Contains("Example EUR", Assert.Single(await Deliver()).Body);
+    }
+
+    [Fact]
+    public async Task Unready_batch_waits_without_blocking_a_later_deadline()
+    {
+        var urgent = await Defer(0);
+        var later = await Defer(7, "USD");
+        await Sync(later, "success");
+        await Plan();
+        Assert.Contains("Example USD", Assert.Single(await Deliver()).Body);
+        await Sync(urgent, "success");
+        await Plan();
+        Assert.Contains("Example EUR", Assert.Single(await Deliver()).Body);
+    }
+
+    [Fact]
+    public async Task Expired_term_and_window_retire_even_if_inventory_stays_unavailable()
+    {
+        await Defer(0, window: true);
+        Assert.Equal(2, await host.UseDatabaseAsync(db => db.LicenseNotices.CountAsync(Token)));
+        await Plan(DateTimeOffset.UtcNow.AddDays(3));
+        Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(Token)));
+        Assert.Empty(await Deliver());
+    }
+
+    [Fact]
+    public async Task History_explains_which_switch_stops_hourly_checks()
+    {
+        await Defer(0);
+        var admin = await host.AddPartnerAsync();
+        async Task<string?> Reason()
+        {
+            var history = await admin.GetFromJsonAsync<JsonElement>(Path, Token);
+            var delivery = Assert.Single(history.GetProperty("requestDeliveries").EnumerateArray());
+            Assert.Equal("waiting", delivery.GetProperty("status").GetString());
+            return delivery.GetProperty("reason").GetString();
+        }
+
+        Assert.Contains("hourly", await Reason());
+        await Settings(s => s.RenewalReminders = false);
+        Assert.Equal("Waiting because license reminders are off for these deadlines.", await Reason());
+        await Settings(s => s.ReturnWindowReminders = false);
+        Assert.Equal("Waiting because license reminders are off for these deadlines.", await Reason());
+        await Settings(s => s.Enabled = false);
+        Assert.Equal("Waiting because staff notifications are off.", await Reason());
+    }
+
+    [Fact]
+    public async Task Split_waits_for_an_unknown_smtp_outcome_so_a_retry_keeps_both_deadlines()
+    {
+        var (first, _) = await Seed(0);
+        await Seed(0, currency: "USD");
+        await Settings(s => s.Recipients = [Staff, "second@example.test"]);
+        await Plan();
+        List<NotificationMessage>? concurrent = null;
+        var pending = new Sender(MailResult.TemporaryFailure, async () =>
+        {
+            await Sync(first.Customer.Id, "failed");
+            concurrent = await Deliver();
+            // Keep the second address out of the first worker's next iteration.
+            await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.Status == "typed_waiting")
+                .ExecuteUpdateAsync(set => set.SetProperty(n => n.DueAt, DateTimeOffset.UtcNow.AddHours(1)), Token));
+        });
+        Assert.Single(await Deliver(capture: pending));
+        Assert.NotNull(concurrent);
+        Assert.Empty(concurrent);
+        await Sync(first.Customer.Id, "success");
+        await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.Status == "typed_waiting")
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.DueAt, DateTimeOffset.UtcNow.AddMinutes(-1)), Token));
+        await Plan();
+        var retry = new Sender(MailResult.Accepted);
+        await Deliver(capture: retry);
+        Assert.Equal(["second@example.test", Staff], retry.Addresses.Order().ToArray());
+        Assert.All(retry.Messages, m => Assert.Equal("2 license deadlines", m.Subject));
     }
 
     [Fact]
