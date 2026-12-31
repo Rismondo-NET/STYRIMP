@@ -1,7 +1,7 @@
 "use client"
 
 import { staffLogin } from "@/lib/sign-in-return"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import { DiscardDialog } from "@/components/ui/discard-dialog"
@@ -32,8 +32,12 @@ const startedAt = () => Date.now()
 
 export default function GeneralSettings({ initial, preview = false }: { initial: GeneralStatus | null; preview?: boolean }) {
   const [status, setStatus] = useState(initial)
-  // Only the fields changed here. Every other field shows the latest read, also when a save is tried again.
-  const [edits, setEdits] = useState<Partial<GeneralValues>>({})
+  // edits: only the fields changed here. Every other field shows the latest read, also when a save is tried again.
+  // settled: the values of the last read with no change pending. While one is pending, the host may still restore
+  // the old values, so the reported ones decide nothing about the edits.
+  const [{ edits, settled }, setInput] = useState<{ edits: Partial<GeneralValues>; settled?: GeneralValues }>(
+    { edits: {}, settled: initial?.pending ? undefined : initial?.values })
+  const clearEdits = useCallback(() => setInput(input => ({ ...input, edits: {} })), [])
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState("")
   const [offline, setOffline] = useState(!initial)
@@ -44,24 +48,24 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
   const busy = !ended && Boolean(saving || waiting || status?.pending)
   const disabled = busy || offline || !status?.revision
   const recovering = Boolean(status?.recovering)
-  const dirty = Boolean(status && formDiffers({ ...status.values, ...edits }, status.values))
+  const dirty = Boolean(settled && formDiffers({ ...settled, ...edits }, settled))
   // What counts as unchanged is no edit: the status is read on, and such a field follows it.
   const editing = dirty || confirm
-  const savedValues = useRef(initial?.values)
   const release = useCallback(() => setSaving(false), [])
   const { start, cancel } = useSaveRun(release)
-  const discardEdits = useCallback(() => { cancel(); setEdits({}); setConfirm(false); setError("") }, [cancel])
-  // A save that is still on its way asks nothing. Its input stays until the host confirms it.
-  const { dialog, rememberField, keep, discard } = useLeaveGuard(dirty && !saving && !waiting, false, discardEdits)
+  const discardEdits = useCallback(() => { cancel(); clearEdits(); setConfirm(false); setError("") }, [cancel, clearEdits])
+  // The page is held while the request is out. A change the host accepted goes on without this page. Without an
+  // answer it may never have arrived, so leaving asks as usual.
+  const { dialog, rememberField, keep, discard } = useLeaveGuard(dirty && !waiting?.id, saving, discardEdits)
 
   function adopt(next: GeneralStatus) {
-    const previous = savedValues.current
-    savedValues.current = next.values
     setStatus(next)
-    if (previous) setEdits(current => {
-      const typed = rebase({ ...previous, ...current }, previous, next.values)
-      return Object.fromEntries(Object.entries(current).filter(([key]) =>
-        typed[key as keyof GeneralValues] !== next.values[key as keyof GeneralValues]))
+    if (next.pending) return
+    setInput(({ edits, settled }) => {
+      if (!settled) return { edits, settled: next.values }
+      const typed = rebase({ ...settled, ...edits }, settled, next.values)
+      return { settled: next.values, edits: Object.fromEntries(Object.entries(edits).filter(([key]) =>
+        typed[key as keyof GeneralValues] !== next.values[key as keyof GeneralValues])) }
     })
   }
 
@@ -94,7 +98,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           if (waiting.id ? next.lastResult?.requestId === waiting.id : next.revision !== waiting.revision) {
             setWaiting(null)
             const result = next.lastResult?.requestId === waiting.id ? next.lastResult?.state : undefined
-            if (result === "applied" || !formDiffers(waiting.values, next.values)) setEdits({})
+            if (result === "applied" || !formDiffers(waiting.values, next.values)) clearEdits()
             else setError(result ? outcomes[result] : unconfirmed)
           } else if (Date.now() - waiting.since > 60000) {
             setWaiting(null)
@@ -109,7 +113,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     }
     timer = setTimeout(poll, busy || offline ? 1500 : 30000)
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [busy, editing, ended, offline, preview, recovering, saving, waiting])
+  }, [busy, clearEdits, editing, ended, offline, preview, recovering, saving, waiting])
 
   const header = <><header className="portal-page-title"><div>
     <h1>General</h1>
@@ -149,7 +153,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
 
   function edit<K extends keyof GeneralValues>(key: K, value: GeneralValues[K]) {
     setError("")
-    setEdits(current => ({ ...current, [key]: value }))
+    setInput(input => ({ ...input, edits: { ...input.edits, [key]: value } }))
   }
 
   async function save() {
@@ -157,8 +161,8 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     setConfirm(false)
     setError("")
     if (preview) {
-      setStatus({ ...status, values: change.values, lastResult: { requestId: "preview", state: "applied" } })
-      setEdits({})
+      adopt({ ...status, values: change.values, lastResult: { requestId: "preview", state: "applied" } })
+      clearEdits()
       return
     }
     const signal = start()

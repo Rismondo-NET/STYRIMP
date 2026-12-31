@@ -17,7 +17,7 @@ function fakeConsole() {
     console[level] = (...values) => { logged.push(values.map(String).join(" ")); write(...values) }
   }
   const fake = window.fake = {
-    answer: "ok", reads: 0, posts: [], signedOut: false, release: () => {}, holdRead: false, heldReads: [],
+    answer: "ok", quick: false, reads: 0, posts: [], signedOut: false, release: () => {}, holdRead: false, heldReads: [],
     general: {
       values: { customerHostname: "customers.example.test", externalHostname: "access.example.test", deviceChanges: false, backgroundJobs: true },
       dnsNames: ["console.example.test", "access.example.test", "customers.example.test"], version: "0.4.19",
@@ -31,7 +31,10 @@ function fakeConsole() {
       setupMessage: null, lastTest: null, lastDelivery: null,
     },
   }
+  if (location.search.includes("pending=1")) fake.general = { ...fake.general, pending: true }
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  AbortSignal.timeout = wait => timeout(fake.quick ? 300 : wait)
   const real = window.fetch.bind(window)
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, document.baseURI)
@@ -48,7 +51,11 @@ function fakeConsole() {
     }
     const body = JSON.parse(init.body)
     fake.posts.push(body)
-    if (fake.answer === "held") await new Promise(done => { fake.release = done })
+    if (fake.answer === "held") await new Promise((done, fail) => {
+      fake.release = done
+      init.signal?.addEventListener("abort", () => fail(init.signal.reason))
+    })
+    if (fake.answer === "lost") throw new TypeError("Failed to fetch")
     if (fake.answer === "ended") return new Response(null, { status: 401 })
     if (fake.answer === "refused" || (fake.answer === "branding-refused" && rest === "/branding"))
       return json({ message: "The change was refused." }, 409)
@@ -220,7 +227,7 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
   await evaluate('window.fake.answer = "held"')
   await saveGeneral()
   await wait("window.fake.posts.length === 2")
-  await wait('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+  assert.equal(await free(), false, "the browser warns while the request runs")
   await evaluate('window.fake.release(); window.fake.answer = "ok"')
   await wait('document.body.innerText.includes("Applying settings")')
   await delay(100)
@@ -325,7 +332,7 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
   await evaluate('window.fake.answer = "held"')
   await save()
   await wait("window.fake.posts.length === 3")
-  await wait('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+  assert.equal(await free(), false, "the browser warns while the save runs")
   await evaluate('window.fake.answer = "ok"; window.fake.release()')
   await wait('document.body.innerText.includes("Notification settings saved.")')
   assert.ok(!await evaluate(field(password)))
@@ -378,7 +385,7 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
   await evaluate('window.fake.answer = "held"')
   await click("Save settings")
   await wait("window.fake.posts.length === 3")
-  await wait('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+  assert.equal(await free(), false, "the browser warns while the save runs")
   await evaluate('window.fake.answer = "ok"; window.fake.release()')
   await wait('document.body.innerText.includes("Accounting settings saved.")')
   assert.equal(await value(token), "")
@@ -474,6 +481,25 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
     await click("Replace password")
     await type(password, secret)
   }
+  // A second entry of the same page, so that Back stays in this document.
+  const again = async page => {
+    await evaluate(`window.next.router.push("/preview/${page}?state=live&again=1")`)
+    await wait('location.search.includes("again=1")')
+    await delay(300)
+  }
+  // Menu, command palette and Back go nowhere and ask nothing. The browser warns about closing the tab.
+  const stays = async () => {
+    const here = await evaluate("location.href")
+    for (const leave of [() => evaluate("history.back()"), menu, () => command("Overview")]) {
+      await leave()
+      await delay(300)
+      assert.equal(await evaluate("location.href"), here)
+      assert.ok(!await evaluate(question))
+    }
+    assert.equal(await free(), false)
+  }
+  // The first fieldset on the page belongs to the theme switch.
+  const brandingBlocked = 'document.querySelector("#branding-title").closest("section").querySelector("fieldset").disabled'
   const cases = [
     ["1 fresh values of untouched fields are saved with a new password", async () => {
       await withPassword()
@@ -634,15 +660,15 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
       await wait("!" + field(number))
       assert.ok(!await evaluate(question))
     }]),
-    ...["sign-out", "page hide", "leaving", "an ended sign-in"].map(way => ["no password is sent after " + way + " while the settings are read", async () => {
+    ...["sign-out", "page hide", "the form going away", "an ended sign-in"].map(way => ["no password is sent after " + way + " while the settings are read", async () => {
       await withPassword()
       await type(smtp, "draft.example.test")
       await evaluate(`window.fake.holdRead = true; ${saveButton}.click()`)
       await wait("window.fake.heldReads.length")
       if (way === "sign-out") await evaluate('document.querySelector(".portal-signout-button").click()')
       if (way === "page hide") await evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))')
-      if (way === "leaving") {
-        await command("General")
+      if (way === "the form going away") {
+        await evaluate('window.next.router.push("/preview/general")')
         await wait('location.pathname.endsWith("/general") && document.querySelector("h1")?.textContent === "General"')
       }
       if (way === "an ended sign-in") {
@@ -708,7 +734,7 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
       await delay(200)
       assert.ok(await free())
       assert.ok(!await evaluate('document.body.innerText.includes("Remove logo")'))
-      await wait('!document.querySelector("fieldset").disabled')
+      await wait("!" + brandingBlocked)
     }],
     ["a token save that was left changes nothing", async () => {
       await live("accounting")
@@ -793,6 +819,154 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
       await click("Close", 'document.querySelector("dialog[open] footer")')
       await discard()
       await wait("!" + field(number))
+    }],
+    ["a rollback after a pending read keeps the edit", async () => {
+      await live("general")
+      await type(host, "proxy.example.test")
+      await evaluate(field(toggle) + ".click()")
+      await evaluate("window.confirmed = window.fake.general.values")
+      await saveGeneral()
+      await wait("window.fake.posts.length === 1")
+      // While the host works, the reported values are the requested ones. They are not saved yet.
+      await evaluate("window.fake.general = { ...window.fake.general, values: window.fake.requested }")
+      await nextRead()
+      await delay(100)
+      assert.ok(await evaluate('document.body.innerText.includes("Applying settings")'))
+      assert.deepEqual([await value(host), await evaluate(field(toggle) + ".checked"), await evaluate(saveButton + ".disabled")], ["proxy.example.test", false, true])
+      await evaluate(`window.fake.general = { ...window.fake.general, pending: false, revision: "next", values: window.confirmed,
+        lastResult: { requestId: "request-1", state: "restored" } }`)
+      await wait('document.body.innerText.includes("The host restored the previous settings")')
+      assert.deepEqual([await value(host), await evaluate(field(toggle) + ".checked"), await evaluate(saveButton + ".disabled")], ["proxy.example.test", false, false])
+      assert.equal(await free(), false)
+      await saveGeneral()
+      await wait("window.fake.posts.length === 2")
+      const [, retry] = await posts()
+      assert.deepEqual([retry.values.externalHostname, retry.values.backgroundJobs], ["proxy.example.test", false])
+    }],
+    ["a page opened while a change is pending shows it and then the confirmed values", async () => {
+      await visit("general?state=live&pending=1")
+      await resize(1440)
+      await wait('document.body.innerText.includes("Applying settings")')
+      assert.ok(await evaluate(field(host) + ".disabled && " + saveButton + ".disabled"))
+      await evaluate('window.fake.general = { ...window.fake.general, values: { ...window.fake.general.values, externalHostname: "newer.example.test", backgroundJobs: false } }')
+      await wait(field(host) + '.value === "newer.example.test"')
+      await evaluate('window.fake.general = { ...window.fake.general, pending: false, revision: "next" }')
+      await wait("!" + field(host) + ".disabled")
+      assert.deepEqual([await value(host), await evaluate(field(toggle) + ".checked")], ["newer.example.test", false])
+      assert.ok(await free())
+      await type(host, "typed.example.test")
+      assert.equal(await free(), false)
+    }],
+    ...["the settings are read", "the mail settings are sent"].map(moment => ["a save holds the page while " + moment, async () => {
+      const from = 'input[placeholder="notifications@example.test"]'
+      await live("notifications")
+      await again("notifications")
+      await type(from, "relay@example.test")
+      await type(footer, "Typed footer")
+      const reading = moment === "the settings are read"
+      await evaluate(reading ? `window.fake.holdRead = true; ${saveButton}.click()` : `window.fake.answer = "held"; ${saveButton}.click()`)
+      await wait(reading ? "window.fake.heldReads.length" : "window.fake.posts.length === 1")
+      await stays()
+      await evaluate(reading ? "window.fake.holdRead = false; window.fake.heldReads.forEach(done => done())" : 'window.fake.answer = "ok"; window.fake.release()')
+      await wait('document.body.innerText.includes("Notification settings saved.")')
+      const sent = await posts()
+      assert.deepEqual([sent.length, sent[0].from, sent[1].brandFooter], [2, "relay@example.test", "Typed footer"])
+      await clean()
+    }]),
+    ["sign-out ends the hold at once and nothing is sent", async () => {
+      await withPassword()
+      await again("notifications")
+      await evaluate(`window.fake.holdRead = true; ${saveButton}.click()`)
+      await wait("window.fake.heldReads.length")
+      await stays()
+      await evaluate('document.querySelector(".portal-signout-button").click()')
+      assert.ok(await free())
+      await evaluate("window.fake.holdRead = false; window.fake.heldReads.forEach(done => done())")
+      await delay(300)
+      assert.equal((await posts()).length, 0)
+      await clean()
+    }],
+    ...["Save settings", "Confirm removal"].map(action => ["accounting holds the page during " + action, async () => {
+      await live("accounting")
+      await again("accounting")
+      if (action === "Save settings") await type(token, secret)
+      else await click("Remove token")
+      await evaluate('window.fake.answer = "held"')
+      await click(action)
+      await wait("window.fake.posts.length === 1")
+      await stays()
+      await evaluate('window.fake.answer = "ok"; window.fake.release()')
+      await wait('/Accounting settings saved|Token removed/.test(document.body.innerText)')
+      await clean()
+    }]),
+    ["a write that never answers lets go of the page", async () => {
+      await live("accounting")
+      await type(token, secret)
+      await evaluate('window.fake.answer = "held"; window.fake.quick = true')
+      await click("Save settings")
+      await wait('document.body.innerText.includes("Could not confirm the change.")')
+      assert.equal(await value(token), secret)
+      await menu()
+      await keep()
+    }],
+    ["linking a customer number holds the page", async () => {
+      await live("accounting")
+      await again("accounting")
+      await wait(row)
+      await evaluate(row + ".click()")
+      await type(number, "0088")
+      await evaluate('window.fake.answer = "held"')
+      await click("Link number")
+      await wait("window.fake.posts.length === 1")
+      const here = await evaluate("location.href")
+      await evaluate("history.back()")
+      await delay(300)
+      assert.equal(await evaluate("location.href"), here)
+      assert.equal(await free(), false)
+      await evaluate('window.fake.answer = "ok"; window.fake.release()')
+      await wait('document.body.innerText.includes("Customer number linked.")')
+      assert.ok(await free())
+      await click("Close", 'document.querySelector("dialog[open] footer")')
+    }],
+    ["a general request holds the page and a refusal keeps the input", async () => {
+      await live("general")
+      await again("general")
+      await type(host, "proxy.example.test")
+      await evaluate('window.fake.answer = "held"')
+      await saveGeneral()
+      await wait("window.fake.posts.length === 1")
+      await stays()
+      await evaluate('window.fake.answer = "refused"; window.fake.release()')
+      await wait('document.body.innerText.includes("The change was refused.")')
+      assert.equal(await value(host), "proxy.example.test")
+      await menu()
+      await keep()
+    }],
+    ["a general request without an answer asks before the input is left", async () => {
+      await live("general")
+      await type(host, "proxy.example.test")
+      await evaluate('window.fake.answer = "lost"')
+      await saveGeneral()
+      await wait("window.fake.posts.length === 1")
+      await delay(400)
+      await menu()
+      await delay(300)
+      assert.ok(await evaluate("Boolean(" + question + ")"), "the page asks")
+      await keep()
+      assert.equal(await value(host), "proxy.example.test")
+    }],
+    ["reading a logo holds nothing", async () => {
+      await live("notifications")
+      await evaluate(`(() => {
+        HTMLImageElement.prototype.decode = () => new Promise(() => {})
+        const files = new DataTransfer()
+        files.items.add(new File(["x"], "logo.png", { type: "image/png" }))
+        const input = document.querySelector('input[aria-label="Logo file"]')
+        input.files = files.files
+        input.dispatchEvent(new Event("change", { bubbles: true }))
+      })()`)
+      await wait(brandingBlocked)
+      await clean()
     }],
   ]
   for (const [name, run] of cases) {

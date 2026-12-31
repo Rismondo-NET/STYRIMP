@@ -72,8 +72,10 @@ export default function AccountingSettings({ initial, preview = false }: { initi
     setError("")
     setNotice("")
   }, [cancel])
-  const unsaved = Boolean(saved) && ((dirty && running !== "save" && running !== "remove") || (linkDraft && running !== "link"))
-  const { dialog, rememberField, keep, discard } = useLeaveGuard(unsaved, false, discardEdits)
+  const unsaved = Boolean(saved) && (dirty || linkDraft)
+  // A running write holds the page: leaving would cut off the request. A connection check writes nothing.
+  const writing = running !== undefined && running !== "check"
+  const { dialog, rememberField, keep, discard } = useLeaveGuard(unsaved, writing, discardEdits)
   const canCheck = !!saved?.enabled && saved.tokenState === "saved" && !dirty
   const help = changed && saved?.address ? "Changing the address removes the saved token. Enter a new one or turn off accounting." : tokenHelp[saved?.tokenState ?? "missing"]
 
@@ -93,7 +95,8 @@ export default function AccountingSettings({ initial, preview = false }: { initi
       if (!preview) {
         const response = await fetch(path + (row ? "/customers/" + encodeURIComponent(row.id) : check ? "/check" : ""), {
           method: check ? "POST" : "PUT", cache: "no-store", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...input, revision: saved.revision }),
+          // A write holds the page until it ends, so it must end.
+          body: JSON.stringify({ ...input, revision: saved.revision }), signal: check ? undefined : AbortSignal.timeout(15000),
         })
         const result = await response.json()
         if (signal.aborted) return

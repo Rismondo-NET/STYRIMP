@@ -85,7 +85,8 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
   }, [cancel])
   // Choosing to set a password loses nothing until something is typed.
   const unsaved = mailDirty || brandDirty || passwordAction === "remove" || (passwordAction === "replace" && passwordTyped)
-  const { dialog, rememberField, keep, discard } = useLeaveGuard(unsaved && busy !== "save", false, discardEdits)
+  // A running save holds the page: it can be two requests, and leaving in between would drop the rest.
+  const { dialog, rememberField, keep, discard } = useLeaveGuard(unsaved, busy === "save", discardEdits)
   const cooldown = saved.nextTestAt && Date.parse(saved.nextTestAt) > now
   const testHint = dirty ? "Save your changes before sending a test."
     : !saved.configured ? "Configure the mail server before sending a test."
