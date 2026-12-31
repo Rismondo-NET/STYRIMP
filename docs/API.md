@@ -2029,7 +2029,8 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   lists the five most recent customer request batches (access, license or Azure), newest first. Nullable
   `lastTest` reports the latest test separately. Both use the same delivery fields.
   These counts and `lastDelivery` exclude customer updates. Staff mail needs
-  `enabled`, saved recipients, `configured` and `jobsEnabled`. Additional fields
+  `enabled`, saved recipients, `configured` and `jobsEnabled`. `revision` is an
+  opaque name for the settings that the POST below replaces. Additional fields
   are `customerEnabled`, `brandName`, `brandColor`, `brandFooter`, `logoPresent`
   and `customerDeliveries`. The last field contains up to five recent decision
   deliveries, newest first, with only `status` and `at`.
@@ -2041,7 +2042,10 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   Omit to keep it. Send `removePassword: true` alone alongside the editable fields
   to remove it. Host, port, security and username changes require re-entry while
   a password is stored. Credentials require STARTTLS. This endpoint preserves
-  customer mail and branding settings and returns the GET shape.
+  customer mail and branding settings and returns the GET shape. Optional
+  `revision` from the last GET or save refuses the change with 409
+  `SETTINGS_CHANGED`, and stores nothing, if those settings have changed since.
+  Without it the settings are replaced as sent.
 - `POST /api/v1/admin/notifications/branding` saves `customerEnabled` (boolean),
   `brandName` (up to 60 characters), `brandFooter` (up to 300) and `brandColor`
   (empty or `#RRGGBB`). All four are required. Text must have no controls or

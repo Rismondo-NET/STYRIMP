@@ -39,6 +39,16 @@ export default function AccountingSettings({ initial, preview = false }: { initi
   const [notice, setNotice] = useState("")
   const [feedbackFor, setFeedbackFor] = useState<string>()
   const secret = useRef<HTMLInputElement>(null)
+  // The typed token is cleared before its field goes away.
+  const tokenField = useCallback((input: HTMLInputElement) => {
+    secret.current = input
+    return () => { input.value = ""; secret.current = null }
+  }, [])
+  // Close and Escape on the customer details ask before a typed number is dropped.
+  const closing = useRef<HTMLDialogElement>(null)
+  const closeDetails = useRef<() => void>(undefined)
+  const keepNumber = () => { closeDetails.current = undefined; closing.current?.close() }
+  const discardNumber = () => { const close = closeDetails.current; keepNumber(); close?.() }
   const changed = address !== (saved?.address ?? "")
   const dirty = changed || typed || enabled !== saved?.enabled || allow !== saved?.allowPrivateAddress
   const savedRef = useRef(saved)
@@ -52,6 +62,8 @@ export default function AccountingSettings({ initial, preview = false }: { initi
     if (secret.current) secret.current.value = ""
     // A new key empties the customer number field.
     setDiscarded(count => count + 1)
+    closeDetails.current = undefined
+    closing.current?.close()
     setRemove(false)
     setError("")
     setNotice("")
@@ -123,7 +135,7 @@ export default function AccountingSettings({ initial, preview = false }: { initi
                     setNotice("")
                   }} /></label>
               <label className="customer-field"><span className="field-label">Access token</span>
-                <input ref={secret} id="accounting-token" className="ui-input" type="password" autoComplete="new-password" maxLength={4096}
+                <input ref={tokenField} id="accounting-token" className="ui-input" type="password" autoComplete="new-password" maxLength={4096}
                   required={enabled && (changed || saved.tokenState !== "saved")} disabled={busy || remove || saved.tokenState === "unavailable"}
                   onChange={event => setTyped(!!event.target.value)} />
                 <span className="field-helper-text">{help}</span></label>
@@ -157,6 +169,7 @@ export default function AccountingSettings({ initial, preview = false }: { initi
       <div className="billing-heading"><div><h2>Customer numbers</h2><p>Select a customer to link their exact number. To show invoices in the portal, turn on Invoices in Portal permissions.</p></div></div>
       {!saved.customers.length ? <p className="empty-panel">Add a customer before linking a number.</p> :
         <SettingsInventory<Row> table="accounting" label="Customer numbers" noun="customers" rows={saved.customers} busy={busy}
+          guardClose={linkDraft && running !== "link" ? close => { closeDetails.current = close; closing.current?.showModal() } : undefined}
           icon={<Building2 size={20} aria-hidden="true" />} category="Link" status={status} secondary={row => row.status === "active" ? row.tenantId : "Suspended"}
           columns={[
             { key: "customer", label: "Customer", width: 310, min: 160, max: 500, text: row => row.name },
@@ -166,6 +179,7 @@ export default function AccountingSettings({ initial, preview = false }: { initi
             save={number => change("link", row, number)} />} />}
     </>}
     <DiscardDialog ref={dialog} keep={keep} discard={discard} />
+    <DiscardDialog ref={closing} keep={keepNumber} discard={discardNumber} />
   </div>
 }
 

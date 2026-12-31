@@ -9,14 +9,15 @@ import { withPreview } from "./console-browser.mjs"
 function fakeConsole() {
   if (!location.search.includes("state=live")) return
   const later = window.setTimeout.bind(window)
-  window.setTimeout = (run, wait, ...rest) => later(run, wait === 30000 ? 150 : wait, ...rest)
+  // Status reads come quickly here.
+  window.setTimeout = (run, wait, ...rest) => later(run, [1500, 2500, 30000].includes(wait) ? 150 : wait, ...rest)
   const logged = window.logged = []
   for (const level of ["log", "info", "warn", "error", "debug"]) {
     const write = console[level].bind(console)
     console[level] = (...values) => { logged.push(values.map(String).join(" ")); write(...values) }
   }
   const fake = window.fake = {
-    answer: "ok", reads: 0, posts: [], release: () => {},
+    answer: "ok", reads: 0, posts: [], signedOut: false, release: () => {},
     general: {
       values: { customerHostname: "customers.example.test", externalHostname: "access.example.test", deviceChanges: false, backgroundJobs: true },
       dnsNames: ["console.example.test", "access.example.test", "customers.example.test"], version: "0.4.19",
@@ -41,6 +42,7 @@ function fakeConsole() {
     if (rest === "/preview") return json({ subject: "Test message", html: "<p>Test</p>" })
     if (!init?.method || init.method === "GET") {
       fake.reads++
+      if (fake.signedOut) return new Response(null, { status: 401 })
       return json(name === "general" ? fake.general : fake.mail)
     }
     const body = JSON.parse(init.body)
@@ -60,6 +62,7 @@ function fakeConsole() {
     delete values.removePassword
     delete values.brandLogo
     delete values.removeLogo
+    delete values.revision
     fake.mail = { ...fake.mail, ...values }
     return json(fake.mail)
   }
@@ -129,6 +132,30 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
         }
         await click("Keep editing", question)
         await wait("!" + question)
+      }
+    }
+    await resize(1440)
+    await scheme("light")
+    await evaluate('document.documentElement.dataset.theme = "light"')
+  }
+  // A notice added to a form fits each width in both themes.
+  async function fits(name, box) {
+    for (const theme of ["light", "dark"]) {
+      await scheme(theme)
+      await evaluate(`document.documentElement.dataset.theme = "${theme}"`)
+      for (const width of [390, 690, 1440]) {
+        await resize(width)
+        await delay(150)
+        await evaluate(box + '.scrollIntoView({ block: "center" })')
+        assert.ok(await evaluate(`(() => {
+          const box = ${box}, r = box.getBoundingClientRect()
+          return r.width > 0 && r.left >= 0 && r.right <= innerWidth && box.scrollWidth <= box.clientWidth + 1
+            && box.scrollHeight <= box.clientHeight + 1 && document.documentElement.scrollWidth <= document.documentElement.clientWidth
+        })()`), name + " " + theme + " " + width)
+        if (process.env.SETTINGS_GUARD_SCREENSHOTS) {
+          const { data } = await send("Page.captureScreenshot")
+          writeFileSync(join(process.env.SETTINGS_GUARD_SCREENSHOTS, `${name}-${theme}-${width}.png`), Buffer.from(data, "base64"))
+        }
       }
     }
     await resize(1440)
@@ -423,6 +450,197 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
   await evaluate("history.back()")
   await discard()
   await left()
+
+  // Another administrator's changes, a sign-in that ends and fields that go away. Each case opens its own page.
+  const other = changes => evaluate(`window.fake.mail = { ...window.fake.mail, ...${JSON.stringify(changes)} }`)
+  const posts = () => evaluate("window.fake.posts")
+  const nextRead = async () => {
+    const reads = await evaluate("window.fake.reads")
+    await wait("window.fake.reads > " + (reads + 1))
+  }
+  const saveButton = button("Save settings")
+  // The change arrives between the last background read and the click.
+  const changeAndSave = changes => evaluate(`window.fake.mail = { ...window.fake.mail, ...${JSON.stringify(changes)} }; ${saveButton}.click()`)
+  const listed = () => evaluate('[...document.querySelectorAll("ul[aria-label=Recipients] li > span")].map(item => item.textContent)')
+  const port = 'form input[type=number]'
+  const theirs = { enabled: false, recipients: ["new@example.test"], from: "new@example.test", revision: "theirs" }
+  const signOut = async () => {
+    await evaluate('document.querySelector(".portal-signout-button").click()')
+    await wait('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+  }
+  const withPassword = async () => {
+    await live("notifications")
+    await click("Replace password")
+    await type(password, secret)
+  }
+  const cases = [
+    ["1 fresh values of untouched fields are saved with a new password", async () => {
+      await withPassword()
+      await changeAndSave(theirs)
+      await wait("window.fake.posts.length === 1")
+      const [sent] = await posts()
+      assert.deepEqual([sent.host, sent.enabled, sent.recipients, sent.from, sent.password, sent.revision],
+        ["smtp.example.test", false, ["new@example.test"], "new@example.test", secret, "theirs"])
+    }],
+    ["1 a password is not sent to a server changed just before the save", async () => {
+      await withPassword()
+      await changeAndSave({ ...theirs, host: "new.example.test" })
+      await wait('document.body.innerText.includes("Your password has not been sent.")')
+      assert.ok(await evaluate('document.body.innerText.includes("Not saved. Check the notice about the mail server above.")'))
+      await delay(300)
+      assert.equal((await posts()).length, 0)
+      assert.equal(await value(smtp), "new.example.test")
+      assert.equal(await value(password), secret)
+      assert.equal(await free(), false)
+      await noSecret()
+      await click("Use the server shown")
+      await click("Save settings")
+      await wait("window.fake.posts.length === 1")
+      const [sent] = await posts()
+      assert.deepEqual([sent.host, sent.enabled, sent.password], ["new.example.test", false, secret])
+    }],
+    ["1 a server changed during a background read is shown and holds the password", async () => {
+      await withPassword()
+      await type(smtp, "relay.example.test")
+      await other({ port: 2525 })
+      await wait(field(port) + '.value === "2525"')
+      assert.equal(await value(smtp), "relay.example.test")
+      await wait('document.body.innerText.includes("Someone else changed the mail server.")')
+      await wait(saveButton + ".disabled")
+      await fits("server-changed", 'document.querySelector("#notification-server [role=alert]")')
+      await evaluate('document.querySelector("#notification-server").requestSubmit()')
+      await delay(300)
+      assert.equal((await posts()).length, 0)
+      await click("Cancel password change")
+      await wait('!document.body.innerText.includes("Someone else changed the mail server.")')
+    }],
+    ["1 removing a password keeps the other fields fresh", async () => {
+      await live("notifications")
+      await click("Remove password")
+      await changeAndSave(theirs)
+      await wait("window.fake.posts.length === 1")
+      const [sent] = await posts()
+      assert.deepEqual([sent.enabled, sent.recipients, sent.removePassword], [false, ["new@example.test"], true])
+    }],
+    ["2 a retry after a changed host keeps what the other person set", async () => {
+      await live("general")
+      await type(host, "proxy.example.test")
+      await saveGeneral()
+      await wait("window.fake.posts.length === 1")
+      await evaluate("window.fake.general.values = { ...window.fake.general.values, backgroundJobs: false }")
+      await finish("changed")
+      await wait('document.body.innerText.includes("Settings changed before")')
+      assert.equal(await value(host), "proxy.example.test")
+      assert.equal(await evaluate(field(toggle) + ".checked"), false)
+      await saveGeneral()
+      await wait("window.fake.posts.length === 2")
+      const [, retry] = await posts()
+      assert.deepEqual([retry.revision, retry.values.externalHostname, retry.values.backgroundJobs], ["next", "proxy.example.test", false])
+    }],
+    ["3 a sign-in that ends after the change was accepted keeps the input", async () => {
+      await live("general")
+      await type(host, "proxy.example.test")
+      await saveGeneral()
+      await wait("window.fake.posts.length === 1")
+      await evaluate("window.fake.signedOut = true")
+      await wait('document.body.innerText.includes("Your sign-in has ended.") || !location.pathname.endsWith("/general")')
+      assert.ok(await evaluate('location.pathname.endsWith("/general")'), "the page stays")
+      assert.ok(await evaluate('document.body.innerText.includes("may already be applied")'))
+      assert.equal(await value(host), "proxy.example.test")
+      assert.equal(await free(), false)
+      await fits("sign-in-ended", '[...document.querySelectorAll(".notice-banner")].find(item => item.innerText.includes("Your sign-in has ended."))')
+      const reads = await evaluate("window.fake.reads")
+      await delay(600)
+      assert.equal(await evaluate("window.fake.reads"), reads, "no more status reads")
+      await menu()
+      await keep()
+    }],
+    ["4 a recipient removed and added again follows the saved list", async () => {
+      await live("notifications")
+      await evaluate('document.querySelector("[aria-label=\\"Remove orders@example.test\\"]").click()')
+      await type(recipient, "orders@example.test")
+      await click("Add recipient")
+      await other({ recipients: ["new@example.test"] })
+      await nextRead()
+      await delay(100)
+      assert.deepEqual(await listed(), ["new@example.test"])
+      assert.ok(await free())
+      assert.ok(await evaluate(saveButton + ".disabled"))
+    }],
+    ...["cancel", "save", "sign-out", "page hide"].map(action => ["5 a password field leaves empty after " + action, async () => {
+      await withPassword()
+      await evaluate(`window.lastField = ${field(password)}; window.fake.answer = "refused"`)
+      await click("Save settings")
+      await wait('document.body.innerText.includes("The change was refused.")')
+      assert.equal(await value(password), secret)
+      if (action === "cancel") await click("Cancel password change")
+      if (action === "save") { await evaluate('window.fake.answer = "ok"'); await click("Save settings") }
+      if (action === "sign-out") await signOut()
+      if (action === "page hide") await evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))')
+      await wait("!" + field(password))
+      assert.equal(await evaluate("window.lastField.value"), "")
+    }]),
+    ["a filled recipient field stays usable when the list fills up", async () => {
+      await live("notifications")
+      await type(recipient, "late@example.test")
+      await other({ recipients: Array.from({ length: 20 }, (_, i) => "r" + i + "@example.test") })
+      await wait('document.body.innerText.includes("20 of 20 recipients")')
+      assert.equal(await evaluate(field(recipient) + ".disabled"), false)
+      await type(recipient, "")
+      await wait(field(recipient) + ".disabled")
+    }],
+    ["focus stays in the Apply dialog after Back and Escape", async () => {
+      await visit("admin-overview")
+      await command("General")
+      await type(host, "typed.example.test")
+      await click("Save settings")
+      await wait('document.querySelector(".modal-card")')
+      await evaluate("history.back()")
+      await ask()
+      await escape()
+      await wait("!" + question)
+      await delay(100)
+      assert.ok(await evaluate('Boolean(document.activeElement.closest(".modal-card"))'))
+    }],
+    ["spaces around footer text are no change", async () => {
+      await live("notifications")
+      await type(footer, "   ")
+      assert.ok(await free())
+      assert.ok(await evaluate(saveButton + ".disabled"))
+      await nextRead()
+      assert.equal(await value(footer), "   ", "a background read leaves the field alone")
+    }],
+    ...["Close", "header", "Escape"].map(way => ["closing the customer number with " + way + " asks first", async () => {
+      await open("Accounting")
+      await wait(row)
+      await evaluate(row + ".click()")
+      await type(number, "0084")
+      const close = () => way === "Escape" ? escape() : way === "header"
+        ? evaluate('document.querySelector("dialog[open] [aria-label=Close]").click()')
+        : click("Close", 'document.querySelector("dialog[open] footer")')
+      await close()
+      await delay(200)
+      assert.ok(await evaluate("Boolean(" + question + " && " + field(number) + ")"), "the number is still there")
+      await keep()
+      assert.equal(await value(number), "0084")
+      await close()
+      await discard()
+      await wait("!" + field(number) + " && !" + question)
+      // Nothing typed closes at once.
+      await evaluate(row + ".click()")
+      await wait(field(number))
+      await close()
+      await wait("!" + field(number))
+      assert.ok(!await evaluate(question))
+    }]),
+  ]
+  for (const [name, run] of cases) {
+    try {
+      await run()
+      // Leaves the page clean, so that the next case can open its own.
+      await signOut()
+    } catch (error) { throw new Error(name, { cause: error }) }
+  }
 
   await send("Page.removeScriptToEvaluateOnNewDocument", { identifier })
   console.log("Settings leave guard checks passed in Chrome")

@@ -95,6 +95,8 @@ type Props<T> = {
   retainDetail?: boolean
   details: (row: T, close: () => void) => ReactNode
   detailBusy?: boolean
+  /** Takes over Close and Escape of the details. It calls close when the input there may go. */
+  guardClose?: (close: () => void) => void
   selectable?: boolean
   selection?: { rows: T[]; ids: Set<string>; change: (ids: string[]) => void; actions: ReactNode }
   order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
@@ -456,6 +458,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     setLaunched(active)
     setActive(undefined)
   }
+  const dismiss = () => props.guardClose ? props.guardClose(close) : close()
   // A saved change can move the launching row out of the current category, now or after the next read.
   const removed = !active && launched !== undefined && !shown.some(row => row.id === launched)
   useEffect(() => {
@@ -574,8 +577,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       </> : <>{shown.length} of {only ? results.length : props.total ?? results.length} {noun}</>}
     </div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
-    {item && <Drawer busy={props.detailBusy} title={columns[0].text(item) || "Details"} close={close} footer={<>
-      <Button variant="outline" disabled={props.detailBusy} onClick={close}>Close</Button>{props.actions?.(item, close, position(item))}
+    {item && <Drawer busy={props.detailBusy} title={columns[0].text(item) || "Details"} close={dismiss} footer={<>
+      <Button variant="outline" disabled={props.detailBusy} onClick={dismiss}>Close</Button>{props.actions?.(item, close, position(item))}
     </>}>{props.details(item, close)}</Drawer>}
   </div>
 }

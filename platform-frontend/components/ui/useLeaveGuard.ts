@@ -12,7 +12,8 @@ import { watchLeave } from "@/lib/leave"
 export function useLeaveGuard(dirty: boolean, busy: boolean, close: () => void) {
   const dialog = useRef<HTMLDialogElement>(null)
   const pending = useRef<() => void>(undefined)
-  const field = useRef<HTMLElement>(null)
+  // Weak, so that a field which has left the page is not kept in memory with what it held.
+  const field = useRef<WeakRef<HTMLElement>>(undefined)
 
   useLayoutEffect(() => {
     if (!dirty && !busy) return
@@ -44,12 +45,16 @@ export function useLeaveGuard(dirty: boolean, busy: boolean, close: () => void) 
   }, [close, dismiss])
 
   function rememberField(target: HTMLElement) {
-    if (target.matches("input, textarea, select")) field.current = target
+    if (target.matches("input, textarea, select")) field.current = new WeakRef(target)
   }
 
   function keep() {
     dismiss()
-    field.current?.focus()
+    const target = field.current?.deref()
+    // An open dialog keeps the focus. The field behind it cannot be used.
+    const over = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
+    if (!over || over.contains(target ?? null)) target?.focus()
+    else if (!over.contains(document.activeElement)) over.focus()
   }
 
   function discard() {

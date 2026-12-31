@@ -21,6 +21,8 @@ export type NotificationSettings = NotificationForm & Branding & {
   setupMessage: string | null
   jobsEnabled: boolean
   nextTestAt: string | null
+  /** Names the saved mail settings. A save that returns it is refused when they have changed. */
+  revision?: string
   lastDelivery: Delivery | null
   lastTest?: Delivery | null
   requestDeliveries?: Delivery[]
@@ -68,6 +70,11 @@ export function serverError(form: NotificationForm) {
   if (form.host && !validAddress(form.from)) return "Enter a valid sender email address."
   if (form.host && /[\s/@]/.test(form.host)) return "Enter the mail server host name without a protocol or port."
   return ""
+}
+
+/** Where a password goes. A password is typed for exactly these four values. */
+export function mailServerChanged(before: NotificationForm, after: NotificationForm) {
+  return before.host !== after.host || before.port !== after.port || before.security !== after.security || before.username !== after.username
 }
 
 export function needsNewPassword(saved: NotificationSettings, form: NotificationForm) {

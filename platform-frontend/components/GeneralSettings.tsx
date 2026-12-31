@@ -2,13 +2,12 @@
 
 import { staffLogin } from "@/lib/sign-in-return"
 import { useCallback, useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import { DiscardDialog } from "@/components/ui/discard-dialog"
 import { useLeaveGuard } from "@/components/ui/useLeaveGuard"
 import { endedMessage } from "@/lib/session-ended"
-import { differs, generalDiffers } from "@/lib/unsaved"
+import { formDiffers } from "@/lib/unsaved"
 import SettingsNav from "@/components/SettingsNav"
 import { customerRedirects, generalChange, generalPath, hostError, hostWarning, type GeneralStatus, type GeneralValues } from "@/lib/general-settings"
 import styles from "./GeneralSettings.module.css"
@@ -32,25 +31,28 @@ const unconfirmed = "The host did not confirm the change. Review the current val
 const startedAt = () => Date.now()
 
 export default function GeneralSettings({ initial, preview = false }: { initial: GeneralStatus | null; preview?: boolean }) {
-  const router = useRouter()
   const [status, setStatus] = useState(initial)
-  const [edits, setEdits] = useState<GeneralValues | null>(null)
+  // Only the fields changed here. Every other field shows the latest read, also when a save is tried again.
+  const [edits, setEdits] = useState<Partial<GeneralValues>>({})
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState("")
   const [offline, setOffline] = useState(!initial)
   const [saving, setSaving] = useState(false)
   const [waiting, setWaiting] = useState<{ id?: string; since: number; revision: string | null; values: GeneralValues } | null>(null)
-  const busy = Boolean(saving || waiting || status?.pending)
+  // The sign-in ended while the host worked on a change.
+  const [ended, setEnded] = useState<"accepted" | "unconfirmed">()
+  const busy = !ended && Boolean(saving || waiting || status?.pending)
   const disabled = busy || offline || !status?.revision
-  const editing = Boolean(edits || confirm)
+  const edited = Object.keys(edits).length > 0
+  const editing = edited || confirm
   const recovering = Boolean(status?.recovering)
-  const dirty = Boolean(status && edits && generalDiffers(edits, status.values))
-  const discardEdits = useCallback(() => { setEdits(null); setConfirm(false); setError("") }, [])
+  const dirty = Boolean(status && formDiffers({ ...status.values, ...edits }, status.values))
+  const discardEdits = useCallback(() => { setEdits({}); setConfirm(false); setError("") }, [])
   // A save that is still on its way asks nothing. Its input stays until the host confirms it.
   const { dialog, rememberField, keep, discard } = useLeaveGuard(dirty && !saving && !waiting, false, discardEdits)
 
   useEffect(() => {
-    if (preview || saving || (editing && !busy && !offline && !recovering)) return
+    if (preview || saving || ended || (editing && !busy && !offline && !recovering)) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     let refused = 0
@@ -60,7 +62,12 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) })
         if (response.status === 401 && waiting) {
           // The session cookie can change with the addresses, and change back if the host restores them.
-          if (++refused === 5) router.replace(staffLogin)
+          // Leaving for the sign-in page would drop the input without a question.
+          if (++refused === 5) {
+            setEnded(waiting.id ? "accepted" : "unconfirmed")
+            setWaiting(null)
+            setOffline(false)
+          }
           return
         }
         refused = 0
@@ -73,7 +80,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           if (waiting.id ? next.lastResult?.requestId === waiting.id : next.revision !== waiting.revision) {
             setWaiting(null)
             const result = next.lastResult?.requestId === waiting.id ? next.lastResult?.state : undefined
-            if (result === "applied" || !generalDiffers(waiting.values, next.values)) setEdits(null)
+            if (result === "applied" || !formDiffers(waiting.values, next.values)) setEdits({})
             else setError(result ? outcomes[result] : unconfirmed)
           } else if (Date.now() - waiting.since > 60000) {
             setWaiting(null)
@@ -88,7 +95,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     }
     timer = setTimeout(poll, busy || offline ? 1500 : 30000)
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [busy, editing, offline, preview, recovering, router, saving, waiting])
+  }, [busy, editing, ended, offline, preview, recovering, saving, waiting])
 
   const header = <><header className="portal-page-title"><div>
     <h1>General</h1>
@@ -100,7 +107,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
   </div></header><SettingsNav active="general" preview={preview} /></>
   if (!status) return <div className={styles.page}>{header}<p role="status">General settings are unavailable. Retrying automatically.</p></div>
 
-  const values = edits ?? status.values
+  const values = { ...status.values, ...edits }
   const host = values.externalHostname.trim().toLowerCase()
   const customer = (values.customerHostname ?? "").trim().toLowerCase()
   const changedHost = host !== status.values.externalHostname
@@ -115,27 +122,35 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
   const portalRedirects = customerRedirects(previewSettings)
   const change = generalChange(status, { ...values, externalHostname: host, customerHostname: customer })
   const result = status.lastResult?.state
-  const notice = status.recovering ? "The host is restoring the previous settings. If this continues, ask the host administrator to check recovery."
+  const notice = ended ? "Your sign-in has ended. " +
+      (ended === "accepted" ? "The host accepted your change, and it may already be applied."
+        : "The console did not confirm your change. It may already be applied.") +
+      " Copy anything you still need, then sign in again and check the current values."
+    : status.recovering ? "The host is restoring the previous settings. If this continues, ask the host administrator to check recovery."
     : offline ? "The console is temporarily unavailable. This page will reconnect automatically."
     : busy ? "Applying settings. Keep this page open while the console restarts."
     : !status.revision ? "The settings service is unavailable. Ask the host administrator to check the installation."
-    : error || (!edits && result ? outcomes[result] : "")
-  const failure = status.recovering || (!offline && !busy && (!status.revision || error || (result && result !== "applied")))
+    : error || (!edited && result ? outcomes[result] : "")
+  const failure = ended || status.recovering || (!offline && !busy && (!status.revision || error || (result && result !== "applied")))
 
   // Typing the saved value again is no edit.
-  function edit(next: GeneralValues) {
-    const filled = (from?: GeneralValues) => ({ ...from, customerHostname: from?.customerHostname ?? "" })
+  function edit<K extends keyof GeneralValues>(key: K, value: GeneralValues[K]) {
+    const saved = status?.values[key] ?? ""
     setError("")
-    setEdits(differs(filled(next), filled(status?.values)) ? next : null)
+    setEdits(current => {
+      const next = { ...current, [key]: value }
+      if (value === saved) delete next[key]
+      return next
+    })
   }
 
   async function save() {
-    if (!status || disabled || !dirty || invalid) return
+    if (!status || disabled || ended || !dirty || invalid) return
     setConfirm(false)
     setError("")
     if (preview) {
       setStatus({ ...status, values: change.values, lastResult: { requestId: "preview", state: "applied" } })
-      setEdits(null)
+      setEdits({})
       return
     }
     setSaving(true)
@@ -161,7 +176,9 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
 
   return <div className={styles.page} onFocusCapture={event => rememberField(event.target)}>
     {header}
-    {notice && <p className={`notice-banner notice-banner-${failure ? "error" : busy || offline ? "info" : "success"}`} role="status">{notice}</p>}
+    {notice && <p className={`notice-banner notice-banner-${failure ? "error" : busy || offline ? "info" : "success"}`} role="status">
+      {notice}{ended && <><br /><a className="summary-link" href={staffLogin}>Sign in again</a></>}
+    </p>}
     <div className={styles.columns}>
       <section className={styles.panel}>
         <h2>Portal addresses</h2>
@@ -169,7 +186,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           <label>External host name
             <input className="ui-input" value={values.externalHostname} disabled={disabled} maxLength={253} autoCapitalize="none"
               spellCheck={false} placeholder="access.example.test" aria-invalid={Boolean(externalError)} aria-describedby="host-hint"
-              onChange={event => edit({ ...values, externalHostname: event.target.value })} />
+              onChange={event => edit("externalHostname", event.target.value)} />
           </label>
           <p id="host-hint" className={externalError ? "field-error-text" : styles.hint}>
             {externalError || "Optional administration address for Microsoft Entra application proxy."}
@@ -177,7 +194,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           <label>Customer host name
             <input className="ui-input" value={values.customerHostname ?? ""} disabled={disabled} maxLength={253} autoCapitalize="none"
               spellCheck={false} placeholder="customers.example.test" aria-invalid={Boolean(customerError)} aria-describedby="customer-hint"
-              onChange={event => edit({ ...values, customerHostname: event.target.value })} />
+              onChange={event => edit("customerHostname", event.target.value)} />
           </label>
           <p id="customer-hint" className={customerError ? "field-error-text" : styles.hint}>
             {customerError || "Optional address for customers only. Clear it to use the shared address."}
@@ -199,14 +216,14 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
         {toggles.map(([key, title, description]) => <label className={styles.toggle} key={key}>
           <span>{title}<small>{description}</small></span>
           <input type="checkbox" className="customers-switch" role="switch" aria-label={title} checked={values[key]} disabled={disabled}
-            onChange={event => edit({ ...values, [key]: event.target.checked })} />
+            onChange={event => edit(key, event.target.checked)} />
         </label>)}
         <p className={styles.note}>License purchases are not available.</p>
       </section>
     </div>
     <div className={styles.actions}>
-      <Button disabled={disabled || !dirty || Boolean(invalid)} onClick={() => setConfirm(true)}>Save settings</Button>
-      <Button variant="outline" disabled={busy || !edits} onClick={discardEdits}>Cancel</Button>
+      <Button disabled={disabled || Boolean(ended) || !dirty || Boolean(invalid)} onClick={() => setConfirm(true)}>Save settings</Button>
+      <Button variant="outline" disabled={busy || !edited} onClick={discardEdits}>Cancel</Button>
     </div>
     {confirm && <Modal title="Apply general settings" description="The console may be unavailable briefly. This page will reconnect automatically."
       onClose={() => setConfirm(false)} footer={<>

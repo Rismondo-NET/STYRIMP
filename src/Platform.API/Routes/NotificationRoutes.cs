@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
@@ -22,6 +24,7 @@ public static class NotificationRoutes
         public required string Username { get; init; }
         public string? Password { get; init; }
         public bool RemovePassword { get; init; }
+        public string? Revision { get; init; }
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed class Branding
@@ -95,7 +98,7 @@ public static class NotificationRoutes
             settings.PasswordChangedAt, configured = setupMessage == null, setupMessage,
             mail.JobsEnabled, nextTestAt = settings.LastTestAt?.AddSeconds(30),
             lastDelivery = deliveries.FirstOrDefault(), lastTest = deliveries.FirstOrDefault(d => d.Test),
-            requestDeliveries = deliveries.Where(d => !d.Test)
+            requestDeliveries = deliveries.Where(d => !d.Test), revision = Revision(settings)
         });
     }
 
@@ -122,6 +125,9 @@ public static class NotificationRoutes
 
         await using var tx = await db.Database.BeginTransactionAsync(token);
         var settings = await LockSettingsAsync(db, token);
+        // Optional. A client that sends it does not overwrite a save it has not read.
+        if (change.Revision != null && change.Revision != Revision(settings))
+            return Error(409, "SETTINGS_CHANGED", "Someone else changed the mail settings. Nothing was saved. Save again to apply your changes to the current settings.");
         var serverChanged = settings.Host != change.Host.Trim() || settings.Port != change.Port
             || settings.Security != change.Security || settings.Username != change.Username.Trim();
         if (settings.PasswordEncrypted != null && serverChanged && change.Password == null && !change.RemovePassword)
@@ -152,6 +158,15 @@ public static class NotificationRoutes
         await AuditSettingsAsync(http, db, audit, settings, token);
         await tx.CommitAsync(token);
         return await ReadAsync(db, mail, token);
+    }
+
+    // Covers what a mail settings save can overwrite. Branding has its own save and a test changes no setting.
+    private static string Revision(NotificationSettings settings)
+    {
+        var fields = JsonSerializer.SerializeToNode(settings)!.AsObject();
+        foreach (var name in fields.Select(f => f.Key).Where(n => n.StartsWith("Brand", StringComparison.Ordinal)
+            || n is nameof(settings.CustomerEnabled) or nameof(settings.LastTestAt)).ToArray()) fields.Remove(name);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fields.ToJsonString())));
     }
 
     private static async Task AuditSettingsAsync(HttpContext http, PlatformDbContext db, IAuditService audit,
