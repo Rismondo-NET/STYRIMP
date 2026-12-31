@@ -150,7 +150,8 @@ export async function checkLicenseReminders({ resize, visit, evaluate, wait, sch
   for (const theme of ["light", "dark"]) {
     await scheme(theme)
     await visit("notifications")
-    await evaluate('localStorage.removeItem("styrimp-theme"); document.documentElement.removeAttribute("data-theme")')
+    // The console check runs this in a tab whose storage is blocked. Then no theme was saved either.
+    await evaluate('try { localStorage.removeItem("styrimp-theme") } catch {} document.documentElement.removeAttribute("data-theme")')
     assert.equal(await evaluate(toggle + ".length"), 2)
     assert.ok(await evaluate(`[...${toggle}].every(t => !t.checked)`))
     await evaluate(toggle + "[0].focus()")

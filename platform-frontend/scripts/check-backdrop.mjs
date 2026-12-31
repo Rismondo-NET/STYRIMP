@@ -345,8 +345,8 @@ export async function checkBackdrop({ visit, resize, evaluate, wait, send, schem
     for (const type of ["input", "change"]) group.dispatchEvent(new Event(type, { bubbles: true }))
   })()`)
   await click(...await outsideOfModal())
-  assert.ok(await isOpen("modal"), "upload: a chosen Device Group keeps the dialog open")
-  await closeAll()
+  // A chosen group alone is no device detail, so nothing is lost and nothing is asked.
+  await wait("!document.querySelector('dialog[open], .modal-backdrop')")
   await evaluate(named("Register devices") + ".click()")
   await wait('document.querySelector("#add-device-group")')
   await evaluate(`(() => {
@@ -356,7 +356,11 @@ export async function checkBackdrop({ visit, resize, evaluate, wait, send, schem
   })()`)
   await wait('document.querySelector("textarea")?.value === "EXAMPLE1"')
   await click(...await outsideOfModal())
+  await wait('document.querySelector("dialog[role=alertdialog][open]")')
   assert.ok(await isOpen("modal"), "upload: a dropped file keeps the dialog open")
+  await evaluate(named("Keep editing") + ".click()")
+  await wait('!document.querySelector("dialog[role=alertdialog][open]")')
+  assert.equal(await evaluate('document.querySelector("textarea").value'), "EXAMPLE1")
   await evaluate(`(() => {
     const group = document.querySelector("#add-device-group")
     group.value = "preview-office"

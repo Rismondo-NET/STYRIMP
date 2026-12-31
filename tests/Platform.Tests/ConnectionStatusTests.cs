@@ -138,6 +138,11 @@ public sealed class ConnectionStatusTests(DatabaseFactory host) : IClassFixture<
             latest[1].Attempts = 1;
             latest[1].UserErrorReason = "sensitive-mail";
             db.NotificationOutbox.AddRange(latest);
+            // A paused license reminder waits for license data, not for the mail server.
+            var paused = NotificationDelivery.CreateBatch(mail.Recipients, Guid.NewGuid(), now.AddMinutes(1), kind: LicenseNoticeJob.Kind).Single();
+            paused.Status = "typed_waiting";
+            paused.DueAt = null;
+            db.NotificationOutbox.Add(paused);
             db.FlytimpLinks.Add(new FlytimpLink { CustomerId = c.Id, SummaryAt = now.AddDays(-2),
                 Summary = """{"payload":"sensitive"}""", BaseUrl = "https://sensitive.invalid", CredentialEncrypted = "sensitive" });
             db.Webhooks.Add(new Webhook { Enabled = true, CustomerId = c.Id, Areas = ["devices"], UrlEncrypted = "sensitive",
