@@ -219,6 +219,18 @@ namespace Platform.Core.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // A run records what was sent to Microsoft and stops the same change from being sent twice.
+            migrationBuilder.Sql("""
+                LOCK TABLE change_requests, change_request_executions IN ACCESS EXCLUSIVE MODE;
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT FROM change_request_executions WHERE mode = 'run')
+                       OR EXISTS (SELECT FROM change_requests WHERE undo_of IS NOT NULL) THEN
+                        RAISE EXCEPTION 'Microsoft 365 runs are recorded. Restore the backup from before the update instead of going back.';
+                    END IF;
+                END $$;
+                """);
+
             migrationBuilder.DropForeignKey(
                 name: "FK_change_requests_change_requests_undo_of",
                 table: "change_requests");
