@@ -105,6 +105,8 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
         if (!Regex.IsMatch(id, @"^[a-zA-Z0-9_-]{1,128}\z") || id.Contains(credential, StringComparison.Ordinal))
             throw new JsonException();
         var reporting = await Get<Reporting>($"customers/{id}/reporting");
+        // Without the app list this is no report. Saving it would replace the last good one.
+        if (reporting.Apps == null) throw new JsonException();
         var health = await Get<Health>($"customers/{id}/update-health");
         return (id, Label(customer.Name, credential), Reduce(reporting, health, credential));
     }
@@ -157,8 +159,8 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
         var open = issues?.Where(i => i.Status == "open").ToArray();
         var affected = open?.Select(i => i.AppId).OfType<string>().ToHashSet();
         int? openIssues = issues?.All(i => i.Status is "open" or "resolved" or "dismissed") == true ? open!.Length : null;
-        var apps = reporting.Apps?.Where(app => !app.Removed).ToArray();
-        var rows = apps?.Select(app =>
+        var apps = reporting.Apps!.Where(app => !app.Removed).ToArray();
+        var rows = apps.Select(app =>
         {
             var counts = app.Summary?.Counts;
             var issue = app.AppId != null && affected?.Contains(app.AppId) == true ? "Open update issue"
@@ -175,10 +177,10 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
         }).ToArray();
         return JsonSerializer.Serialize(new
         {
-            total = rows?.Length, healthy = rows?.Count(a => a.state == "healthy"),
-            attention = rows?.Count(a => a.state == "attention"), unknown = rows?.Count(a => a.state == "unknown"),
-            openIssues, newestReportAt = apps?.Max(a => a.CollectedAt),
-            apps = rows?.OrderByDescending(a => a.issue != null).Take(20)
+            total = rows.Length, healthy = rows.Count(a => a.state == "healthy"),
+            attention = rows.Count(a => a.state == "attention"), unknown = rows.Count(a => a.state == "unknown"),
+            openIssues, newestReportAt = apps.Max(a => a.CollectedAt),
+            apps = rows.OrderByDescending(a => a.issue != null).Take(20)
         });
     }
 }

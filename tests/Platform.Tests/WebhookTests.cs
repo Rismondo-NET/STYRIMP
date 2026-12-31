@@ -33,6 +33,7 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         public TimeSpan? RetryAfter;
         public string? Fails;
         public Task Answer = Task.Delay(20);
+        public Exception? Throws;
         public HttpClient CreateClient(string name) => new(this, false);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -41,6 +42,7 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
             Posts.Enqueue(new(Header("webhook-id"), Header("webhook-timestamp"), Header("webhook-signature"),
                 await request.Content!.ReadAsStringAsync(token)));
             await Answer.WaitAsync(token);
+            if (Throws != null) throw Throws;
             var failed = Fails != null && Posts.Any(p => p.Id == Header("webhook-id") && p.Body.Contains(Fails));
             var response = new HttpResponseMessage(failed ? HttpStatusCode.InternalServerError : Status) { Content = new StringContent("private-response") };
             if (RetryAfter is { } delay) response.Headers.RetryAfter = new(delay);
@@ -494,6 +496,120 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         var body = JsonDocument.Parse(Assert.Single(receiver.Posts).Body).RootElement;
         Assert.Equal("azure", body.GetProperty("area").GetString());
         Assert.DoesNotContain("ActionType", body.GetRawText());
+    }
+
+    [Fact]
+    public async Task Similar_customers_receive_only_their_own_events_and_no_more_than_the_listed_fields()
+    {
+        var first = await Add();
+        var second = await Add();
+        var all = await Add();
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Customers.Where(c => c.Id == first.CustomerId || c.Id == second.CustomerId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.Name, "Synthetic Twin"), Token);
+            db.Attach(all);
+            all.CustomerId = null;
+            return await db.SaveChangesAsync(Token);
+        });
+        var batch = Guid.NewGuid();
+        foreach (var customer in new[] { first.CustomerId, second.CustomerId })
+            await host.UseDatabaseAsync(async db =>
+            {
+                await new AuditService(db).WriteAsync(customer, null, "autopilot.upload.result", "batch", batch, "failure",
+                    new { partnerCost = 12.5m, markup = 20, providerError = "private-provider-text", unknown = 1 }, Token);
+                return true;
+            });
+        await Job.RunAsync(Token);
+
+        // Other tests of this class share the database, so read this test's receivers from their delivery rows.
+        var sent = receiver.Posts.ToDictionary(p => Guid.Parse(p.Id), p => p.Body);
+        async Task<Guid[]> Customers(Webhook hook)
+        {
+            var ids = await host.UseDatabaseAsync(db => db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id).Select(d => d.Id).ToArrayAsync(Token));
+            return ids.Select(id => JsonDocument.Parse(sent[id]).RootElement.GetProperty("customerId").GetGuid()).Order().ToArray();
+        }
+        Assert.Equal([first.CustomerId!.Value], await Customers(first));
+        Assert.Equal([second.CustomerId!.Value], await Customers(second));
+        Assert.Equal(new[] { first.CustomerId.Value, second.CustomerId!.Value }.Order(), await Customers(all));
+        Assert.All(sent.Values, body =>
+        {
+            Assert.Equal(["area", "customerId", "id", "message", "occurredAt", "result", "schemaVersion", "type"],
+                JsonDocument.Parse(body).RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+            Assert.DoesNotContain("private", body);
+            Assert.DoesNotContain("Synthetic Twin", body);
+            Assert.DoesNotContain(batch.ToString(), body);
+        });
+    }
+
+    [Fact]
+    public void No_event_that_can_be_sent_speaks_about_money_or_billing()
+    {
+        var sendable = ActivityActions.All.Where(a => a.Value.Audience != ActivityAudience.Administrator &&
+            WebhookEvents.Areas.Contains(a.Value.Area)).ToArray();
+        Assert.NotEmpty(sendable);
+        Assert.DoesNotContain("billing", WebhookEvents.Areas);
+        Assert.All(sendable, a => Assert.DoesNotMatch("(?i)cost|price|markup|margin|invoice|billing", a.Key + " " + a.Value.Message));
+    }
+
+    [Fact]
+    public async Task An_outage_keeps_the_events_and_the_returning_receiver_gets_them_unchanged()
+    {
+        var hook = await Add();
+        await Emit(hook.CustomerId);
+        await Emit(hook.CustomerId);
+        receiver.Throws = new HttpRequestException("private-provider-text " + Address);
+        await Job.RunAsync(Token);
+        var failed = Assert.Single(receiver.Posts);
+        Task<WebhookDelivery[]> Rows() => host.UseDatabaseAsync(db => db.WebhookDeliveries.AsNoTracking()
+            .Where(d => d.WebhookId == hook.Id).ToArrayAsync(Token));
+        var rows = await Rows();
+        Assert.All(rows, r => Assert.Null(r.DeliveredAt));
+        Assert.DoesNotContain("private", Assert.Single(rows, r => r.Attempts == 1).LastError);
+
+        // A client timeout is the same: unconfirmed, kept and safe.
+        receiver.Throws = new TaskCanceledException("private-provider-text");
+        await Due();
+        await Job.RunAsync(Token);
+        Assert.All(await Rows(), r => Assert.Null(r.DeliveredAt));
+
+        receiver.Throws = null;
+        await Due();
+        await Job.RunAsync(Token);
+        rows = await Rows();
+        Assert.All(rows, r => { Assert.NotNull(r.DeliveredAt); Assert.Null(r.LastError); });
+        Assert.Equal(rows.Select(r => r.Id.ToString()).Order(), receiver.Posts.Select(p => p.Id).Distinct().Order());
+        Assert.All(receiver.Posts.GroupBy(p => p.Id), g => Assert.Single(g.Select(p => p.Body).Distinct()));
+        Assert.Contains(receiver.Posts.Skip(1), p => p.Id == failed.Id);
+
+        Task<int> Due() => host.UseDatabaseAsync(db => db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id && d.NextAttemptAt != null)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.NextAttemptAt, DateTimeOffset.UtcNow), Token));
+    }
+
+    [Fact]
+    public async Task A_waiting_event_is_signed_with_the_replaced_secret_only()
+    {
+        var hook = await Add();
+        var old = store.Secret(hook);
+        await Emit(hook.CustomerId);
+        receiver.Status = HttpStatusCode.Unauthorized;
+        await Job.RunAsync(Token);
+        await using var app = App();
+        using var api = await Admin(app);
+        var rotated = await Change(api, hook.Id, "rotate");
+        rotated.EnsureSuccessStatusCode();
+        var key = Convert.FromBase64String((await rotated.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("secret").GetString()![6..]);
+        receiver.Status = HttpStatusCode.Accepted;
+        await host.UseDatabaseAsync(db => db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.NextAttemptAt, DateTimeOffset.UtcNow), Token));
+        await Job.RunAsync(Token);
+        var posts = receiver.Posts.ToArray();
+        Assert.Equal(2, posts.Length);
+        Assert.Equal(posts[0].Id, posts[1].Id);
+        string Sign(byte[] secret, Post p) => "v1," + Convert.ToBase64String(HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes($"{p.Id}.{p.Time}.{p.Body}")));
+        Assert.Equal(Sign(old, posts[0]), posts[0].Signature);
+        Assert.Equal(Sign(key, posts[1]), posts[1].Signature);
+        Assert.NotEqual(Sign(old, posts[1]), posts[1].Signature);
     }
 
     [Fact]

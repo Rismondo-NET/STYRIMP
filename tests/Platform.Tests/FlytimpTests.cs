@@ -486,11 +486,94 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         await CheckState("ready", true, false);
     }
 
+    private Task<JsonElement> Refresh() => Read(reader.PostAsync(path + "/refresh", null, Token));
+    private static async Task<JsonElement> Read(Task<HttpResponseMessage> request)
+    {
+        var response = await request;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"apps":null}""")]
+    [InlineData("""{"applications":[]}""")]
+    [InlineData("""{"apps":[null]}""")]
+    [InlineData("""{"apps":{}}""")]
+    [InlineData("null")]
+    public async Task An_answer_without_a_readable_app_list_keeps_the_last_report(string body)
+    {
+        await Setup();
+        var before = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+        fake.ReportingBody = body;
+        var after = await Refresh();
+        Assert.True(after.GetProperty("unavailable").GetBoolean());
+        Assert.Equal(before.GetProperty("summaryAt").GetString(), after.GetProperty("summaryAt").GetString());
+        Assert.Equal(before.GetProperty("summary").GetRawText(), after.GetProperty("summary").GetRawText());
+    }
+
+    [Fact]
+    public async Task An_unknown_issue_status_is_not_counted_as_no_issues()
+    {
+        fake.IssueStatus = "snoozed";
+        await Setup();
+        var summary = (await admin.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("summary");
+        Assert.Equal(JsonValueKind.Null, summary.GetProperty("openIssues").ValueKind);
+        Assert.Equal(0, summary.GetProperty("healthy").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("foreign")]
+    public async Task A_customer_that_disappears_or_points_elsewhere_is_not_read_and_recovers(string change)
+    {
+        await Setup();
+        (await Show()).EnsureSuccessStatusCode();
+        var before = await Read(viewer.GetAsync(portal, Token));
+        var own = fake.Directory;
+        if (change == "missing") fake.Missing = true;
+        else fake.Directory = Guid.NewGuid().ToString();
+        var broken = await Refresh();
+        Assert.Equal(FlytimpHealth.Mismatch, broken.GetProperty("userErrorReason").GetString());
+        Assert.Equal(1, fake.ReportingCalls); // Nothing of the other record is read.
+
+        // The customer keeps the last own report, marked as unavailable, without the reason or the connection.
+        var shown = await Read(viewer.GetAsync(portal, Token));
+        Assert.Equal(["refreshing", "summary", "summaryAt", "unavailable"], shown.EnumerateObject().Select(p => p.Name).Order());
+        Assert.True(shown.GetProperty("unavailable").GetBoolean());
+        Assert.Equal(before.GetProperty("summary").GetRawText(), shown.GetProperty("summary").GetRawText());
+
+        fake.Missing = false;
+        fake.Directory = own;
+        fake.Name = "Renamed";
+        var recovered = await Refresh();
+        Assert.False(recovered.GetProperty("unavailable").GetBoolean());
+        Assert.Equal("Renamed", recovered.GetProperty("flytimpCustomerName").GetString());
+        Assert.True(recovered.GetProperty("portalVisible").GetBoolean());
+        Assert.NotEqual(before.GetProperty("summaryAt").GetString(), recovered.GetProperty("summaryAt").GetString());
+        await CheckState("ready", true, true);
+    }
+
+    [Fact]
+    public async Task An_answer_that_never_arrives_ends_and_keeps_the_last_report()
+    {
+        await Setup();
+        var before = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+        fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var after = await Read(reader.PostAsync(path + "/refresh", null, Token).WaitAsync(TimeSpan.FromSeconds(30), Token));
+        Assert.True(after.GetProperty("unavailable").GetBoolean());
+        Assert.Equal(before.GetProperty("summaryAt").GetString(), after.GetProperty("summaryAt").GetString());
+    }
+
     private sealed class Reports : HttpMessageHandler
     {
         public string Directory = Guid.NewGuid().ToString();
         public bool Extra;
         public string CustomerId = "test";
+        public string Name = "Test";
+        public bool Missing;
+        public string? ReportingBody;
+        public string IssueStatus = "open";
         public string? Error;
         public (string Field, object? Value)? Change;
         private object? Value(string field, object? value) => Change?.Field == field ? Change.Value.Value : value;
@@ -505,16 +588,18 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
             switch (request.RequestUri!.AbsolutePath)
             {
                 case root:
-                    var items = new[] { new { id = CustomerId, name = "Test", directoryId = Directory } }.ToList();
+                    var items = new[] { new { id = CustomerId, name = Name, directoryId = Directory } }.ToList();
+                    if (Missing) items.Clear();
                     if (Extra) items.Add(new { id = "other", name = "Other", directoryId = Guid.NewGuid().ToString() });
                     return new() { Content = JsonContent.Create(new { items }) };
                 case root + "/changed/update-health":
                 case root + "/test/update-health":
-                    return new() { Content = JsonContent.Create(new { issues = new[] { new { appId = "abc", status = "open", message = "private-user" } } }) };
+                    return new() { Content = JsonContent.Create(new { issues = new[] { new { appId = "abc", status = IssueStatus, message = "private-user" } } }) };
                 case root + "/changed/reporting":
                 case root + "/test/reporting":
                     ReportingCalls++;
                     if (Pause != null) { Started.TrySetResult(); await Pause.Task.WaitAsync(token); }
+                    if (ReportingBody != null) return new() { Content = new StringContent(ReportingBody, null, "application/json") };
                     return Error switch
                     {
                         "timeout" => throw new TaskCanceledException(),
