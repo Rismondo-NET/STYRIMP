@@ -45,7 +45,7 @@ test("at most three subscriptions are named, then the rest is counted, earliest 
   assert.doesNotMatch(three, /more/)
 })
 
-test("windows that cannot be checked join the sync alert of the customer, which keeps its severity and the count", () => {
+test("legacy responses without dates join the sync alert and keep its severity and count", () => {
   const stale = { syncNeeded: true, count: 3, closing: [], syncedAt: "2026-12-30T10:00:00Z" }
   for (const [status, state] of [["failed", "error"], ["success", "attention"]]) {
     const items = read([customer("a", stale, { licensesLastSyncSuccessAt: "2026-12-30T10:00:00Z", licensesLastSyncStatus: status })])
@@ -135,7 +135,7 @@ test("alerts are built again from the snapshot as time passes, with the same fun
   assert.deepEqual(syncAlerts(old).map(item => item.customer), ["Customer d"])
   const cutoff = Date.parse(synced) + 48 * 3_600_000
   assert.equal(windows(liveAttention(items, cutoff)).length, 1)
-  assert.equal(windows(liveAttention(items, cutoff + 1)).length, 0)
+  assert.equal(windows(liveAttention(items, cutoff + 1))[0].id, windows(liveAttention(items, cutoff))[0].id)
   assert.equal(windows(liveAttention(items, at(48 * 3_600_000))).length, 0)
   // A new server read can confirm the stale sync and carries the same window identity.
   const reloaded = storedAttention({ readAt: new Date(limit + 1).toISOString(),
@@ -172,10 +172,10 @@ test("a single customer's alerts are rebuilt the same way", () => {
   assert.equal(later.find(item => item.id.startsWith("window:")).id, `window:1:b@${hours(5)}`)
 })
 
-test("the instants at which alerts change by themselves are the deadlines and the ends of 6 and 48 hours after the sync", () => {
+test("the instants at which alerts change by themselves are the deadlines and the end of 6 hours after the sync", () => {
   const items = windows(read([customer("a", open(win("a", hours(2)), win("b", hours(30))))]))
   assert.deepEqual(windowChanges([...items, { id: "x", state: "attention", text: "t", href: "/", action: "a" }]).sort((a, b) => a - b),
-    [Date.parse(hours(2)), Date.parse(hours(30)), Date.parse(synced) + 6 * 3_600_000 + 1, Date.parse(synced) + 48 * 3_600_000 + 1].sort((a, b) => a - b))
+    [Date.parse(hours(2)), Date.parse(hours(30)), Date.parse(synced) + 6 * 3_600_000 + 1].sort((a, b) => a - b))
   assert.deepEqual(windowChanges([{ id: "x", state: "attention", text: "t", href: "/", action: "a" }]), [])
 })
 

@@ -70,7 +70,9 @@ test("missing and future dates never confirm a window or hide a saved suspension
       for (const list of [items, liveAttention(items, Date.parse(readAt) + 60000)]) {
         assert.match(list.find(item => item.id.startsWith("a:suspended:")).inventoryNote, /not checked/)
         assert.ok(!list.some(item => item.live.kind === "window"))
-        assert.match(list.find(item => item.live.kind === "sync").text, /not checked/)
+        const warning = list.find(item => item.live.kind === "sync")
+        if (at === null && viewer.variant === "customer") assert.equal(warning, undefined)
+        else assert.match(warning.text, /not checked/)
       }
     }
   }
@@ -181,4 +183,88 @@ test("duplicate identifiers cannot silence a transient failure or count the same
   const error = { ...item, transient: true }
   for (const duplicates of [[item, error], [error, item]])
     assert.deepEqual(splitSilenced(duplicates, { [preferenceId(item.id)]: null }), { shown: [error], hidden: [] })
+})
+
+test("an old recorded deadline keeps its ID and priority until it passes, even with no Licenses permission or Auto-sync off", () => {
+  const at = "2027-03-20T03:30:00Z"
+  const fresh = read(row("a", { returnWindows: closing(sync) })).find(item => item.live.kind === "window")
+  for (const extra of [{}, { syncPaused: true }, { licensesSyncEnabled: false }]) {
+    const items = read(row("a", { ...extra, licensesLastSyncSuccessAt: at, returnWindows: closing(at) }))
+    const deadline = attentionGroups(items)[0].items[0]
+    assert.equal(deadline.id, fresh.id)
+    assert.match(deadline.text, /Recorded return deadline 28.03.2027, 08:00 Vienna time/)
+    assert.match(deadline.text, /Sync licenses before/)
+    assert.doesNotMatch(deadline.text, /open until|seats can be returned/)
+    assert.match(deadline.inventoryNote, /20.03.2027, 04:30 Vienna time, not confirmed since/)
+    assert.match(deadline.href, /customerId=a#sync$/)
+    assert.ok(!liveAttention(items, Date.parse(deadline.until)).some(item => item.live?.kind === "window"))
+    if (extra.licensesSyncEnabled === false)
+      assert.equal(items.find(item => item.live.kind === "sync").id, "a:sync:off:" + at)
+  }
+})
+
+test("an unchecked deadline does not change a silenced Auto-sync off warning", () => {
+  const at = "2027-03-30T03:30:00Z"
+  const items = read(row("a", { licensesSyncEnabled: false, licensesLastSyncSuccessAt: at,
+    returnWindows: { syncNeeded: true, count: 1, syncedAt: at, closing: [] } }))
+  const split = splitSilenced(items, { [preferenceId("a:sync:off:" + at)]: null })
+  assert.equal(split.hidden.length, 1)
+  assert.ok(!split.shown.some(item => item.live.kind === "sync"))
+})
+
+test("silencing a failed first license sync keeps the never-synced prompt visible", () => {
+  const customer = row("a", { licensesLastSyncSuccessAt: null, licensesLastSyncStatus: "failed",
+    hasSubscriptions: false, suspended: 0, suspendedIds: [], endingKeys: [], renewingKeys: [] })
+  const { items } = partnerSummary([{ ...customer, allowedModules: ["licenses"] }], { readAt, customers: [customer] }, scope).snapshot
+  const failure = items.find(item => item.state === "error")
+  const visible = splitSilenced(items, { [preferenceId(failure.id)]: null }).shown
+  assert.deepEqual(visible.map(item => item.id), ["a:unsynced"])
+  assert.equal(visible[0].text, "No saved sync for Licenses.")
+  assert.ok(visible[0].transient)
+})
+
+test("scoped Overview names suspended products only from the same subscription IDs", () => {
+  const input = { audience: "partner", partnerAdmin: true, scopeId: "a", customerStatus: "active", licensesEnabled: true,
+    readAt, links: buildLinks({ ...scope, customerId: "a" }), requests: { data: [] }, autopilotEnabled: false, devices: { data: null },
+    subscriptions: { data: ["obsolete", "a", "b"].map(id => ({ status: "suspended", partnerCenterSubscriptionId: id, friendlyName: "Product " + id })) } }
+  const alert = buildOverview({ ...input, alertLicenses: row("a").licenses }).attention.find(item => item.id.startsWith("a:suspended:"))
+  assert.match(alert.text, /Product a, Product b/)
+  assert.doesNotMatch(alert.text, /obsolete/)
+})
+
+test("the portal keeps suspended products without exposing automatic sync settings or a first-read prompt", () => {
+  const portal = { variant: "customer", customerId: "a", roles: ["Customer.Viewer"] }
+  const alerts = extra => storedAttention({ readAt, customers: [row("a", extra)] }, portal).items
+  const off = alerts({ licensesSyncEnabled: false })
+  assert.ok(off.some(item => item.id.startsWith("a:suspended:")))
+  for (const item of off) assert.doesNotMatch(item.text + item.inventoryNote, /auto.?sync|automatic sync/i)
+  for (const licensesLastSyncStatus of [null, "failed"])
+    assert.deepEqual(alerts({ licensesLastSyncSuccessAt: null, licensesLastSyncStatus, suspended: 0, suspendedIds: [],
+      hasSubscriptions: false, endingKeys: [], renewingKeys: [] }), [])
+})
+
+test("device operators retain customer status in both the bell and scoped Overview without license details", () => {
+  const operator = { ...scope, roles: ["Partner.DeviceOperator"] }
+  const customer = { ...row("a"), status: "suspended" }
+  const bell = storedAttention({ readAt, customers: [customer] }, operator).items
+  const page = buildOverview({ audience: "partner", scopeId: "a", customerStatus: customer.status, links: buildLinks(operator),
+    views: { licenses: false, devices: true }, licensesEnabled: true, alertLicenses: customer.licenses, readAt,
+    autopilotEnabled: false, devices: { data: null }, subscriptions: { data: [] }, requests: { data: [] } })
+  for (const list of [bell, page.attention]) {
+    assert.equal(list.length, 1)
+    assert.match(list[0].id, /status:suspended$/)
+    assert.doesNotMatch(JSON.stringify(list), /license|cost|seat/i)
+  }
+})
+
+test("pre-existing silences for a sync with undated windows cover only the sync after upgrade", () => {
+  const at = "2027-03-20T03:30:00Z"
+  for (const [status, cause] of [["success", "old"], ["failed", "failed"]]) {
+    const items = read(row("a", { licensesLastSyncSuccessAt: at, licensesLastSyncStatus: status, returnWindows: closing(at) }))
+    const id = "a:sync:" + cause + ":" + at + ":windows"
+    const split = splitSilenced(items, { [preferenceId(id)]: null })
+    assert.deepEqual(split.hidden.map(item => item.id), [id])
+    assert.doesNotMatch(split.hidden[0].text, /return window/)
+    assert.equal(split.shown.filter(item => item.live.kind === "window").length, 1)
+  }
 })

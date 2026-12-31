@@ -203,8 +203,8 @@ and in order. Failed data says “Unavailable” and an incomplete inventory say
 Show urgent failures first and include software issues in the alerts. For a single customer, list upcoming deadlines separately.
 Date license alerts in Vienna time. After six hours or a failed read, label saved conditions “Based on data from
 [date], not confirmed since.” Without a usable date say “License inventory not checked.” Show the automatic sync
-setting separately. A page that ages past six hours offers a reload. Keep return deadlines in their usual position
-until the deadline or the 48-hour inventory limit. Silencing a sync warning leaves other alerts visible.
+setting separately to staff only. A page that ages past six hours offers a reload. Keep return deadlines in their usual position
+until they pass. Link unconfirmed deadlines to the customer’s sync controls. Silencing a sync warning leaves other alerts visible.
 If a device sync fails, show the last known total and how many customers are out of date. Without a saved count for
 each eligible customer the total is unavailable.
 Orders are “recorded”, never placed or delivered, while provider writes are off.

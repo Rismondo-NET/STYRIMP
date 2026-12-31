@@ -235,14 +235,18 @@ export function buildOverview(input: OverviewInput): Overview {
   const now = input.readAt ? Date.parse(input.readAt) : Date.now()
   const dueKeys = (filter: "ending" | "renewing") => inactive || input.subscriptions.error ? [] :
     active.filter(item => matchesRenewal(item, filter, now)).map(termKey)
+  // The scoped alert and the subscription list can come from different reads. Match names by ID.
+  const alertIds = partnerAdmin && input.alertLicenses ? new Set(input.alertLicenses.suspendedIds) : null
+  const names = suspended.filter(item => !alertIds || alertIds.has(item.partnerCenterSubscriptionId))
+    .slice(0, 2).map(item => item.friendlyName || item.skuPartNumber || "unnamed")
   const attention = buildAttention({
-    status: partner && !views.licenses ? undefined : input.customerStatus, moduleError: input.moduleError,
-    licenses: !licensesEnabled ? null : partnerAdmin && input.alertLicenses ? input.alertLicenses : {
+    status: input.customerStatus, moduleError: input.moduleError,
+    licenses: !licensesEnabled ? null : partnerAdmin && input.alertLicenses ? { ...input.alertLicenses, names } : {
       ...sync, hasSubscriptions: Boolean(all?.length),
       suspended: all && !input.subscriptions.error ? suspended.length : null,
       endingKeys: dueKeys("ending"), renewingKeys: dueKeys("renewing"), returnWindows: input.returnWindows,
       suspendedIds: suspended.map((item) => item.partnerCenterSubscriptionId),
-      names: suspended.slice(0, 2).map((item) => item.friendlyName || item.skuPartNumber || "unnamed"),
+      names,
       ...requestCounts,
     },
     azureRequests: !licensesEnabled && azureEnabled ? requestCounts : null,

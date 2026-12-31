@@ -89,12 +89,13 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         Assert.All(closing, w => Assert.True(w.GetProperty("until").GetDateTimeOffset() > Start));
         Assert.True(closing[0].GetProperty("until").GetDateTimeOffset() < closing[1].GetProperty("until").GetDateTimeOffset());
 
-        // Old data says that a sync is needed and names no window, so nothing can be read as open.
+        // Overview retains the recorded deadline even though the open-window filter requires a recent sync.
         var stale = License(attention, old).GetProperty("returnWindows");
-        Assert.True(stale.GetProperty("syncNeeded").GetBoolean());
+        Assert.False(stale.GetProperty("syncNeeded").GetBoolean());
         Assert.Equal(1, stale.GetProperty("count").GetInt32());
-        Assert.Empty(stale.GetProperty("closing").EnumerateArray());
-        Assert.DoesNotContain("until", stale.GetRawText());
+        var deadline = Assert.Single(stale.GetProperty("closing").EnumerateArray());
+        Assert.Equal("soon", deadline.GetProperty("id").GetString());
+        Assert.Equal(Start.AddHours(5), deadline.GetProperty("until").GetDateTimeOffset());
 
         // Rows that the customer's last sync did not store are older data, whatever the sync time says.
         foreach (var manual in new[] { off, noModule })

@@ -175,9 +175,9 @@ On the customer page, open **Sync with Partner Center** and choose **Sync now** 
 
 On **Overview** and in the bell, **All customers** groups alerts by customer. The most urgent visible problem comes first. Choose **Silence alert** to hide a condition for yourself for one day, seven days or until it changes. Open **Silenced** and choose **Show again** to restore it.
 
-License alerts show the inventory date in Vienna time. After six hours or a failed sync, the last recorded deadlines, term ends and suspensions stay visible with the date of the last complete sync. If the date is missing or in the future, the inventory is marked as not checked. A return deadline disappears when it passes or the inventory is more than 48 hours old.
+License alerts show the inventory date in Vienna time. After six hours or a failed sync, the last recorded deadlines, term ends and suspensions stay visible with the date of the last complete sync. If the date is missing or in the future, the inventory is marked as not checked. A recorded return deadline stays visible until it passes or a complete sync changes it. Sync licenses before acting on an unconfirmed deadline. Only Microsoft can confirm whether any seats can still be returned.
 
-Choose **Open license sync**, then **Sync now** and reload Overview. A complete sync clears conditions that no longer apply. Silencing the sync warning leaves the other alerts visible. If a page has been open for a while, choose **Reload page** to check for newer data.
+Choose **Open license sync**, then **Sync now** and reload Overview. A complete sync clears conditions that no longer apply. Silencing a failed sync leaves the other alerts visible, including the first-sync prompt if no inventory has been saved. If a page has been open for a while, choose **Reload page** to check for newer data.
 
 A manual sync counts even with Auto-sync off. Partners can still see saved alerts when a customer cannot use Licenses. If the customer uses only Azure, Overview prompts for the first subscription sync.
 
