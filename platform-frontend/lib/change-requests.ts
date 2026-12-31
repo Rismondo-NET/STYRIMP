@@ -186,8 +186,35 @@ export function keyFor(previous: { signature: string; key: string } | undefined,
 export function toolRoot(variant: "customer" | "admin", customerId?: string) {
   return variant === "admin" ? "/api/v1/admin/change-requests" : `/api/v1/customers/${encodeURIComponent(customerId ?? "")}/change-requests`
 }
-export const adminAction = (row: Pick<ChangeRequest, "customerId" | "id">, action: "decision" | "complete" | "") =>
+export const adminAction = (row: Pick<ChangeRequest, "customerId" | "id">, action: "decision" | "complete" | "preview" | "") =>
   `/api/v1/admin/customers/${encodeURIComponent(row.customerId)}/change-requests/${encodeURIComponent(row.id)}${action ? "/" + action : ""}`
+
+export function canPreview(audience: "admin" | "customer", row: ChangeRequest) {
+  return audience === "admin" && isOpen(row) && ["assign_license", "remove_license", "create_user", "disable_user"].includes(row.kind)
+}
+
+export const previewStatus = {
+  passed: { label: "Passed", variant: "success" },
+  failed: { label: "Failed", variant: "destructive" },
+  unknown: { label: "Not checked", variant: "neutral" },
+} as const
+export type ChangePreview = {
+  impact: string
+  checks: { code: string; status: keyof typeof previewStatus; message: string }[]
+  manualStep: string
+  syncedAt: string | null
+}
+
+export async function readPreview(row: ChangeRequest, send: (path: string, init?: RequestInit) => Promise<Response>, signal: AbortSignal) {
+  const response = await send(adminAction(row, "preview"), { cache: "no-store", signal })
+  if (!response.ok) return null
+  const result: ChangePreview = await response.json()
+  const text = (value: unknown) => typeof value === "string" && value.trim().length > 0
+  if (!text(result?.impact) || !text(result.manualStep) || !Array.isArray(result.checks) || !result.checks.length ||
+    !result.checks.every(check => text(check?.code) && text(check.message) && Object.hasOwn(previewStatus, check.status)) ||
+    (result.syncedAt !== null && (!text(result.syncedAt) || !Number.isFinite(Date.parse(result.syncedAt))))) return null
+  return result
+}
 
 export type View = { status: string; search: string; kind: string }
 export function changeView(view?: Partial<Record<keyof View, string | null>>): View {

@@ -12,10 +12,11 @@ import { keepInAddress } from "@/lib/address"
 import { useBusy } from "@/lib/busy"
 import { formatDateTime } from "@/lib/datetime"
 import {
-  sentMessage, textProblem, adminAction, adminCentre, aboutOf, allChecked, changeView, creatorOf, customerStatusLabels, customerStatusTabs, emptyCounts,
+  sentMessage, textProblem, adminAction, canPreview, adminCentre, aboutOf, allChecked, changeView, creatorOf, customerStatusLabels, customerStatusTabs, emptyCounts,
   isOpen, kindFilter, kinds, nextSteps, pageQuery, statusLabels, statusTabs, subjectOf, toolRoot, unchanged,
   type ChangeRequest, type ChangeStatus, type View,
 } from "@/lib/change-requests"
+import ImpactPreview from "./ImpactPreview"
 import NewChangeRequest from "./NewChangeRequest"
 import { useChangePages, type ChangeSender } from "./useChangePages"
 import styles from "./ChangeRequests.module.css"
@@ -195,6 +196,7 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
       {admin && row.confirmed.length > 0 && <div><fieldset className={styles.checklist}><legend>Confirmed by staff</legend>
         {row.checklist.filter(item => row.confirmed.includes(item.code)).map(item => <span key={item.code}>{item.label}</span>)}</fieldset></div>}
       {!admin && <Fact label="Next step" value={nextSteps[row.status]} />}
+      {canPreview(audience, row) && <ImpactPreview key={`${row.customerId}:${row.id}:${row.updatedAt}`} row={row} read={read} />}
       {checklist && <div><fieldset className={styles.checklist}>
         <legend>Check every item, then mark the request completed</legend>
         {row.checklist.map(item => <label key={item.code} className={styles.check}>

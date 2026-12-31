@@ -368,6 +368,13 @@ If a check shows that an approved change cannot be made safely, reject the reque
 explain why. This frees the address or target for another request. Only confirm completion
 after verifying the result in Microsoft 365.
 
+In the partner console, open a pending or approved request and choose **Preview impact**.
+This is available for assigning or removing a license, creating a user and blocking sign-in.
+The preview explains what would change and what to check by hand. **Passed** applies only to
+the check beside it. Investigate **Failed** and verify **Not checked** in Microsoft 365.
+A recent license sync can show purchased seats. If the inventory is missing or out of date,
+sync licenses and reopen the preview. The preview never changes the request or ticks the checklist.
+
 Partner administrators should verify the tenant and addresses in Microsoft 365, check every
 safeguard for the requested change, make the change manually and verify the result before
 marking it complete. STYRIMP cannot verify directory accounts, permissions or free seats.

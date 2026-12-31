@@ -9,6 +9,7 @@ using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Modules.M365;
 using Platform.Core.Services;
 
 namespace Platform.API.Routes;
@@ -53,6 +54,7 @@ internal static class ChangeRequestRoutes
         });
         admin.MapGet("/change-requests", (Guid? customerId, HttpContext http, PlatformDbContext db) => Page(customerId, http, db));
         var request = admin.MapGroup("/customers/{customerId:guid}/change-requests/{id:guid}");
+        request.MapGet("/preview", Preview);
         request.MapPost("/decision", (Guid customerId, Guid id, Decision input, HttpContext http, PlatformDbContext db, IAuditService audit) =>
             input.Action is "approve" or "reject" && input.ExpectedStatus is "pending" or "approved"
                 ? Change(customerId, id, http, db, audit, input.Action, input.Reason, expectedStatus: input.ExpectedStatus)
@@ -64,6 +66,24 @@ internal static class ChangeRequestRoutes
 
         IResult Denied() => message(403, "You cannot access these requests. Contact your partner.");
         IResult Conflict() => message(409, "This request conflicts with an existing request. Refresh the list and check its status.");
+
+        async Task<IResult> Preview(Guid customerId, Guid id, HttpContext http, PlatformDbContext db)
+        {
+            var token = http.RequestAborted;
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(c => c.Id == customerId && c.Status == "active", token);
+            if (customer == null) return Denied();
+            var row = await db.ChangeRequests.AsNoTracking().SingleOrDefaultAsync(r => r.CustomerId == customerId && r.Id == id, token);
+            if (row == null) return message(404, "Request not found. Refresh the list.");
+            if (row.Status is not ("pending" or "approved"))
+                return message(409, "This request is closed. Refresh the list.");
+            if (row.Kind is not ("assign_license" or "remove_license" or "create_user" or "disable_user"))
+                return message(400, "There is no impact preview for this request. Review the request details.");
+
+            var preview = await ChangeRequestPreview.BuildAsync(db, customer, row, http.RequestServices.GetService<IM365Provider>(), token);
+            await tx.CommitAsync(token);
+            return Results.Ok(preview);
+        }
 
         async Task<IResult> Page(Guid? customerId, HttpContext http, PlatformDbContext db)
         {

@@ -23,6 +23,19 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
       await wait('document.querySelectorAll("tbody tr").length > 5')
       assert.equal(await evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0, `${page} ${width}px overflow`)
       assert.ok(await evaluate('document.body.innerText.includes("Change requests")'))
+      await evaluate(first + ".click()")
+      await wait('document.querySelector("dialog[open] article")')
+      const preview = 'document.querySelector(\'dialog[open] section[aria-label="Impact preview"]\')'
+      if (page === "customer-change-requests") {
+        assert.equal(await evaluate(`Boolean(${preview})`), false)
+      } else {
+        assert.equal(await evaluate(`${preview}.querySelector("button").getAttribute("aria-expanded")`), "false")
+        await evaluate(press("dialog[open] button", "Preview impact"))
+        await wait(`${preview}?.innerText.includes("Not checked")`)
+        assert.ok(await evaluate(`${preview}.innerText.includes("25 purchased seats")`))
+        assert.ok(await evaluate(`${preview}.closest("article").scrollWidth <= ${preview}.closest("article").clientWidth`))
+      }
+      await evaluate('document.querySelector(\'dialog[open] button[aria-label="Close"]\').click()')
     }
   }
   await resize(1440)

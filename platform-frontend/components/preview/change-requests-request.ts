@@ -1,4 +1,4 @@
-import { kinds, kindKeys, type ChangeKind, type ChangeRequest, type ChangeStatus } from "@/lib/change-requests"
+import { adminAction, canPreview, type ChangePreview, kinds, kindKeys, type ChangeKind, type ChangeRequest, type ChangeStatus } from "@/lib/change-requests"
 import { checklistFor } from "./change-request-checks"
 
 const people = ["ava.richter", "ben.keller", "carla.moser", "dan.huber", "eva.gruber", "felix.bauer"]
@@ -68,6 +68,23 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
     }
     if (state === "error" && method === "GET") return reply(503)
     if (method === "GET" && url.pathname.endsWith("/products")) return Response.json(state === "no-products" ? [] : products)
+    if (method === "GET" && url.pathname.endsWith("/preview")) {
+      const row = rows.find(item => adminAction(item, "preview") === url.pathname)
+      if (!row || !canPreview(audience, row)) return reply(403)
+      if (state === "preview-error") return reply(503)
+      const product = products.find(item => item.productId === row.productId)
+      const checks: ChangePreview["checks"] = []
+      if (product) checks.push({ code: "subscription", status: "passed", message: `The saved inventory shows ${product.ownedSeats} purchased seats on active subscriptions.` })
+      checks.push({ code: "directory", status: "unknown", message: row.kind === "assign_license" ? "Check the user’s usage location and verify a free seat in Microsoft 365."
+        : row.kind === "remove_license" ? "Check for a direct assignment and review mailbox and file access."
+        : row.kind === "create_user" ? "Verify the domain and confirm that the address is unused."
+        : "Check directory roles and verify that another administrator would retain access." })
+      return Response.json({
+        impact: product ? "The purchased quantity would stay the same." : row.kind === "create_user" ?
+          "The new account would have no license." : "New sign-ins would stop. Open sessions may continue for a while.",
+        checks, manualStep: "Verify the customer tenant and address before making any change.", syncedAt: product?.syncedAt ?? null,
+      } satisfies ChangePreview)
+    }
     if (method === "GET") {
       const customer = audience === "customer" ? "cust-1" : url.searchParams.get("customerId")
       const search = url.searchParams.get("search")?.toLowerCase() ?? ""

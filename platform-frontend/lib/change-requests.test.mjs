@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-  sentMessage, textProblem, addressProblem, adminCentre, allChecked, changeView, draftComplete, draftProblems, groups, keyFor, aboutOf, kindKeys, kinds, kindsOf, pageQuery, requestBody, subjectOf,
+  canPreview, previewStatus, readPreview, sentMessage, textProblem, addressProblem, adminCentre, allChecked, changeView, draftComplete, draftProblems, groups, keyFor, aboutOf, kindKeys, kinds, kindsOf, pageQuery, requestBody, subjectOf,
 } from "./change-requests.ts"
 
 const person = "ava@example.test"
@@ -116,4 +116,38 @@ test("retries report the current status", () => {
   assert.match(sentMessage("cancelled"), /Withdrawn/)
   assert.match(sentMessage("rejected"), /Rejected/)
   assert.match(sentMessage("approved"), /Approved/)
+})
+
+test("only staff can preview the four supported changes while the request is open", () => {
+  for (const kind of kindKeys) {
+    for (const status of ["pending", "approved", "completed", "cancelled", "rejected"]) {
+      assert.equal(canPreview("customer", { kind, status }), false)
+      assert.equal(canPreview("admin", { kind, status }), ["pending", "approved"].includes(status) &&
+        ["assign_license", "remove_license", "disable_user", "create_user"].includes(kind))
+    }
+  }
+})
+
+test("impact is a scoped, uncached read and an unknown check cannot look passed", async () => {
+  const signal = new AbortController().signal
+  const data = { impact: "Possible loss of access.", syncedAt: null, manualStep: "Verify the tenant.",
+    checks: [{ code: "assignment", status: "unknown", message: "Verify a direct assignment." }] }
+  const result = await readPreview({ id: "request 1", customerId: "customer 2" }, async (path, init) => {
+    assert.equal(path, "/api/v1/admin/customers/customer%202/change-requests/request%201/preview")
+    assert.deepEqual(init, { cache: "no-store", signal })
+    return Response.json(data)
+  }, signal)
+  assert.deepEqual(result, data)
+  assert.equal(previewStatus[result.checks[0].status].label, "Not checked")
+  assert.equal(previewStatus.failed.label, "Failed")
+  assert.equal(previewStatus.passed.label, "Passed")
+})
+
+test("refused, missing or malformed impact results are never displayed as successful checks", async () => {
+  const row = { id: "r", customerId: "c" }
+  const data = { impact: "Change", syncedAt: null, manualStep: "Check manually.", checks: [] }
+  for (const response of [new Response(null, { status: 403 }), Response.json({}), Response.json(data),
+    Response.json({ ...data, checks: [{ code: "assignment", status: "maybe", message: "Check it." }] })]) {
+    assert.equal(await readPreview(row, async () => response, new AbortController().signal), null)
+  }
 })
