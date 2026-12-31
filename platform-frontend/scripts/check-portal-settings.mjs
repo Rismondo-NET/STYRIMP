@@ -164,6 +164,11 @@ export async function checkLicenseReminders({ resize, visit, evaluate, wait, sch
       await resize(width)
       assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"))
     }
+    // The switch is an unsaved change, so the browser would ask before the next page. Put it back.
+    const free = () => evaluate('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+    assert.equal(await free(), false)
+    await evaluate(toggle + "[0].click()")
+    await wait('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
     await visit("admin-licenses?customerId=cust-1&tab=subscriptions&renewal=60")
     const row = '[...document.querySelectorAll("tbody tr")].find(r => r.innerText.includes("Business Premium"))'
     await wait(row)
