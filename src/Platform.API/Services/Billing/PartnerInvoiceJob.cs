@@ -179,43 +179,45 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             .Union(voids, StringComparer.OrdinalIgnoreCase).ToArray();
         static DateOnly Month(InvoiceHeader h) => h.Date.AddDays(1 - h.Date.Day);
         state.LegacyMonths = list.Where(h => h.Kind == InvoiceKind.Legacy).Select(Month).Distinct().ToArray();
-        var saved = (await db.Set<PartnerInvoice>().AsNoTracking().ToListAsync(token))
-            .ToDictionary(i => i.InvoiceNumber, StringComparer.OrdinalIgnoreCase);
-        var removed = saved.Keys.Where(voids.Contains).ToArray();
-        foreach (var number in removed) saved.Remove(number);
-        bool Ready(InvoiceHeader h) => saved.TryGetValue(h.Number, out var i) && i.Complete && i.Currency == h.Currency &&
+        var rows = await db.Set<PartnerInvoice>().AsNoTracking().ToListAsync(token);
+        var removed = rows.Select(i => i.InvoiceNumber).Where(voids.Contains).ToArray();
+        rows.RemoveAll(i => voids.Contains(i.InvoiceNumber));
+        // A number is one invoice whatever its spelling. An earlier version could store two; the newest one counts.
+        var stored = rows.ToLookup(i => i.InvoiceNumber, StringComparer.OrdinalIgnoreCase);
+        static bool Matches(InvoiceHeader h, PartnerInvoice i) => i.Currency == h.Currency &&
             (i.MatchedAmount == "subtotal" ? i.Subtotal : i.Total) == h.Total && i.InvoiceDate == h.Date;
-        var stale = list.Where(h => saved.TryGetValue(h.Number, out var prior) && prior.Complete &&
-            (h.Kind != InvoiceKind.Billable || !Ready(h))).Select(h => saved[h.Number].InvoiceNumber).ToArray();
+        PartnerInvoice? Copy(InvoiceHeader h) => stored[h.Number].MaxBy(i => i.ImportedAt);
+        bool Ready(InvoiceHeader h) => Copy(h) is { Complete: true } i && Matches(h, i);
+        var stale = list.SelectMany(h => stored[h.Number].Where(i => i.Complete &&
+            (h.Kind != InvoiceKind.Billable || !Matches(h, i)))).Select(i => i.InvoiceNumber).ToArray();
         // Keep the listed amount of stored lines that do not add up to it in step with the list. A difference
         // means something only for a bill with the same date and currency.
         var relisted = new List<PartnerInvoice>();
         var released = new List<string>();
         foreach (var header in list)
+        foreach (var prior in stored[header.Number])
         {
-            if (!saved.TryGetValue(header.Number, out var prior) || prior.ListedAmount == null && !stale.Contains(prior.InvoiceNumber))
-                continue;
+            // Only lines that are or were verified, and stored mismatches, are compared with the list.
+            if (prior.ListedAmount == null && prior.MatchedAmount == null) continue;
             var comparable = header.Kind == InvoiceKind.Billable && header.Date == prior.InvoiceDate &&
                 header.Currency == prior.Currency && !PartnerInvoice.Implausible(header.Total);
+            // Lines verified before are compared with either sum, like a new export.
             var adds = comparable && (header.Total == prior.Total || header.Total == prior.Subtotal);
             var listed = comparable && !adds ? header.Total : (decimal?)null;
             if (listed == prior.ListedAmount) continue;
             // The stored lines add up to the new amount. Read the invoice again now rather than tomorrow.
-            if (adds && prior.ListedAmount != null) released.Add(prior.InvoiceNumber);
+            if (adds) released.Add(prior.InvoiceNumber);
             prior.ListedAmount = listed;
             relisted.Add(prior);
         }
-        if (released.Count > 0)
-            state.FailedInvoices = state.FailedInvoices.Except(released.Select(Held), StringComparer.OrdinalIgnoreCase).ToArray();
         var eligible = list.Where(h => h.Kind == InvoiceKind.Billable && !voids.Contains(h.Number)).ToArray();
         state.CoveredMonths = list.GroupBy(Month).Where(g =>
         {
             var bills = g.Where(h => h.Kind == InvoiceKind.Billable && !voids.Contains(h.Number)).ToArray();
             return g.Key < month && bills.Length > 0 && !g.Any(h => h.Kind == InvoiceKind.Unknown) &&
-                bills.All(Ready) && saved.Values.Count(i => i.InvoiceDate >= g.Key && i.InvoiceDate < g.Key.AddMonths(1)) == bills.Length;
+                bills.All(Ready) && rows.Count(i => i.InvoiceDate >= g.Key && i.InvoiceDate < g.Key.AddMonths(1)) == bills.Length;
         }).Select(g => g.Key).ToArray();
-        var next = eligible.FirstOrDefault(x => !Ready(x) && !state.FailedInvoices.Contains(x.Number) &&
-            !state.FailedInvoices.Contains(Held(x.Number)));
+        string[] skip;
         // Persist the list independently of the export. A rejected credit must still invalidate its month.
         await using (var tx = await db.Database.BeginTransactionAsync(token))
         {
@@ -223,8 +225,9 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             await Check(db, state.Revision, token);
             if (stale.Length > 0)
             {
+                // The matched amount stays: it says that these lines were verified, and against which sum.
                 await db.Set<PartnerInvoice>().Where(i => stale.Contains(i.InvoiceNumber)).ExecuteUpdateAsync(set =>
-                    set.SetProperty(i => i.Complete, false).SetProperty(i => i.MatchedAmount, (string?)null), token);
+                    set.SetProperty(i => i.Complete, false), token);
                 await audit.WriteAsync(null, null, "billing.partner_invoice.invalidated", "partner_invoice", null,
                     "success", new { invoices = stale.Length }, token);
             }
@@ -241,8 +244,18 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
                     "success", new { invoices = removed.Length }, token);
             }
             await db.SaveChangesAsync(token);
+            // The daily reset can clear this list while Microsoft is asked. Change and use only what it holds now.
+            foreach (var number in released)
+                await db.Database.ExecuteSqlAsync($"""
+                    UPDATE partner_invoice_sync SET failed_invoices = array_remove(failed_invoices, {Held(number)})
+                    WHERE id = {state.Id}
+                    """, token);
+            skip = await db.Set<PartnerInvoiceSync>().AsNoTracking().Where(x => x.Id == state.Id)
+                .Select(x => x.FailedInvoices).SingleAsync(token);
             await tx.CommitAsync(token);
         }
+        bool Skipped(string number) => skip.Contains(number, StringComparer.OrdinalIgnoreCase);
+        var next = eligible.FirstOrDefault(x => !Ready(x) && !Skipped(x.Number) && !Skipped(Held(x.Number)));
         if (next == null)
         {
             state.RequestedAt = null;
@@ -252,12 +265,14 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             // visible while the list still lacks a verified import and no newer export has begun.
             var reason = state.Problem == null ? null : PartnerInvoiceFailure.Read(state.Problem).Reason;
             var failed = reason is not (null or "list" or "incomplete" or "unknown");
-            // A stored mismatch is not a failure of the import. It counts when its latest attempt failed.
-            var skipped = eligible.Any(h => !Ready(h) && (failed || state.FailedInvoices.Contains(h.Number) ||
-                !(saved.TryGetValue(h.Number, out var i) && i.ListedAmount != null)));
-            state.Problem = skipped && failed
+            // A stored mismatch is not a failure of the import: the last reason stays only while a failed invoice
+            // is still waiting. Another one without a verified copy is incomplete unless its row says why.
+            var broken = eligible.Any(h => !Ready(h) && Skipped(h.Number));
+            var unexplained = eligible.Any(h => !Ready(h) &&
+                (Copy(h) is not { } i || i.ListedAmount == null && i.MatchedAmount == null));
+            state.Problem = broken && failed
                 ? "incomplete:" + reason
-                : skipped || list.Any(h => h.Kind == InvoiceKind.Unknown) ? "incomplete" : null;
+                : broken || unexplained || list.Any(h => h.Kind == InvoiceKind.Unknown) ? "incomplete" : null;
             state.LastSuccessAt = now;
             await Save(state, "checked", token);
             return false;

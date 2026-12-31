@@ -85,6 +85,14 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         return line;
     }
 
+    /// <summary>
+    /// The stored copy of a number, whatever its spelling. An earlier version could store two spellings; the one
+    /// asked for comes first, then the newest.
+    /// </summary>
+    internal static Task<PartnerInvoice?> Stored(PlatformDbContext db, string number, CancellationToken token) =>
+        db.Set<PartnerInvoice>().AsNoTracking().Where(x => x.InvoiceNumber.ToLower() == number.ToLower())
+            .OrderByDescending(x => x.InvoiceNumber == number).ThenByDescending(x => x.ImportedAt).FirstOrDefaultAsync(token);
+
     internal async Task Publish(IEnumerable<Stream> parts, Guid partner, PartnerInvoiceSync state, CancellationToken token)
     {
         var invoice = new PartnerInvoice { InvoiceNumber = state.InvoiceNumber!, InvoiceDate = state.InvoiceDate!.Value,
@@ -129,56 +137,83 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         }
         await PartnerInvoiceJob.Lock(db, token);
         await PartnerInvoiceJob.Check(db, state.Revision, token);
+        // One number in another spelling is the same invoice. It keeps the spelling already stored.
+        var existing = await Stored(db, invoice.InvoiceNumber, token);
+        if (existing != null && existing.InvoiceNumber != invoice.InvoiceNumber)
+        {
+            invoice.InvoiceNumber = existing.InvoiceNumber;
+            await db.Database.ExecuteSqlAsync($"UPDATE invoice_batch SET invoice_number = {existing.InvoiceNumber}", token);
+        }
         var prior = db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == invoice.InvoiceNumber);
         invoice.MatchedAmount = state.ExpectedTotal == invoice.Total ? "total" :
             state.ExpectedTotal == invoice.Subtotal ? "subtotal" : null;
         if (invoice.LineCount == 0) throw Invalid("no-files");
         // Every part was read and every line is valid. Only the sums differ from the listed amount.
         var mismatch = state.ExpectedTotal.HasValue && invoice.MatchedAmount == null;
+        // Lines that were verified before the list changed stay until a replacement adds up.
+        var keep = false;
         if (mismatch)
         {
             var expected = state.ExpectedTotal!.Value;
             // Such a file is stored as unverified, but never over verified lines and never to change the date,
-            // currency or number of stored lines. Those imports stay refused.
-            if (PartnerInvoice.Implausible(expected) || await prior.AnyAsync(x => x.Complete || x.InvoiceDate != invoice.InvoiceDate ||
-                    x.Currency != invoice.Currency || x.LineCount > invoice.LineCount, token))
+            // currency or number of stored lines. Lines that no mismatch stored may have been verified by an
+            // earlier version, so only lines with the same sums take their place. Those imports stay refused.
+            if (PartnerInvoice.Implausible(expected) || existing != null && (existing.Complete || existing.InvoiceDate != invoice.InvoiceDate ||
+                    existing.Currency != invoice.Currency || existing.LineCount > invoice.LineCount ||
+                    existing.MatchedAmount == null && existing.ListedAmount == null &&
+                        (existing.Subtotal, existing.Tax, existing.Total) != (invoice.Subtotal, invoice.Tax, invoice.Total)))
             {
                 // Compare both candidates. A header beyond any possible sum can overflow decimal subtraction.
                 var gap = PartnerInvoice.Implausible(expected) ? 2m : Math.Min(Math.Abs(expected - invoice.Total), Math.Abs(expected - invoice.Subtotal));
                 var size = gap <= .05m ? "small" : gap <= 1m ? "medium" : "large";
                 throw Invalid("invoice-total." + size + (invoice.LineCount == 1 ? ".one" : ".several"));
             }
+            keep = existing?.MatchedAmount != null;
             invoice.Complete = false;
             invoice.ListedAmount = expected;
         }
         if (invoice.InvoiceDate < Regions.Month.AddMonths(-23)) throw Invalid("invoice-old");
         // Microsoft may correct the date, currency or lines. Only a file that adds up to the listed amount may do that,
-        // and only after the list has shown the change and marked the stored copy unverified.
-        if (!mismatch && await prior.AnyAsync(x => x.Complete && !invoice.Complete || (x.Complete || !invoice.Complete) &&
-                (x.InvoiceDate != invoice.InvoiceDate || x.Currency != invoice.Currency || x.LineCount > invoice.LineCount), token))
+        // and only after the list has shown the change and marked the stored existing unverified.
+        if (!mismatch && existing != null && (existing.Complete && !invoice.Complete || !invoice.Complete && existing.MatchedAmount != null ||
+                (existing.Complete || !invoice.Complete) && (existing.InvoiceDate != invoice.InvoiceDate ||
+                    existing.Currency != invoice.Currency || existing.LineCount > invoice.LineCount)))
             throw Invalid("replacement");
-        await prior.ExecuteDeleteAsync(token);
-        db.Add(invoice);
-        await db.SaveChangesAsync(token);
-        await db.Database.ExecuteSqlRawAsync("INSERT INTO partner_invoice_lines SELECT * FROM invoice_batch", token);
+        if (keep)
+        {
+            var listed = invoice.ListedAmount == existing!.Subtotal || invoice.ListedAmount == existing.Total ? null : invoice.ListedAmount;
+            await prior.ExecuteUpdateAsync(set => set.SetProperty(x => x.ListedAmount, listed), token);
+        }
+        else
+        {
+            await prior.ExecuteDeleteAsync(token);
+            db.Add(invoice);
+            await db.SaveChangesAsync(token);
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO partner_invoice_lines SELECT * FROM invoice_batch", token);
+        }
         // A manual retry can verify a previously failed invoice before the daily reset.
-        // Remove only this number in the database: the daily reset can run during a download, and a list read
-        // before it would bring other failures back. Never restore comparison for an unverified import.
+        // Change only this number, in the database: the daily reset can run during a download, and a list read
+        // before it would bring other entries back. Never restore comparison for an unverified import.
         var held = PartnerInvoiceJob.Held(invoice.InvoiceNumber);
-        if (invoice.Complete)
+        if (invoice.Complete || mismatch)
+        {
             await db.Database.ExecuteSqlAsync($"""
-                UPDATE partner_invoice_sync SET failed_invoices = array_remove(array_remove(failed_invoices, {invoice.InvoiceNumber}), {held})
+                UPDATE partner_invoice_sync SET failed_invoices = ARRAY(
+                    SELECT n FROM unnest(failed_invoices) WITH ORDINALITY AS f(n, i)
+                    WHERE lower(n) NOT IN (lower({invoice.InvoiceNumber}), lower({held})) ORDER BY i)
                 WHERE id = {state.Id}
                 """, token);
-        // A mismatch is tried again after the daily reset or Check now, as a refused one was. Its mark differs
-        // from a failure, so a later failed attempt for the same invoice stays visible.
-        else if (mismatch)
-            await db.Database.ExecuteSqlAsync($"""
-                UPDATE partner_invoice_sync
-                SET failed_invoices = array_append(array_remove(array_remove(failed_invoices, {invoice.InvoiceNumber}), {held}), {held})
-                WHERE id = {state.Id}
-                """, token);
-        state.CoveredMonths = state.CoveredMonths.Where(m => m != invoice.InvoiceDate.AddDays(1 - invoice.InvoiceDate.Day)).ToArray();
+            // A mismatch is tried again after the daily reset or Check now, as a refused one was. Its mark differs
+            // from a failure, so a later failed attempt for the same invoice stays visible.
+            if (mismatch)
+                await db.Database.ExecuteSqlAsync($"""
+                    UPDATE partner_invoice_sync SET failed_invoices = array_append(failed_invoices, {held}) WHERE id = {state.Id}
+                    """, token);
+        }
+        var month = invoice.InvoiceDate.AddDays(1 - invoice.InvoiceDate.Day);
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE partner_invoice_sync SET covered_months = array_remove(covered_months, {month}) WHERE id = {state.Id}
+            """, token);
         var now = DateTimeOffset.UtcNow;
         // "Last successful import" never moves for an invoice that could not be verified.
         if (!mismatch) state.LastSuccessAt = now;
@@ -186,7 +221,7 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         PartnerInvoiceJob.Reset(state);
         await audit.WriteAsync(null, null, mismatch ? "billing.partner_invoice.unverified" : "billing.partner_invoice.imported",
             "partner_invoice", null, "success", new { invoice.LineCount, invoice.Complete,
-                outcome = mismatch ? "amountMismatch" : invoice.Complete ? "verified" : "notListed" }, token);
+                outcome = keep ? "verifiedLinesKept" : mismatch ? "amountMismatch" : invoice.Complete ? "verified" : "notListed" }, token);
         await tx.CommitAsync(token);
     }
 }

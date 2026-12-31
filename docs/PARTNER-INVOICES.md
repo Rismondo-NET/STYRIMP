@@ -60,7 +60,7 @@ and a state. Invoices in different currencies are never added up.
 | State | Meaning |
 | --- | --- |
 | Checked against Microsoft's list | The lines add up exactly to the total (or the subtotal) that Microsoft's list shows for this invoice, with the same date and currency. |
-| Not verified | The lines are shown as imported, but they were not matched to a listed amount. The comparison cannot rely on them. |
+| Not verified | The lines are shown as imported, but they do not match a listed amount now. The comparison cannot rely on them. |
 
 ### When the lines do not add up
 
@@ -86,6 +86,13 @@ An unverified invoice is left out of verified totals, the comparison with seats 
 **Billed cost**, **Unusual costs** and the covered months, and the count under
 **End service**. An older STYRIMP version that reads the same database also shows it as
 **Not verified**.
+
+Lines that were verified once are never replaced by lines that do not add up. If Microsoft
+changes the listed amount, date or currency of such an invoice, it shows as **Not verified**
+and keeps its verified lines until a newer export adds up. The page shows the verified sum of
+the lines and, when the date and currency still match, the new listed amount and the
+difference. **Import one invoice** is refused while there is no new amount to compare with.
+Choose **Check now** instead.
 
 A difference is not stored when the file would replace a verified import or would remove
 stored lines, or change their date or currency. Such an import stops with **Listed amount**
@@ -113,8 +120,8 @@ spreadsheet formulas.
 
 ## Comparison
 
-If Microsoft changes the listed date, currency or amount, the previous import stays
-**Not verified** until a replacement is checked successfully. A new amount with the same date
+If Microsoft changes the listed date, currency or amount, the previous import becomes
+**Not verified** and its lines stay until a replacement is checked successfully. A new amount with the same date
 and currency shows as a [difference](#when-the-lines-do-not-add-up). A failed retry leaves
 the previous lines available for inspection. An invoice that later disappears from the list keeps
 its last result, because Microsoft's list may be incomplete.
@@ -249,7 +256,7 @@ of skipped invoices. Earlier failures are recorded in **Activity**.
 | Import failed: check the integration app and billing permission | Recheck the app ID, the Application permission and the tenant consent in [Azure costs](AZURE-COSTS.md#entra-administrator), and the current secret. Then choose **Check now**. |
 | Import failed without details | An older installation may have saved only a general failure. Check the next import for a more specific reason. |
 | Microsoft asked STYRIMP to wait | Wait until the shown time. **Check now** and **Import one invoice** are available afterwards. |
-| An invoice is Not verified | It was imported by number or does not match the listed total. A shown [difference](#when-the-lines-do-not-add-up) is checked again automatically. Compare it with Partner Center. |
+| An invoice is Not verified | It was imported by number, does not match the listed total, or Microsoft's list changed after it was verified. A shown [difference](#when-the-lines-do-not-add-up) is checked again automatically. Compare it with Partner Center. |
 | Billed cost says No data for a month | Import the invoice of that month, or wait for the daily import, and wait until it is checked against Microsoft's list. |
 | No unusual costs report | Import four consecutive finished months and wait for a successful check. |
 | **Check now** is refused | Turn the import on, enable background jobs and wait for a running export or the one-minute pause. |

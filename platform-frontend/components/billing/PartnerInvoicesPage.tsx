@@ -10,7 +10,7 @@ import UnusualCosts from "./UnusualCosts"
 import { count, date, money } from "@/lib/billing"
 import type { BilledHistory } from "@/lib/billed-history"
 import {
-  apiFilters, changeRows, checkRows, compareAdvice, comparisonCounts, csvPath, exact, exactSigned, invoiceHref, invoiceState, mismatchOf, monthLabel, nameIndex, tabHref,
+  apiFilters, changeRows, checkRows, compareAdvice, comparisonCounts, csvPath, exact, exactSigned, invoiceHref, invoiceState, keptNote, mismatchOf, monthLabel, nameIndex, tabHref,
   type Invoice, type InvoiceLine, type InvoicePage, type InvoiceSync, type LineFilters, type Reconciliation, type UnusualReport,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -56,7 +56,10 @@ function Invoices({ props, kept }: { props: PartnerInvoiceView & { view: "invoic
     <a className="summary-link" href={tabHref(kept)}>All Microsoft invoices</a>
     <Heading number={number} invoice={invoice} csv={csv} />
     {!page.data ? failed("This invoice") : <>
-      {mismatch ? <p className="notice-banner notice-banner-info">Not verified. Microsoft lists {exact(mismatch.listedAmount, invoice!.currency)}. {mismatch.sumLabel}: {exact(mismatch.lineSum, invoice!.currency)}. Difference: {exactSigned(mismatch.difference, invoice!.currency)}. {compareAdvice}</p>
+      {mismatch ? <p className="notice-banner notice-banner-info">Not verified. {mismatch.wasVerified && keptNote + " "}
+        {mismatch.listedAmount != null && `Microsoft ${mismatch.wasVerified ? "now " : ""}lists ${exact(mismatch.listedAmount, invoice!.currency)}. `}
+        {mismatch.sumLabel}: {exact(mismatch.lineSum, invoice!.currency)}.{" "}
+        {mismatch.difference != null && `Difference: ${exactSigned(mismatch.difference, invoice!.currency)}. `}{compareAdvice}</p>
         : !invoice!.complete && <p className="notice-banner notice-banner-info">This invoice has not been matched to Microsoft&apos;s list yet. Its lines are shown as imported, and the comparison cannot rely on them.</p>}
       <nav className="autopilot-workspace-tabs link-tabs" aria-label="Invoice">
         {tab("Lines", invoiceHref(number, "lines", {}, kept), part === "lines")}

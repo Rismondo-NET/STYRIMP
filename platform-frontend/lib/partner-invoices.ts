@@ -10,18 +10,21 @@ export type InvoiceSync = {
   enabled: boolean; revision: number; state: SyncState; problem: string | null; message: string | null
   stage?: string | null; reason?: string | null; nextStep?: string | null; diagnostic?: string | null
   lastAttemptAt: string | null; lastSuccessAt: string | null; nextAttemptAt: string | null; pollAt: string | null; invoiceNumber: string | null
-  /** Stored invoices whose lines do not add up to the listed amount. */
+  /** Stored invoices that no longer or never matched the listed amount. */
   mismatches?: Mismatch[]
 }
+/** Amounts of a comparison are exact decimal text. A number would lose digits and could turn a difference into zero. */
 export type Mismatch = {
-  invoiceNumber: string; currency: string; invoiceDate: string; listedAmount: number; lineSum: number
-  comparedSum: "total" | "subtotal"; difference: number
+  invoiceNumber: string; currency: string; invoiceDate: string; listedAmount: string | null; lineSum: string
+  comparedSum: "total" | "subtotal"; difference: string | null
+  /** The lines were verified before Microsoft's list changed, and are kept. */
+  wasVerified: boolean
 }
 export type Invoice = {
   invoiceNumber: string; currency: string; invoiceDate: string; lineCount: number
   subtotal: number; tax: number; total: number; importedAt: string; complete: boolean; matchedAmount: "total" | "subtotal" | null
-  /** Set only when the lines do not add up to the amount in Microsoft's list. */
-  listedAmount?: number | null; lineSum?: number | null; comparedSum?: "total" | "subtotal" | null; difference?: number | null
+  /** Set only when the invoice is not verified because of the amount in Microsoft's list. */
+  wasVerified?: boolean; listedAmount?: string | null; lineSum?: string | null; comparedSum?: "total" | "subtotal" | null; difference?: string | null
 }
 export type InvoiceLine = {
   invoiceNumber: string; lineNumber: number; tenantId: string; customerId: string | null; subscriptionId: string
@@ -85,14 +88,28 @@ export const unverified = "Not verified"
 export const syncLabel = ({ state, mismatches }: Pick<InvoiceSync, "state" | "mismatches">) =>
   mismatches?.length && (state === "ok" || state === "never") ? unverified : syncLabels[state]
 export const invoiceState = (invoice: Pick<Invoice, "complete">) => invoice.complete ? verified : unverified
-/** The amounts of an invoice whose lines do not add up to the listed amount, otherwise null. */
-export const mismatchOf = ({ complete, listedAmount, lineSum, comparedSum, difference }: Invoice) =>
-  complete || listedAmount == null || lineSum == null || difference == null ? null
-    : { listedAmount, lineSum, difference, sumLabel: comparedSum === "subtotal" ? "Sum of the lines before tax" : "Sum of the lines with tax" }
-/** A mismatch amount with every decimal place, so a tiny difference never reads as zero. */
-export const exact = (value: number, currency: string) =>
-  value.toLocaleString("de-AT", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 12 })
-export const exactSigned = (value: number, currency: string) => (value > 0 ? "+" : "") + exact(value, currency)
+/** What an invoice that is not verified says about the amount in Microsoft's list, otherwise null. */
+export const mismatchOf = ({ complete, wasVerified = false, listedAmount = null, lineSum, comparedSum, difference = null }: Invoice) => {
+  if (complete || lineSum == null || !wasVerified && (listedAmount == null || difference == null)) return null
+  const sum = comparedSum === "subtotal" ? "before tax" : "with tax"
+  return { wasVerified, listedAmount, lineSum, difference, sumLabel: wasVerified ? `Verified sum of the lines ${sum}` : `Sum of the lines ${sum}` }
+}
+/** An amount with every decimal place, so a tiny difference never reads as zero. */
+export function exact(value: string, currency: string) {
+  const [whole, fraction = ""] = value.replace("-", "").split(".")
+  const format = new Intl.NumberFormat("de-AT", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const grouped = format.formatToParts(BigInt(whole)).filter(part => part.type === "integer" || part.type === "group")
+    .map(part => part.value).join("")
+  return format.formatToParts(value.startsWith("-") ? -1 : 1).map(part =>
+    part.type === "integer" ? grouped : part.type === "fraction" ? fraction.padEnd(2, "0") : part.value).join("")
+}
+export const exactSigned = (value: string, currency: string) =>
+  (value.startsWith("-") || !/[1-9]/.test(value) ? "" : "+") + exact(value, currency)
+export const keptNote = "Microsoft's list changed after these lines were verified. STYRIMP keeps them until a newer export adds up, and none has so far."
+/** The line of one invoice in the notice above the list. */
+export const mismatchNote = ({ wasVerified, difference, currency }: Pick<Mismatch, "wasVerified" | "difference" | "currency">) =>
+  unverified.toLowerCase() + (difference == null ? "" : `, difference ${exactSigned(difference, currency)}`) + "." +
+    (wasVerified ? " Microsoft's list changed after its lines were verified. The verified lines are kept." : "")
 export const compareAdvice = "Compare it with Partner Center. STYRIMP checks it again automatically while the daily import is on."
 export const noSubscription = "No subscription ID"
 export const unknownCustomer = "Unknown customer"

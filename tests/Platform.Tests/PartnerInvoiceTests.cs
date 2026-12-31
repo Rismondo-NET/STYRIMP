@@ -417,7 +417,9 @@ public sealed partial class PartnerInvoiceTests(DatabaseFactory host) : IClassFi
             Assert.Empty(state.FailedInvoices);
             var prior = await db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == "G000024131", Token);
             Assert.False(prior.Complete);
-            Assert.Null(prior.MatchedAmount);
+            // Verified before the list changed: the lines and what they were verified against stay.
+            Assert.True(prior.WasVerified);
+            Assert.Equal(("total", -50m, "-5"), (prior.MatchedAmount, prior.ListedAmount, prior.Difference));
             Assert.Equal(-45m, prior.Total);
             Assert.DoesNotContain(day, state.CoveredMonths);
             var report = JsonSerializer.SerializeToElement(await new PartnerInvoiceReport(db).Unusual(day, Token));

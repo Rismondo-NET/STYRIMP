@@ -2120,8 +2120,8 @@ The console maps the destination to a local page. Values are `general`, `custome
   aggregate fields are null when unavailable or inapplicable.
 
 Microsoft invoices whose lines do not add up to the listed amount give the status
-`Not verified` (or keep `Needs attention` beside a failure) and name up to three
-differences with their currency. No account, tenant, receiver, deployment or invoice
+`Not verified` (or keep `Needs attention` beside a failure), with their number and up to three
+differences with their currency. An invoice without a difference is counted only. No account, tenant, receiver, deployment or invoice
 identifiers, provider messages, addresses, other invoice amounts or usage costs are included. See [Connection status](INSTALL.md#connection-status)
 for the freshness rules and follow-up checks.
 
@@ -3027,9 +3027,10 @@ Before contacting Microsoft the worker saves a five-minute recovery deadline in
 - Sync returns boolean `enabled`, integer `revision`, timestamps `lastAttemptAt?`,
   `lastSuccessAt?`, `nextAttemptAt?`, `pollAt?` (provider wait), and strings
   `invoiceNumber?`, `state` (off, never, waiting, running, ok, failed),
-  `problem?` and `message?`. `mismatches` lists the stored invoices whose lines do
-  not add up to the listed amount, newest issue date first, each
-  `{invoiceNumber, currency, invoiceDate, listedAmount, lineSum, comparedSum, difference}`.
+  `problem?` and `message?`. `mismatches` lists the stored invoices that are not
+  verified because of the listed amount, newest issue date first, each
+  `{invoiceNumber, currency, invoiceDate, listedAmount?, lineSum, comparedSum,
+  difference?, wasVerified}`. The amounts are exact decimal strings, as below.
   A mismatch is not a failure: `state` and `problem` report the import alone, and
   `lastSuccessAt` does not move when such an invoice is imported. A problem remains a short code. On failure,
   `invoiceNumber` is null even when the worker keeps an operation for retry.
@@ -3050,27 +3051,40 @@ Before contacting Microsoft the worker saves a five-minute recovery deadline in
   `importedAt`, boolean `complete` (verified against the list) and string
   `matchedAmount?` (total, subtotal or null when unverified). Total takes
   precedence if both sums match. Each amendment has its own invoice number.
-  `listedAmount?`, `lineSum?`, `comparedSum?` and `difference?` are set only when
-  the lines do not add up to the listed amount. `comparedSum` names the sum closer
-  to it, `total` (also on a tie) or `subtotal`, `lineSum` is that sum and
-  `difference` is `listedAmount` minus `lineSum`, exact and in `currency`.
+  Boolean `wasVerified` means that the invoice is not verified now but its lines
+  were verified before the list changed. These lines are kept.
+  `listedAmount?`, `lineSum?`, `comparedSum?` and `difference?` are null for a
+  verified invoice. The amounts are decimal strings with every digit, for example
+  `"-0.01"`, so that no client rounds a difference to zero. Without `wasVerified`,
+  `comparedSum` names the sum closer to the listed amount, `total` (also on a tie)
+  or `subtotal`. With it, `comparedSum` names the sum that was verified. `lineSum`
+  is that sum and `difference` is `listedAmount` minus `lineSum`, exact and in
+  `currency`. After a verified invoice changed its date or currency, or when the
+  kept lines add up to the new amount, `listedAmount` and `difference` are null.
 - The verification of an invoice is stored as three values. Only `complete` makes
   an invoice count in history, comparison, change report, covered months and end of
   service. A version that does not know `listedAmount` reads `complete` and
-  `matchedAmount` only and therefore never takes a mismatch for verified.
+  `matchedAmount` only and counts an invoice only when `complete` is true, so it
+  never takes a row that is not verified for a verified one.
 
   | `complete` | `matchedAmount` | `listedAmount` | Meaning |
   | --- | --- | --- | --- |
   | true | total or subtotal | null | Verified |
-  | false | null | null | Not verified, nothing to compare: imported by number without a listed amount, or the listed date or currency changed |
+  | false | null | null | Not verified, nothing to compare: imported by number without a listed amount, or the listed date or currency changed for lines that never added up |
   | false | null | amount | Not verified: the lines do not add up to the listed amount |
+  | false | total or subtotal | null or amount | Not verified, verified before: the list changed since, and the verified lines are kept |
   | true | any | amount | Never written |
 
 - A mismatch is stored only when every file and line was read and no verified or
   longer import, and no other date or currency, would be replaced. Otherwise the
-  import fails with `invoice-total.<size>.<lines>`. Each stored mismatch is audited as
+  import fails with `invoice-total.<size>.<lines>`. Lines that were verified before
+  are never replaced by a mismatch: only the listed amount is updated. Lines that are
+  not verified and have neither mark are replaced by a mismatch only if their sums
+  are the same. The import compares invoice numbers without regard to case, and the stored
+  spelling is kept. A request for a specific invoice that was verified before and has
+  no listed amount answers 409. A check of the list reads it again. Each stored mismatch is audited as
   `billing.partner_invoice.unverified` with line count, `Complete` false and outcome
-  `amountMismatch`. Other imports are `billing.partner_invoice.imported` with outcome
+  `amountMismatch`, or `verifiedLinesKept` when the verified lines stayed. Other imports are `billing.partner_invoice.imported` with outcome
   `verified` or `notListed`. A changed listed amount of stored lines is audited as
   `billing.partner_invoice.relisted` with the number of invoices.
 - Line returns `invoiceNumber`, integer `lineNumber`, `tenantId`, `customerId?`,

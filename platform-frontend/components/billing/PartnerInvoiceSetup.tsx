@@ -8,7 +8,7 @@ import Modal from "@/components/ui/modal"
 import { useServerNow } from "@/lib/server-clock"
 import { useBusy } from "@/lib/busy"
 import { date } from "@/lib/billing"
-import { exactSigned, importRequest, invoiceHref, invoices, syncLabel, unverified, type InvoiceSync } from "@/lib/partner-invoices"
+import { mismatchNote, importRequest, invoiceHref, invoices, syncLabel, type InvoiceSync } from "@/lib/partner-invoices"
 import { sourceLink } from "@/lib/source"
 import costs from "../azure/Costs.module.css"
 import styles from "./PartnerInvoices.module.css"
@@ -135,7 +135,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices, kep
     {mismatches.length > 0 && <div role="status" className="notice-banner notice-banner-info">
       <div className={styles.failure}>
         {mismatches.slice(0, 3).map(item => <p key={item.invoiceNumber}>
-          <a className="summary-link" href={invoiceHref(item.invoiceNumber, "lines", {}, kept)}>Invoice {item.invoiceNumber}</a>: {unverified.toLowerCase()}, difference {exactSigned(item.difference, item.currency)}.</p>)}
+          <a className="summary-link" href={invoiceHref(item.invoiceNumber, "lines", {}, kept)}>Invoice {item.invoiceNumber}</a>: {mismatchNote(item)}</p>)}
         {mismatches.length > 3 && <p>{mismatches.length - 3} more in the list below are not verified either.</p>}
         <p>Compare {mismatches.length === 1 ? "it" : "them"} with Partner Center. {status.enabled
           ? "STYRIMP checks again automatically." : "Turn on the import so STYRIMP can check again."}</p>

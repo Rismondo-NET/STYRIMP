@@ -11,8 +11,8 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
     internal async Task<object> Reconcile(PartnerInvoice invoice, CancellationToken token)
     {
         var state = await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token);
-        var verified = invoice.Complete && !state.FailedInvoices.Contains(invoice.InvoiceNumber) &&
-            (state.InvoiceNumber != invoice.InvoiceNumber || state.ExpectedTotal == (invoice.MatchedAmount == "subtotal" ? invoice.Subtotal : invoice.Total) &&
+        var verified = invoice.Complete && !state.FailedInvoices.Contains(invoice.InvoiceNumber, StringComparer.OrdinalIgnoreCase) &&
+            (!string.Equals(state.InvoiceNumber, invoice.InvoiceNumber, StringComparison.OrdinalIgnoreCase) || state.ExpectedTotal == (invoice.MatchedAmount == "subtotal" ? invoice.Subtotal : invoice.Total) &&
                 state.InvoiceDate == invoice.InvoiceDate && state.Currency == invoice.Currency);
         var source = db.Set<PartnerInvoiceLine>().AsNoTracking().Where(x => x.InvoiceNumber == invoice.InvoiceNumber);
         // Keep only one detailed row per group. Large usage exports often contain thousands of lines per plan.

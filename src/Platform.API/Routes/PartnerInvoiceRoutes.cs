@@ -66,9 +66,12 @@ public static class PartnerInvoiceRoutes
                     throw new BillingError("Enter the invoice number and issue date within the last 24 months.");
                 if (state.ExcludedNumbers.Contains(input.InvoiceNumber, StringComparer.OrdinalIgnoreCase))
                     throw new BillingError("Choose a supported invoice or amendment from Partner Center.");
-                var prior = await db.Set<PartnerInvoice>().SingleOrDefaultAsync(i => i.InvoiceNumber == input.InvoiceNumber, token);
+                var prior = await PartnerInvoiceImport.Stored(db, input.InvoiceNumber, token);
                 if (prior != null && prior.InvoiceDate != day) throw new BillingError("Check the original invoice date.");
-                state.InvoiceNumber = input.InvoiceNumber;
+                // Without an amount to compare with, an import could only replace lines that were verified.
+                if (prior is { WasVerified: true, ListedAmount: null })
+                    throw new BillingError("These lines were verified before and Microsoft's list has changed since. Choose Check now to read the invoice again.", 409);
+                state.InvoiceNumber = prior?.InvoiceNumber ?? input.InvoiceNumber;
                 state.InvoiceDate = day;
                 state.Currency = prior?.Currency;
                 // A stored mismatch is compared with its listed amount again.
@@ -169,7 +172,8 @@ public static class PartnerInvoiceRoutes
 
     private static async Task<object> Status(PlatformDbContext db, PartnerInvoiceSync s, CancellationToken token)
     {
-        var mismatches = await db.Set<PartnerInvoice>().AsNoTracking().Where(i => i.ListedAmount != null && !i.Complete)
+        var mismatches = await db.Set<PartnerInvoice>().AsNoTracking()
+            .Where(i => !i.Complete && (i.ListedAmount != null || i.MatchedAmount != null))
             .OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token);
         var failure = s.Problem == null ? null : PartnerInvoiceFailure.Read(s.Problem);
         return new
@@ -180,8 +184,8 @@ public static class PartnerInvoiceRoutes
                 s.RequestedAt != null || s.PollAt > DateTimeOffset.UtcNow ? "waiting" : s.LastSuccessAt == null ? "never" : "ok",
             problem = failure?.Problem, message = failure?.Message, stage = failure?.Stage, reason = failure?.Reason,
             nextStep = failure?.NextStep, diagnostic = failure?.Diagnostic,
-            mismatches = mismatches.Select(i => new { i.InvoiceNumber, i.Currency, i.InvoiceDate, i.ListedAmount,
-                i.LineSum, i.ComparedSum, i.Difference })
+            mismatches = mismatches.Select(i => new { i.InvoiceNumber, i.Currency, i.InvoiceDate, ListedAmount = i.ListedText,
+                i.LineSum, i.ComparedSum, i.Difference, i.WasVerified })
         };
     }
 

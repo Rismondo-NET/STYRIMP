@@ -240,8 +240,8 @@ public sealed partial class PartnerInvoiceTests
         await host.UseDatabaseAsync(async db =>
         {
             // The status also names stored mismatches of other tests. This test reads only its own failure.
-            await db.Set<PartnerInvoice>().Where(x => x.ListedAmount != null)
-                .ExecuteUpdateAsync(set => set.SetProperty(x => x.ListedAmount, (decimal?)null), Token);
+            await db.Set<PartnerInvoice>().Where(x => !x.Complete).ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.ListedAmount, (decimal?)null).SetProperty(x => x.MatchedAmount, (string?)null), Token);
             var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             sync.Enabled = true;
             sync.FailedInvoices = [];

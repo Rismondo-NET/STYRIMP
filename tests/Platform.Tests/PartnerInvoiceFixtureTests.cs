@@ -87,10 +87,10 @@ public sealed partial class PartnerInvoiceTests
     });
 
     private Task AssertStored(string number, DateOnly day, string currency, Customer customer, Charge[] lines,
-        string reason, string? matched = "total") => host.UseDatabaseAsync(async db =>
+        string reason, string? matched = "total", bool listChanged = false) => host.UseDatabaseAsync(async db =>
     {
         var invoice = await db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == number, Token);
-        Assert.Equal((day, currency, lines.Length, matched != null, matched),
+        Assert.Equal((day, currency, lines.Length, matched != null && !listChanged, matched),
             (invoice.InvoiceDate, invoice.Currency, invoice.LineCount, invoice.Complete, invoice.MatchedAmount));
         var subtotal = lines.Sum(x => x.Subtotal);
         var tax = lines.Sum(x => x.Tax);
@@ -414,10 +414,10 @@ public sealed partial class PartnerInvoiceTests
         using var correction = ExportFiles(number, 1, _ => new ByteArrayContent(Zip(Line(number, customer.TenantId, "USD",
             credit with { Subtotal = amount, Total = amount }))));
         await Tick(correction, updated);
-        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", null);
+        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", listChanged: true);
         await Tick(correction, updated);
         Assert.Equal("invalid:invoice-total.medium.one", (await ImportState()).Problem);
-        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", null);
+        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", listChanged: true);
 
         amount = -5m;
         await ConfigureImport(true);
@@ -581,7 +581,7 @@ public sealed partial class PartnerInvoiceTests
         Assert.Equal("~" + number, Assert.Single(state.FailedInvoices));
         var stored = await host.UseDatabaseAsync(db => db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == number, Token));
         Assert.False(stored.Complete);
-        Assert.Equal(2m, stored.Difference);
+        Assert.Equal("2", stored.Difference);
         await Tick(fake, adapter);
         Assert.Null((await ImportState()).Problem);
         await ConfigureImport(true);

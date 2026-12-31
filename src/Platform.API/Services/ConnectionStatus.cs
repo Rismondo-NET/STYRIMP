@@ -242,14 +242,17 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         else reading = Sync(s.Enabled, s.Failed, s.Waiting, s.LastSuccessAt);
         if (!s.Enabled) return reading;
 
-        // Stored invoices whose lines do not add up to the listed amount are neither a failure nor a success.
-        var mismatches = await db.Set<PartnerInvoice>().AsNoTracking().Where(i => i.ListedAmount != null && !i.Complete)
+        // Stored invoices that no longer or never matched the listed amount are neither a failure nor a success.
+        var mismatches = await db.Set<PartnerInvoice>().AsNoTracking()
+            .Where(i => !i.Complete && (i.ListedAmount != null || i.MatchedAmount != null))
             .OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token);
         if (mismatches.Count == 0) return reading;
         // Only the differences leave this report, no invoice numbers. Each keeps its currency and none are added up.
-        var differences = string.Join("; ", mismatches.Take(3).Select(i => $"{Exact(i.Difference!.Value)} {i.Currency}"));
-        var text = mismatches.Count == 1 ? $"1 invoice is not verified. Difference: {differences}."
-            : $"{mismatches.Count} invoices are not verified. Differences: {differences}{(mismatches.Count > 3 ? " and more" : "")}.";
+        var known = mismatches.Where(i => i.Difference != null).ToList();
+        var differences = string.Join("; ", known.Take(3).Select(i => $"{German(i.Difference!)} {i.Currency}"));
+        var text = mismatches.Count == 1 ? "1 invoice is not verified." : $"{mismatches.Count} invoices are not verified.";
+        if (known.Count > 0)
+            text += $" {(known.Count == 1 ? "Difference" : "Differences")}: {differences}{(known.Count > 3 ? " and more" : "")}.";
         var next = "Open Microsoft invoices and compare with Partner Center. " + (FirstCustomerSync.JobsEnabled(config)
             ? "STYRIMP checks it again automatically." : "Turn on background jobs in General so STYRIMP can check it again.");
         // A real failure or an overdue sync keeps its own state and next step.
@@ -258,9 +261,14 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
             : new(Unknown, text + (s.Waiting ? " A sync is still pending." : ""), next, reading.LastSuccessAt);
     }
 
-    // Every decimal place of the difference, in the German notation of the console.
-    private static string Exact(decimal value) =>
-        value.ToString("#,##0.00##########################", System.Globalization.CultureInfo.GetCultureInfo("de-AT"));
+    // Every digit of an exact amount, in the German notation of the console.
+    private static string German(string exact)
+    {
+        var culture = System.Globalization.CultureInfo.GetCultureInfo("de-AT");
+        var parts = exact.TrimStart('-').Split('.');
+        return (exact.StartsWith('-') ? "-" : "") + decimal.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture).ToString("#,##0", culture) +
+            culture.NumberFormat.NumberDecimalSeparator + (parts.Length > 1 ? parts[1] : "").PadRight(2, '0');
+    }
 
     private async Task<Reading> Accounting()
     {

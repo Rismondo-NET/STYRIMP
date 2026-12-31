@@ -6,7 +6,7 @@ import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import { Badge } from "@/components/ui/badge"
 import { count, date, money, request } from "@/lib/billing"
 import {
-  compareAdvice, comparisonBadges, comparisonCounts, comparisonLabels, csvPath, exact, exactSigned, invoiceHref, invoiceState, mismatchOf, unverified, verified,
+  compareAdvice, comparisonBadges, comparisonCounts, comparisonLabels, csvPath, exact, exactSigned, invoiceHref, invoiceState, keptNote, mismatchOf, unverified, verified,
   type Comparison, type Invoice, type Reconciliation,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -42,17 +42,18 @@ function State({ row }: { row: Row }) {
   const mismatch = mismatchOf(row)
   return <span className={styles.state}>
     <Badge variant={row.complete ? "success" : "neutral"}>{invoiceState(row)}</Badge>
-    {mismatch && <small className={styles.muted}>Difference {exactSigned(mismatch.difference, row.currency)}</small>}
+    {mismatch?.difference != null && <small className={styles.muted}>Difference {exactSigned(mismatch.difference, row.currency)}</small>}
   </span>
 }
 
 function Verification({ row }: { row: Row }) {
   const mismatch = mismatchOf(row)
   if (mismatch) return <>
-    <div><span>Listed amount</span>{exact(mismatch.listedAmount, row.currency)}</div>
+    {mismatch.listedAmount != null && <div><span>{mismatch.wasVerified ? "New listed amount" : "Listed amount"}</span>{exact(mismatch.listedAmount, row.currency)}</div>}
     <div><span>{mismatch.sumLabel}</span>{exact(mismatch.lineSum, row.currency)}</div>
-    <div><span>Difference</span>{exactSigned(mismatch.difference, row.currency)}</div>
-    <p>The lines do not add up to the amount in Microsoft&apos;s list. The difference is the listed amount minus the lines. {compareAdvice}</p>
+    {mismatch.difference != null && <div><span>Difference</span>{exactSigned(mismatch.difference, row.currency)}</div>}
+    <p>{mismatch.wasVerified ? keptNote : "The lines do not add up to the amount in Microsoft's list."}
+      {mismatch.difference != null && " The difference is the listed amount minus the lines."} {compareAdvice}</p>
   </>
   return <p>{row.complete
     ? `The lines add up to the ${row.matchedAmount === "subtotal" ? "subtotal" : "total"} that Microsoft's list shows for this invoice.`
