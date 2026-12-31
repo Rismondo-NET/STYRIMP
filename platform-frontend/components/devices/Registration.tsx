@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react"
 import { CheckCircle2, ChevronDown, Expand, Minimize2, Plus, ScanLine, Undo2, Upload } from "lucide-react"
 import Modal from "@/components/ui/modal"
+import { DiscardDialog } from "@/components/ui/discard-dialog"
 import { Button } from "@/components/ui/button"
 import { useLeaveGuard } from "@/components/ui/useLeaveGuard"
 import { requestLeave } from "@/lib/leave"
@@ -194,15 +195,8 @@ function Editor({ initialTarget, close, groups, customer, create, upload, enable
   const confirming = pending !== undefined || clear
   const nextName = groups.find(item => item.deviceGroupId === pending)?.deviceGroupName || "a new device group"
   return <>
-    <dialog ref={dialog} className={styles.discard} role="alertdialog" aria-labelledby="discard-device-title"
-      aria-describedby="discard-device-description" onCancel={event => { event.preventDefault(); keep() }}>
-      <h3 id="discard-device-title">Discard the device details?</h3>
-      <p id="discard-device-description">{unknown ? "The registration result is unknown. Check Operations and Partner Center before registering again." : "You will lose the details you entered or imported."}</p>
-      <div>
-        <Button autoFocus variant="outline" onClick={keep}>Keep editing</Button>
-        <Button variant="destructive" onClick={discard}>Discard details</Button>
-      </div>
-    </dialog>
+    <DiscardDialog ref={dialog} keep={keep} discard={discard} title="Discard the device details?"
+      description={unknown ? "The registration result is unknown. Check Operations and Partner Center before registering again." : "You will lose the details you entered or imported."} />
   <Modal title={result ? result.completed ? "Registration checked" : "Request accepted" : creating ? "Create device group" : "Register devices"}
     description={[customer, "Windows Autopilot"].filter(Boolean).join(" · ")}
     className={styles.dialog + (wide && !result && !confirming ? " " + styles.wide : "")}

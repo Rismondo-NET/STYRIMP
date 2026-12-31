@@ -1,14 +1,17 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Mail, Plus, Trash2 } from "lucide-react"
 import NotificationBranding from "@/components/NotificationBranding"
 import Webhooks from "@/components/Webhooks"
 import SettingsNav from "@/components/SettingsNav"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DiscardDialog } from "@/components/ui/discard-dialog"
+import { useLeaveGuard } from "@/components/ui/useLeaveGuard"
 import { Input } from "@/components/ui/input"
 import { formatDateTime } from "@/lib/datetime"
+import { differs, mailDiffers, rebase } from "@/lib/unsaved"
 import { brandError, brandValues, type Branding, type CustomerDelivery, mailBlocker, type Delivery, formValues, needsNewPassword, notificationPath, recipientError, serverError, type NotificationForm, type NotificationSettings } from "@/lib/notifications"
 import styles from "./Notifications.module.css"
 
@@ -45,15 +48,32 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
   const address = useRef<HTMLInputElement>(null)
   const password = useRef<HTMLInputElement>(null)
   const [passwordAction, setPasswordAction] = useState<"keep" | "replace" | "remove">("keep")
+  // Only whether something was typed. The password itself stays in its field.
+  const [passwordTyped, setPasswordTyped] = useState(false)
   const blocker = mailBlocker(saved)
   const requests = saved.requestDeliveries ?? (saved.lastDelivery && !saved.lastDelivery.test ? [saved.lastDelivery] : [])
   const lastTest = saved.lastTest ?? (saved.lastDelivery?.test ? saved.lastDelivery : null)
   const customers = saved.customerDeliveries ?? []
   const requestFailed = requests[0]?.status === "failed" || customers[0]?.status === "failed"
   const waiting = lastTest?.status === "waiting" || [...requests, ...customers].some(item => item.status === "waiting")
-  const serverDirty = passwordAction !== "keep" || JSON.stringify(form) !== JSON.stringify(formValues(saved)) || Boolean(email.trim())
-  const brandDirty = JSON.stringify(brand) !== JSON.stringify(brandValues(saved))
+  const mailDirty = mailDiffers(form, formValues(saved)) || Boolean(email.trim())
+  const serverDirty = passwordAction !== "keep" || mailDirty
+  const brandDirty = differs(brand, brandValues(saved))
   const dirty = serverDirty || brandDirty
+  const savedRef = useRef(saved)
+  useLayoutEffect(() => { savedRef.current = saved }, [saved])
+  const discardEdits = useCallback(() => {
+    setForm(formValues(savedRef.current))
+    setBrand(brandValues(savedRef.current))
+    setEmail("")
+    setInvalid("")
+    setPasswordAction("keep")
+    setError("")
+    setNotice("")
+  }, [])
+  // Choosing to set a password loses nothing until something is typed.
+  const unsaved = mailDirty || brandDirty || passwordAction === "remove" || (passwordAction === "replace" && passwordTyped)
+  const { dialog, rememberField, keep, discard } = useLeaveGuard(unsaved && busy !== "save", false, discardEdits)
   const cooldown = saved.nextTestAt && Date.parse(saved.nextTestAt) > now
   const testHint = dirty ? "Save your changes before sending a test."
     : !saved.configured ? "Configure the mail server before sending a test."
@@ -80,9 +100,11 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
         if (!response.ok) throw new Error()
         const latest: NotificationSettings = await response.json()
         if (controller.signal.aborted) return
-        setSaved(latest)
-        if (!serverDirty) setForm(formValues(latest))
-        if (!brandDirty) setBrand(brandValues(latest))
+        // A typed password belongs to the server settings shown with it, so these stay until it is saved or cancelled.
+        const next = passwordAction === "keep" ? latest : { ...latest, ...formValues(saved) }
+        setForm(current => rebase(current, formValues(saved), formValues(next)))
+        setBrand(current => rebase(current, brandValues(saved), brandValues(next)))
+        setSaved(next)
         setOffline(false)
       } catch {
         if (!controller.signal.aborted) setOffline(true)
@@ -93,7 +115,7 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
     const delay = waiting ? 5000 : 30000
     timer = setTimeout(poll, delay)
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [preview, busy, waiting, serverDirty, brandDirty])
+  }, [preview, busy, waiting, saved, passwordAction])
 
   function change(values: Partial<NotificationForm>) {
     setForm({ ...form, ...values })
@@ -203,12 +225,11 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
       setError(serverSaved ? "Mail server and staff settings saved. Reload the page to check customer email and branding settings."
         : "The console could not confirm the change. Reload the page before trying again.")
     } finally {
-      if (password.current) password.current.value = ""
       setBusy(null)
     }
   }
 
-  return <>
+  return <div className={styles.stack} onFocusCapture={event => rememberField(event.target)}>
     <p role="status" className={`notice-banner ${blocker || offline || requestFailed ? "notice-banner-warning" : "notice-banner-info"}`}>
       {offline ? "Delivery status is unavailable. The console will check again."
         : blocker ? blocker : requestFailed ? "The latest request email failed. Check recent deliveries below."
@@ -298,13 +319,14 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
         <p className="field-helper-text">Password {saved.passwordPresent ? "stored" : "not stored"}
           {saved.passwordChangedAt && <> · Last changed <time dateTime={saved.passwordChangedAt}>{formatDateTime(saved.passwordChangedAt)} Vienna</time></>}</p>
         {passwordAction === "replace" && <label><span className="field-label">New SMTP password</span>
-          <Input ref={password} type="password" autoComplete="new-password" maxLength={1024} disabled={!!busy} autoFocus />
+          <Input ref={password} type="password" autoComplete="new-password" maxLength={1024} disabled={!!busy} autoFocus
+            onChange={event => setPasswordTyped(Boolean(event.target.value))} />
         </label>}
         {passwordAction === "remove" && <p role="status">Saving settings will remove the password. Delivery will stop until you set a password or clear the username.</p>}
         <div className={styles.actions}>
           {passwordAction === "keep" ? <>
             <Button type="button" variant="outline" disabled={!!busy || form.security !== "starttls"}
-              onClick={() => { setPasswordAction("replace"); setError(""); setNotice("") }}>
+              onClick={() => { setPasswordAction("replace"); setPasswordTyped(false); setError(""); setNotice("") }}>
               {saved.passwordPresent ? "Replace password" : "Set password"}
             </Button>
             {saved.passwordPresent && <Button variant="ghost" type="button" disabled={!!busy}
@@ -345,5 +367,6 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
       </div>
       <p className="field-helper-text" id="test-hint">{testHint || "The test goes to all saved recipients, even when notifications are off."}</p>
     </section>
-  </>
+    <DiscardDialog ref={dialog} keep={keep} discard={discard} />
+  </div>
 }

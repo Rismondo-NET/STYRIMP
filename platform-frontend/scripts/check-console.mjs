@@ -1,5 +1,6 @@
 import { checkQuotations } from "./check-quotations.mjs"
 import { checkAccounting } from "./check-accounting.mjs"
+import { checkSettingsGuard } from "./check-settings-guard.mjs"
 import { checkManifestPrivacy, checkRegistrationDialogs } from "./check-manifest.mjs"
 import { checkAutopilotLists } from "./check-autopilot-lists.mjs"
 import { checkRegistration } from "./check-registration.mjs"
@@ -321,6 +322,7 @@ await withPreview(async newTab => {
   await checkSecurityChecks(other)
   await checkConnectionStatus(other)
   await checkAccounting(other)
+  await checkSettingsGuard(other)
   await checkQuotations(other)
   await checkRecurringSales(other)
   await checkDiscovery(other)
