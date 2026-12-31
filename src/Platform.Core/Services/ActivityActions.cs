@@ -110,6 +110,7 @@ public static class ActivityActions
         ["billing.markup.changed"] = new("billing", ActivityAudience.Partner, "Changed the default markup.", "markup"),
         ["billing.customer.changed"] = new("billing", ActivityAudience.Partner, "Changed the customer’s billing settings.", "markup"),
         ["billing.region.changed"] = new("billing", ActivityAudience.Administrator, "Changed the region settings.", "region"),
+        ["accounting.check"] = new("billing", ActivityAudience.Administrator, "Checked the accounting connection."),
         ["accounting.settings"] = new("billing", ActivityAudience.Administrator, "Changed the accounting connection."),
         ["accounting.linked"] = new("billing", ActivityAudience.Administrator, "Linked an accounting customer number."),
         ["accounting.unlinked"] = new("billing", ActivityAudience.Administrator, "Unlinked an accounting customer number."),

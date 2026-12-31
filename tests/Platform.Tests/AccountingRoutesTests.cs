@@ -208,6 +208,35 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
         Task<HttpResponseMessage> Check() => admin.PostAsJsonAsync(Settings + "/check", new { revision = 2 }, Ct);
         (await Check()).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.TooManyRequests, (await Check()).StatusCode);
+        await AssertCheck("success", "Working");
+        Assert.Equal(["/v1/info"], bridge.Paths);
+    }
+
+    private async Task AssertCheck(string result, string state)
+    {
+        var entry = await host.UseDatabaseAsync(db => db.AuditEvents.SingleAsync(e => e.Action == "accounting.check", Ct));
+        Assert.Equal(ActivityAudience.Administrator, ActivityActions.All[entry.Action].Audience);
+        Assert.Null(entry.CustomerId);
+        Assert.Null(entry.TargetId);
+        Assert.Equal("{}", entry.Detail);
+        Assert.Equal(result, entry.Result);
+        var rows = (await Get(admin, "/api/v1/admin/connection-status")).GetProperty("rows");
+        Assert.Equal(state, rows.EnumerateArray().Single(r => r.GetProperty("name").GetString() == "Accounting")
+            .GetProperty("status").GetProperty("state").GetString());
+    }
+
+    [Theory]
+    [InlineData(true, HttpStatusCode.TooManyRequests)]
+    [InlineData(false, HttpStatusCode.BadGateway)]
+    public async Task ConnectionStatus_records_a_failed_check_without_provider_details(bool throttle, HttpStatusCode expected)
+    {
+        await Setup();
+        bridge.Throttle = throttle;
+        bridge.InvalidInfo = !throttle;
+        var response = await admin.PostAsJsonAsync(Settings + "/check", new { revision = 2 }, Ct);
+        Assert.Equal(expected, response.StatusCode);
+        Assert.DoesNotContain("sensitive", await response.Content.ReadAsStringAsync(Ct));
+        await AssertCheck("failure", "Needs attention");
         Assert.Equal(["/v1/info"], bridge.Paths);
     }
 
@@ -224,6 +253,7 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
             var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), Ct);
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
             Assert.Contains("Settings changed", await response.Content.ReadAsStringAsync(Ct));
+            Assert.False(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "accounting.check", Ct)));
         }
         finally { bridge.Resume.SetResult(); }
     }
@@ -343,7 +373,7 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
         internal string? Pause;
         internal string Number = "001";
         internal long Version = 2;
-        internal bool Throttle, Empty;
+        internal bool Throttle, Empty, InvalidInfo;
         protected override void Dispose(bool disposing) { }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -371,7 +401,7 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
             }
             object data = path switch
             {
-                "/v1/info" => new { interfaceVersion = 1, source = "Synthetic", timeZone = "UTC" },
+                "/v1/info" => new { interfaceVersion = InvalidInfo ? 0 : 1, source = "sensitive", timeZone = "UTC" },
                 "/v1/customers/001/balances" => new { customerNumber, readAt, balances = new[] { new { customerNumber, currency = "EUR", open = "8.50" } } },
                 "/v1/customers/001/invoices" => new { customerNumber, readAt, page = 1, end = true, nextCursor = (string?)null,
                     invoices = Empty ? Array.Empty<object>() : new object[] { new { customerNumber, id = "doc", version = Version, number = "INV-1", kind = "invoice",

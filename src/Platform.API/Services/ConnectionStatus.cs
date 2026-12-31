@@ -1,4 +1,7 @@
-using System.Globalization;
+using System.Security.Cryptography.X509Certificates;
+using Platform.API.Routes;
+using Platform.API.Services.Certificates;
+using Platform.API.Services.Notifications;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Platform.API.Services.Billing;
@@ -10,13 +13,17 @@ using Platform.Core.Services;
 namespace Platform.API.Services;
 
 // Keep each projection independent. In particular, do not call the settings handlers:
-// some reconcile pending writes, open credential stores or check live connections.
+// some reconcile pending writes or make provider calls.
 internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration config, GeneralSettingsExchange exchange,
-    InventoryRefresh refresh, DateTimeOffset now, CancellationToken token)
+    InventoryRefresh refresh, CertificateExchange certificates, EncryptedClientSecretStore secrets,
+    NotificationMail mail, ILogger<ConnectionStatus> logger, DateTimeOffset now, CancellationToken token)
 {
     internal sealed record Affected(string Name, string Reason);
     internal sealed record Reading(string State, string Reason, string NextStep, DateTimeOffset? LastSuccessAt = null,
-        int? Total = null, int? AffectedCount = null, Affected[]? Affected = null, DateTimeOffset? ExpiresAt = null);
+        int? Total = null, int? AffectedCount = null, Affected[]? Affected = null, DateTimeOffset? ExpiresAt = null)
+    {
+        internal bool HasOverdueInventory { get; init; }
+    }
     internal sealed record Row(string Name, string Destination, Reading Status);
 
     private const string Attention = "Needs attention", Unknown = "Not verified", Waiting = "Waiting",
@@ -28,6 +35,8 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
 
     internal async Task<Row[]> ReadAsync()
     {
+        // The local TLS handshake has its own five-second deadline and needs no DbContext.
+        var certificate = Certificate();
         var rows = new List<Row>();
         async Task Add(string name, string destination, Func<Task<Reading>> read, bool requiresJobs = false)
         {
@@ -36,6 +45,11 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
             try
             {
                 status = await read();
+                if (status.HasOverdueInventory && !FirstCustomerSync.JobsEnabled(config))
+                {
+                    status = status with { NextStep = "Turn on background jobs in General to resume scheduled syncs." };
+                    destination = "general";
+                }
                 if (requiresJobs && (status.State is Working or Waiting) && !FirstCustomerSync.JobsEnabled(config))
                 {
                     status = status with
@@ -46,9 +60,12 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
                     destination = "general";
                 }
             }
-            catch (Exception) when (!token.IsCancellationRequested)
+            catch (Exception error) when (!token.IsCancellationRequested)
             {
-                status = new(Unknown, "The saved status could not be read.", "Refresh the list or open the settings to check the source.");
+                logger.LogWarning("Could not read connection status for {Row} ({Type})", name, error.GetType().Name);
+                status = destination == "certificate"
+                    ? new(Unknown, "The console certificate could not be verified.", "Check the HTTPS listener in Certificate.")
+                    : new(Unknown, "The saved status could not be read.", "Refresh the list or open the settings to check the source.");
             }
             rows.Add(new(name, destination, status));
         }
@@ -63,10 +80,11 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         await Add("Request mail (SMTP)", "notifications", Mail, requiresJobs: true);
         await Add("Webhooks", "webhooks", Hooks, requiresJobs: true);
         await Add("Backups", "backups", () => Task.FromResult(Backups()));
-        await Add("Console certificate", "certificate", Certificate);
-        await Add("Staff sign-in secret expiry", "clientSecrets", () => Expiry(ClientSecretKeys.AzureAd));
-        await Add("Partner Center secret expiry", "clientSecrets", () => Expiry(ClientSecretKeys.PartnerCenter));
-        await Add("Customer sign-in secret expiry", "clientSecrets", () => Expiry(ClientSecretKeys.Customer));
+        var staff = new Lazy<ClientSecretsMetadata?>(() => secrets.ReadSettled(now, false));
+        await Add("Staff sign-in secret expiry", "clientSecrets", () => Task.FromResult(Expiry(staff.Value, ClientSecretKeys.AzureAd)));
+        await Add("Partner Center secret expiry", "clientSecrets", () => Task.FromResult(Expiry(staff.Value, ClientSecretKeys.PartnerCenter)));
+        await Add("Customer sign-in secret expiry", "clientSecrets", () => Task.FromResult(Expiry(secrets.ReadSettled(now, true), ClientSecretKeys.Customer)));
+        await Add("Console certificate", "certificate", () => certificate);
         return rows.OrderBy(r => Priority(r.Status.State)).ToArray();
     }
 
@@ -91,7 +109,7 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
             : new(Working, "The job server reported a recent heartbeat.", "Review the background job setting if scheduled work stops.", beat);
     }
 
-    private sealed record Item(string? Name, string State, string Reason, DateTimeOffset? Success);
+    private sealed record Item(string? Name, string State, string Reason, DateTimeOffset? Success, bool Overdue = false);
 
     private Reading Summary(IEnumerable<Item> source, string noun, string off, string next)
     {
@@ -104,7 +122,8 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
                 string.Join(" · ", items.GroupBy(x => x.State).Select(g => $"{g.Key} ({g.Count()})")));
         return new(state, reason, state == Waiting ? "Wait for the next attempt, then refresh the list." : next,
             items.Max(x => x.Success), items.Length, affected.Length,
-            affected.Take(8).Select(x => new Affected(DisplayName(x.Name), x.Reason)).ToArray());
+            affected.Take(8).Select(x => new Affected(DisplayName(x.Name), x.Reason)).ToArray())
+            { HasOverdueInventory = items.Any(x => x.Overdue) };
     }
 
     // Only the local customer label may cross the boundary. Never substitute an address or identifier.
@@ -116,12 +135,15 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
     {
         var success = Confirmed(at);
         if (!enabled) return new(name, Off, "Automatic sync is off.", success);
-        if (refresh.WaitingUntil != null || failed && Confirmed(attempt) > now.AddMinutes(-5))
-            return new(name, Waiting, "Partner Center sync is waiting to retry.", success);
-        if (failed) return new(name, Attention, "The latest sync failed.", success);
-        if (success == null) return new(name, Unknown, "No successful sync recorded.", null);
-        return success < now.AddHours(-hours)
-            ? new(name, Attention, $"The last sync was over {hours} hours ago.", success)
+        var retry = failed && Confirmed(attempt) > now.AddMinutes(-5);
+        var paused = refresh.WaitingUntil != null;
+        if (success < now.AddHours(-hours))
+            return new(name, Attention, $"The last sync was over {hours} hours ago." +
+                (failed && !retry ? " The latest sync failed." : "") +
+                (retry || paused ? " A retry is pending." : ""), success, Overdue: true);
+        if (failed && !retry) return new(name, Attention, "The latest sync failed.", success);
+        if (retry || paused) return new(name, Waiting, "Partner Center sync is waiting to retry.", success);
+        return success == null ? new(name, Unknown, "No successful sync recorded.", null)
             : new(name, Working, "The inventory is current.", success);
     }
 
@@ -163,17 +185,18 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
     {
         var data = await (from link in db.FlytimpLinks join c in db.Customers on link.CustomerId equals c.Id
             where c.Status == "active"
-            select new { c.Name, link.SummaryAt, link.CredentialExpiresAt, Failed = link.UserErrorReason != null,
+            select new { c.Name, link.SummaryAt, link.CredentialExpiresAt, link.UserErrorReason,
                 HasReport = link.Summary != null }).ToListAsync(token);
-        var today = SubscriptionDates.LocalDate(now);
         return Summary(data.Select(x =>
         {
-            var at = Confirmed(x.SummaryAt);
-            if (x.CredentialExpiresAt < today) return new Item(x.Name, Attention, "The credential expired.", at);
-            if (x.Failed) return new Item(x.Name, Attention, "The last report could not be read.", at);
-            if (at == null || !x.HasReport) return new Item(x.Name, Unknown, "No confirmed report.", null);
-            return at <= now.AddDays(-1) ? new Item(x.Name, Attention, "The report is at least a day old.", at)
-                : new Item(x.Name, Working, "A recent report is available.", at);
+            var at = x.HasReport ? Confirmed(x.SummaryAt) : null;
+            var health = FlytimpHealth.Check(true, at, x.CredentialExpiresAt, x.UserErrorReason);
+            if (health.State == "needs_attention")
+                return new Item(x.Name, Attention, "Check the FLYTIMP credential and customer match.", at);
+            if (at == null || at <= now.AddDays(-1))
+                return new Item(x.Name, Unknown, "No report read in the last day. Open the customer to refresh.", at);
+            return health.State == "ready" ? new Item(x.Name, Working, "A recent report is available.", at)
+                : new Item(x.Name, Unknown, "The latest report was unavailable. Open the customer to refresh.", at);
         }), "linked customers", "No active customer is linked.", "Open the customer’s FLYTIMP connection and check the report.");
     }
 
@@ -181,12 +204,14 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
     {
         var success = Confirmed(at);
         if (!enabled) return new(Off, "Automatic sync is off.", "Enable sync if you need automatic updates.", success);
+        if (success < now.AddHours(-48))
+            return new(Attention, "The last successful sync was over 48 hours ago." +
+                (waiting ? " A sync is still pending." : failed ? " The latest sync failed." : ""),
+                "Check background jobs and review the sync details.", success);
         if (failed) return new(Attention, "The latest sync failed.", "Open the sync details and follow the recovery step.", success);
         if (waiting) return new(Waiting, "A sync is queued or in progress.", "Wait for the sync to finish and refresh the list.", success);
         if (success == null) return new(Unknown, "No successful sync recorded.", "Check background jobs and run a sync.");
-        return success < now.AddHours(-48)
-            ? new(Attention, "The last successful sync was over 48 hours ago.", "Check background jobs and run a sync.", success)
-            : new(Working, "The last sync succeeded.", "Open the sync details to review the next run.", success);
+        return new(Working, "The last sync succeeded.", "Open the sync details to review the next run.", success);
     }
 
     private async Task<Reading> Azure()
@@ -194,16 +219,25 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         var s = await db.Set<AzureCostSync>().Select(x => new { x.Enabled, x.LastSuccessAt, x.LastAttemptAt,
             Failed = x.Problem != null, Requested = x.RequestedAt != null, x.NextAttemptAt }).SingleAsync(token);
         var operations = await db.Set<AzureCostOperation>().Where(x => !x.Completed)
-            .Select(x => new { Failed = x.Problem != null, Pending = x.OperationId != null || x.PollAt > now }).ToListAsync(token);
+            .Select(x => new { Failed = x.Problem != null && x.RetryAt != null,
+                Accepted = x.OperationId != null && x.RetryAt == null, Pending = x.OperationId != null || x.PollAt > now }).ToListAsync(token);
         var queued = s.Requested || s.Enabled && s.NextAttemptAt <= now && await AzureCostJob.BlockingInvoice(db, now).AnyAsync(token);
-        return Sync(s.Enabled, !queued && (s.Failed || operations.Any(x => x.Failed)), queued || operations.Any(x => x.Pending)
+        // An accepted export clears RetryAt before the previous problem text is cleared.
+        var failed = operations.Any(x => x.Failed) || s.Failed && !operations.Any(x => x.Accepted);
+        return Sync(s.Enabled, !queued && failed, queued || operations.Any(x => x.Pending)
             || s.LastAttemptAt != null && (s.LastSuccessAt == null || s.LastAttemptAt > s.LastSuccessAt), s.LastSuccessAt);
     }
 
     private async Task<Reading> Invoices()
     {
         var s = await db.Set<PartnerInvoiceSync>().Select(x => new { x.Enabled, x.LastSuccessAt, Failed = x.Problem != null,
+            Incomplete = x.Problem == "incomplete" || x.Problem != null && x.Problem.StartsWith("incomplete:"),
             Waiting = x.OperationId != null || x.RequestedAt != null || x.PollAt > now }).SingleAsync(token);
+        if (s.Enabled && s.Incomplete)
+        {
+            var issue = PartnerInvoiceFailure.Read("incomplete");
+            return new(Attention, issue.Message + (s.Waiting ? " A sync is still pending." : ""), issue.NextStep, Confirmed(s.LastSuccessAt));
+        }
         return Sync(s.Enabled, s.Failed, s.Waiting, s.LastSuccessAt);
     }
 
@@ -211,21 +245,51 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
     {
         var s = await db.Set<AccountingConnection>().Select(x => new { x.Enabled, x.UpdatedAt }).SingleAsync(token);
         if (!s.Enabled) return new(Off, "Accounting is turned off.", "Enable accounting to read customer invoices.");
-        // Connection checks are not persisted. A download is evidence only for the settings in use then.
-        var last = await db.AuditEvents.Where(e => e.Action == "accounting.download" && e.Result == "success" &&
-            e.CreatedAt >= s.UpdatedAt).MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
-        return new(Unknown, "Connection test results are not saved.", "Run the connection check in Accounting.", Confirmed(last));
+        var evidence = await db.AuditEvents.Where(e => (s.UpdatedAt == null || e.CreatedAt >= s.UpdatedAt) &&
+                e.CreatedAt <= now && (e.Action == "accounting.check" || e.Action == "accounting.download" && e.Result == "success"))
+            .GroupBy(e => e.Result).Select(g => new { Result = g.Key, At = g.Max(e => e.CreatedAt) }).ToListAsync(token);
+        var last = Confirmed(evidence.FirstOrDefault(e => e.Result == "success")?.At);
+        var failed = evidence.FirstOrDefault(e => e.Result == "failure")?.At;
+        if (failed != null && (last == null || failed >= last))
+            return new(Attention, "The latest accounting check failed.", "Check the address and token in Accounting.", last);
+        return last >= now.AddDays(-30)
+            ? new(Working, "A connection check or invoice download succeeded.", "Review the connection in Accounting.", last)
+            : new(Unknown, "No confirmed connection in the last 30 days.", "Run the connection check in Accounting.", last);
     }
 
     private async Task<Reading> Mail()
     {
         var settings = await db.NotificationSettings.TagWith("Connection status mail")
-            .Select(s => new { s.Enabled, Missing = s.Host == "" || s.From == "" || s.Recipients.Length == 0 })
-            .SingleAsync(token);
-        if (!settings.Enabled) return new(Off, "Request notifications are turned off.", "Enable staff mail in Notifications.");
-        if (settings.Missing) return new(Attention, "Mail setup is incomplete.", "Check the server, sender and recipients.");
-        // As in Notifications, count a request or test only when every recipient's mail was accepted.
-        var batches = db.NotificationOutbox.Where(x => x.Decision == null).GroupBy(x => x.BatchId)
+            .Select(s => new
+            {
+                s.Enabled, s.CustomerEnabled, HasRecipients = s.Recipients.Length > 0, HasPassword = s.PasswordEncrypted != null,
+                Server = new NotificationSettings { Host = s.Host, From = s.From, Port = s.Port, Security = s.Security, Username = s.Username }
+            }).SingleAsync(token);
+        if (!settings.Enabled && !settings.CustomerEnabled)
+            return new(Off, "Request notifications are turned off.", "Enable staff or customer mail in Notifications.");
+        if (settings.Enabled && !settings.HasRecipients)
+            return new(Attention, "Staff mail has no recipients.", "Add a recipient in Notifications.");
+        if (NotificationMail.Validate(settings.Server) is { } problem)
+            return new(Attention, "Mail setup is incomplete.", problem);
+        if (settings.Server.Host == "")
+            return new(Attention, "No mail server is configured.", "Set the server and sender in Notifications.");
+        if ((settings.HasPassword || settings.Server.Username != "") && !mail.Passwords.Available)
+            return new(Attention, "Mail password storage is unavailable.", "Check the encryption key on the API host.");
+        if ((settings.Server.Username != "") != settings.HasPassword)
+            return new(Attention, "The mail login is incomplete.", "Review the username and password in Notifications.");
+        if (mail.PublicUrl == null)
+            return new(Attention, "Mail needs a valid public console address.", "Set STYRIMP_PUBLIC_URL on the API host.");
+
+        // Branding edits leave the SMTP transport unchanged. Do not select any audit detail or password.
+        var changed = await db.Database.SqlQueryRaw<DateTimeOffset?>("""
+            SELECT max(created_at) AS "Value" FROM audit_events WHERE action = 'notifications.changed'
+            AND result = 'success' AND (detail->'fields') ?| ARRAY['host','port','security','from','username','password','recipients','enabled','customerEnabled']
+            """).SingleAsync(token);
+        // A policy stop before the first attempt says nothing about SMTP.
+        var batches = db.NotificationOutbox.Where(x => (x.Decision == null ? settings.Enabled : settings.CustomerEnabled)
+                && (changed == null || x.CreatedAt >= changed)
+                && (x.Attempts > 0 || x.Status != "failed" && x.Status != "typed_failed"))
+            .GroupBy(x => x.BatchId)
             .Select(g => new
             {
                 Created = g.Max(x => x.CreatedAt), At = g.Max(x => x.UpdatedAt),
@@ -233,40 +297,56 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
                 Sent = g.All(x => x.Status == "sent" || x.Status == "typed_sent")
             });
         var latest = await batches.OrderByDescending(x => x.Created).ThenByDescending(x => x.At).FirstOrDefaultAsync(token);
-        if (latest == null) return new(Unknown, "No request or test delivery was recorded.", "Send a test message in Notifications.");
+        if (latest == null) return new(Unknown, "No delivery recorded for the current settings.", "Check recent deliveries in Notifications.");
         var sent = Confirmed(await batches.Where(x => x.Sent).MaxAsync(x => (DateTimeOffset?)x.At, token));
         if (latest.Pending) return new(Waiting, "Mail is waiting for delivery.", "Check background jobs if mail stays queued.", sent);
         if (!latest.Sent) return new(Attention, "The latest delivery failed.", "Check the mail settings and send a test message.", sent);
-        var changed = await db.AuditEvents.AnyAsync(e => e.Action == "notifications.changed" && e.CreatedAt > latest.Created, token);
-        return changed || sent == null ? new(Unknown, "No confirmed delivery for the current settings.", "Send a test message.", sent)
+        return sent == null || sent < now.AddDays(-30)
+            ? new(Unknown, "No confirmed delivery in the last 30 days.", "Check recent deliveries in Notifications.", sent)
             : new(Working, "The server accepted the latest batch for all recipients.", "Review recent deliveries in Notifications.", sent);
     }
+
+    private sealed record HookTest(Guid Receiver, DateTimeOffset? Success, bool TurnedOff);
 
     private async Task<Reading> Hooks()
     {
         // Match WebhookRoutes.List for unresolved errors. A prior revision cannot prove today's receiver works.
-        var data = await db.Webhooks.Where(h => h.Enabled).Select(h => new
+        var tests = db.Database.SqlQueryRaw<HookTest>("""
+            SELECT h.id AS "Receiver", max(e.created_at) FILTER (WHERE e.result = 'success') AS "Success",
+                bool_or(coalesce(e.detail->>'turnedOff' = 'true', false)) AS "TurnedOff"
+            FROM webhooks h JOIN audit_events e ON e.target_id = h.id
+            WHERE e.action = 'webhook.test' AND e.target_type = 'webhook'
+              AND (e.detail->>'revision' = h.revision::text OR
+                  (e.detail->>'revision' IS NULL AND e.created_at >= h.updated_at))
+            GROUP BY h.id
+            """);
+        // Compare changes and deliveries in the same statement so a concurrent edit cannot inherit an old test.
+        var data = await db.Webhooks.Where(h => h.CustomerId == null ||
+            db.Customers.Any(c => c.Id == h.CustomerId && c.Status == "active"))
+            .LeftJoin(tests, h => h.Id, t => t.Receiver, (h, test) => new
         {
+            h.Enabled, TestSuccess = test!.Success, TurnedOff = (bool?)test.TurnedOff,
             Name = db.Customers.Where(c => c.Id == h.CustomerId).Select(c => c.Name).FirstOrDefault(),
-            Suspended = db.Customers.Any(c => c.Id == h.CustomerId && c.Status == "suspended"),
+            // A manual disable advances Revision. A 410 stops delivery without advancing it.
+            Gone = !h.Enabled && db.WebhookDeliveries.Any(d => d.WebhookId == h.Id && d.Revision == h.Revision && d.FailedAt != null),
             Expired = h.ExpiresAt <= now,
             Success = db.WebhookDeliveries.Where(d => d.WebhookId == h.Id && d.Revision == h.Revision).Max(d => d.DeliveredAt),
             Pending = db.WebhookDeliveries.Any(d => d.WebhookId == h.Id && d.Revision == h.Revision && d.NextAttemptAt != null),
             Failed = db.WebhookDeliveries.Any(d => d.WebhookId == h.Id && d.Revision == h.Revision && d.LastError != null &&
                 (d.NextAttemptAt != null || !db.WebhookDeliveries.Any(s => s.WebhookId == h.Id && s.DeliveredAt > d.FailedAt)))
         }).ToListAsync(token);
-        return Summary(data.Select(x =>
+        return Summary(data.Where(x => x.Enabled || x.Gone || x.TurnedOff == true).Select(x =>
         {
-            var sent = Confirmed(x.Success);
+            var sent = Confirmed(x.Success ?? x.TestSuccess);
+            if (!x.Enabled) return new Item(x.Name, Attention, "The receiver stopped accepting events and was disabled.", sent);
             if (x.Expired) return new Item(x.Name, Attention, "The receiver expired.", sent);
-            if (x.Suspended) return new Item(x.Name, Attention, "The customer is suspended.", sent);
             if (x.Failed) return new Item(x.Name, Attention, "A delivery failed and has not recovered.", sent);
             if (x.Pending) return new Item(x.Name, Waiting, "An event is queued.", sent);
             // The webhook worker normally removes completed deliveries after 30 days.
             if (sent < now.AddDays(-30)) return new Item(x.Name, Unknown, "No delivery in the last 30 days.", sent);
             return sent == null ? new Item(x.Name, Unknown, "No confirmed delivery.", null)
                 : new Item(x.Name, Working, "Delivery was confirmed.", sent);
-        }), "enabled receivers", "No webhook receivers are enabled.", "Check the receivers and their delivery history.");
+        }), "receivers", "No webhook receivers are enabled.", "Check the receivers and their delivery history.");
     }
 
     private Reading Backups()
@@ -291,46 +371,39 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
 
     private async Task<Reading> Certificate()
     {
-        var runs = await db.CertificateDeployments.OrderByDescending(d => d.CreatedAt)
-            .Select(d => new { d.State, d.UpdatedAt }).ToListAsync(token);
-        var installed = runs.Where(d => d.State == "installed").Max(d => Confirmed(d.UpdatedAt));
-        return runs.FirstOrDefault()?.State switch
-        {
-            "failed" or "restored" => new(Attention, "The last installation failed or was rolled back.", "Review the deployment in Certificate.", installed),
-            "installing" => new(Waiting, "Certificate installation is pending.", "Check the installation result in Certificate.", installed),
-            _ => new(Unknown, "Deployment history cannot confirm the certificate in use.", "Open Certificate to check the listener and expiry.", installed)
-        };
+        if (!certificates.Enabled)
+            return new(Unknown, "No console certificate settings are available.", "Check the certificate service on the host.");
+        var host = certificates.Host();
+        var served = await certificates.ServedAsync(host, token);
+        var expiry = served.NotAfter.ToUniversalTime();
+        using var leaf = X509Certificate2.CreateFromPem(served.Chain);
+        if (!leaf.MatchesHostname(host.Hostname, allowCommonName: false) ||
+            host.SavedFingerprint != null && (host.SavedFingerprint != served.Fingerprint ||
+                host.ExternalHostname.Length > 0 && !leaf.MatchesHostname(host.ExternalHostname, allowCommonName: false)))
+            return new(Attention, "The certificate does not match the console settings.", "Check the console names and installed certificate.", ExpiresAt: expiry);
+        if (served.NotBefore > now || expiry <= now)
+            return new(Attention, expiry <= now ? "The console certificate expired." : "The console certificate is not valid yet.",
+                "Check the server clock and replace the certificate if needed.", ExpiresAt: expiry);
+        // As on the Certificate page, Caddy renews its own short-lived leaves automatically.
+        if (host.SavedFingerprint != null && expiry <= now.AddDays(30))
+            return new(Attention, "The console certificate expires within 30 days.", "Arrange a replacement certificate.", now, ExpiresAt: expiry);
+        return new(Working, "The local HTTPS listener served a matching certificate.", "Review renewal in Certificate.", now, ExpiresAt: expiry);
     }
 
-    private sealed record DateRecord(string Credential, string? Expiry, DateTimeOffset At);
-    private Task<List<DateRecord>>? recordedDates;
-
-    private async Task<Reading> Expiry(string key)
+    private static Reading Expiry(ClientSecretsMetadata? snapshot, string key)
     {
-        // ReadSettled opens the encrypted store. Use only a recorded date, never the active secret.
-        // An app preparation is not an activation. Do not fall back to an installation date after a switch.
-        recordedDates ??= db.Database.SqlQuery<DateRecord>($"""
-            SELECT DISTINCT ON (detail->>'credential') detail->>'credential' AS "Credential",
-                CASE WHEN action = 'client_secret.success' AND result = 'success'
-                          AND detail->>'reason' IS DISTINCT FROM 'App prepare'
-                     THEN detail->>'expiresAt' END AS "Expiry", created_at AS "At"
-            FROM audit_events WHERE target_type = 'client_secret'
-                AND detail->>'credential' IN ({ClientSecretKeys.AzureAd}, {ClientSecretKeys.PartnerCenter}, {ClientSecretKeys.Customer}, 'all', 'apps')
-                AND action IN ('client_secret.success', 'client_secret.prepare', 'client_secret.reverted_unconfirmed')
-            ORDER BY detail->>'credential', created_at DESC
-            """).ToListAsync(token);
-        var record = (await recordedDates).Where(x => x.Credential == key || x.Credential == "all" ||
-            x.Credential == "apps" && key != ClientSecretKeys.AzureAd).MaxBy(x => x.At);
-        DateTimeOffset? expiry = null;
-        if (record == null && DateOnly.TryParseExact(config[key + "_EXPIRY"], "dd.MM.yyyy", CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var day) && day.Year >= 2)
-            expiry = TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(new TimeOnly(23, 59, 59, 999)), TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna"));
-        else if (DateTimeOffset.TryParse(record?.Expiry, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date))
-            expiry = date.ToUniversalTime();
-        if (expiry == null) return new(Unknown, "No confirmed expiry date.", "Check the active app and record its expiry date.");
-        return expiry <= now.AddDays(30)
-            ? new(Attention, expiry <= now ? "The recorded expiry date has passed." : "The recorded expiry is within 30 days.",
-                "Check the active app and replace the secret if needed.", ExpiresAt: expiry)
-            : new(Working, "The recorded expiry is more than 30 days away.", "Review the date when replacing the secret.", ExpiresAt: expiry);
+        if (snapshot == null) return new(Waiting, "A credential change is pending.", "Refresh after the change finishes.");
+        var app = snapshot.Credentials.Single(c => c.Key == key);
+        if (app.Unreadable)
+            return new(Attention, "The active credential could not be read.", "Check the credential store in App registrations.");
+        if (!app.Configured && key == ClientSecretKeys.Customer)
+            return new(Off, "Customer sign-in is not set up.", "Set up the customer app when you need it.");
+        if (!app.Configured || app.ExpiresAt == null)
+            return new(Unknown, "No confirmed expiry date.", "Check the active app and record its expiry date.");
+        return app.ExpiresSoon || app.Expired
+            ? new(Attention, app.Expired ? "The active secret expired." : "The active secret expires within 30 days.",
+                "Replace the secret in App registrations.", app.CheckedAt, ExpiresAt: app.ExpiresAt)
+            : new(Working, "The recorded expiry is more than 30 days away.", "Review the date when replacing the secret.",
+                app.CheckedAt, ExpiresAt: app.ExpiresAt);
     }
 }

@@ -2024,8 +2024,10 @@ customer HTTPS host instead when configured.
 
 `GET /api/v1/admin/connection-status` requires the exact role `Partner.Admin` and returns
 `Cache-Control: no-store`. The report covers the installation and all customers, regardless
-of the customer selected in the console. It reads stored evidence only. It never starts
-a sync, tests a connection, sends mail, reads a secret value or reconciles pending changes.
+of the customer selected in the console. It reads saved results and checks the certificate
+served by the local Caddy listener with a five-second timeout. The credential store
+opens the active configuration in memory and supplies expiry metadata only. The route
+does not contact providers, start jobs, send mail or reconcile pending changes.
 
 The response is `{readAt, rows}`. Each row has `name`, `destination` and `status`.
 The console maps the destination to a local page. Values are `general`, `customers`,
@@ -2034,13 +2036,17 @@ The console maps the destination to a local page. Values are `general`, `custome
 
 - `status.state` is one of `Needs attention`, `Not verified`, `Waiting`, `Working`
   or `Off`, in that display order. Each status has a plain `reason` and `nextStep`.
-  If a source cannot be read, that row says so under `Not verified`. Other rows remain available.
+  A failed read leaves the other rows available. The row shows `Not verified` and the
+  status reader logs only the row name and exception type. A credential that the
+  store reports as unreadable needs attention. A pending change shows `Waiting`.
 - `lastSuccessAt` and `expiresAt` are nullable UTC timestamps. A worker heartbeat,
-  verified backup, successful certificate installation or accounting download can supply
-  the last success. A recorded secret expiry proves only the date. The report does
+  verified backup, local certificate check, accounting check or invoice download
+  can supply the last success. A recorded secret expiry proves only the date. The report does
   not check whether the app can sign in.
 - For devices, licenses, FLYTIMP and webhooks, `total` counts active customers with
-  the respective module, active linked customers or enabled receivers. `affectedCount`
+  the respective module, active linked customers or receivers in scope. Webhooks
+  exclude suspended customers and manually disabled receivers. A receiver disabled
+  by HTTP 410 remains visible while there is evidence for its current revision. `affectedCount`
   counts entries needing attention, unverified or waiting. `affected` lists up to eight
   of them with local customer `name` and `reason`, most urgent first. A receiver for
   all customers is labelled accordingly. The last success is the newest in the group,
@@ -2987,7 +2993,11 @@ returns the token. Omitting it keeps the saved value only for the exact same
 address. Send a new bearer token of up to 4,096 characters to replace it.
 To remove it send `removeToken:true` and `enabled:false`. Enabling without
 an address and a usable token for it returns 400. Checks require an enabled
-connection.
+connection. A completed check writes one administrator-only `accounting.check`
+event with result `success` or `failure` and empty detail. Local rate limits and
+replies superseded by a settings change do not record a check. Connection status
+uses the newest check or successful `accounting.download` since the last settings
+change. A success is current for 30 days.
 
 Each customer has `{id, name, tenantId, status, number}`. The number is null
 until linked. Use 1–128 printable ASCII characters without outer spaces,

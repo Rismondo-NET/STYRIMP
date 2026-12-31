@@ -16,13 +16,18 @@ function state({ status }: Connection) {
   return <Badge variant={stateVariant(status.state)}>{status.state}</Badge>
 }
 
-export default function ConnectionStatus({ initial, preview = false }: { initial: ConnectionReport | null; preview?: boolean }) {
+export default function ConnectionStatus({ initial, previewResult }: { initial: ConnectionReport | null; previewResult?: ConnectionReport }) {
+  const preview = !!previewResult
   const links = connectionLinks(useSearchParams().get("customerId"), preview)
   const [report, setReport] = useState(initial)
   const [busy, setBusy] = useState(false)
   const rows = connectionRows(report)
 
   async function refresh() {
+    if (previewResult) {
+      setReport(previewResult)
+      return
+    }
     setBusy(true)
     try {
       const response = await fetch(statusPath, { cache: "no-store" })
@@ -34,11 +39,11 @@ export default function ConnectionStatus({ initial, preview = false }: { initial
 
   return <div className="portal-page-stack">
     <header className="portal-page-title"><div><h1>Connection status</h1>
-      <p role="status">Saved results for all customers{report && <> · Read {formatDateTime(report.readAt)} (Vienna)</>}</p>
+      <p role="status">All customers{report && <> · Read {formatDateTime(report.readAt)} (Vienna)</>}</p>
     </div>
-      {!preview && <Button variant="outline" type="button" disabled={busy} onClick={refresh}>
+      <Button variant="outline" type="button" disabled={busy} onClick={refresh}>
         <RefreshCw size={16} aria-hidden="true" />{busy ? "Refreshing status…" : "Refresh status"}
-      </Button>}
+      </Button>
     </header>
     <SettingsNav active="connectionStatus" preview={preview} />
     {!rows ? <p role="alert">Could not read connection status. Refresh the list to try again.</p> :
@@ -61,7 +66,7 @@ export default function ConnectionStatus({ initial, preview = false }: { initial
             {expiresAt && <div><span>Recorded expiry (Vienna)</span>{formatDateTime(expiresAt)}</div>}
             <h3>Reason</h3><p>{reason}</p>
             {!!affected?.length && <><h3>Affected ({affectedCount})</h3>
-              <ul>{affected.map((item, index) => <li key={index}>{item.name} · {item.reason}</li>)}</ul>
+              <ul style={{ overflowWrap: "anywhere" }}>{affected.map((item, index) => <li key={index}>{item.name} · {item.reason}</li>)}</ul>
               {affectedCount != null && affectedCount > affected.length && <p>Showing the first {affected.length} of {affectedCount}.</p>}
             </>}
             <h3>Next step</h3><p>{nextStep}</p>

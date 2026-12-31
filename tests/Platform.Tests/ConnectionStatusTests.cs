@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.API.Services;
+using Platform.API.Services.Notifications;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Services;
@@ -22,7 +23,7 @@ public sealed class ConnectionStatusTests(DatabaseFactory host) : IClassFixture<
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("Connection status mail")) throw new IOException("Unable to read mail settings.");
+            if (command.CommandText.Contains("Connection status mail")) throw new IOException("Mail settings unavailable.");
             return ValueTask.FromResult(result);
         }
     }
@@ -61,7 +62,8 @@ public sealed class ConnectionStatusTests(DatabaseFactory host) : IClassFixture<
         var customer = (await host.AddCustomerAsync(configure: c => c.Name = "Example North")).Customer;
         var now = DateTimeOffset.UtcNow;
         using var factory = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.AddSingleton(new GeneralSettingsExchange(host.AccessDirectory))));
+            services.AddSingleton(new GeneralSettingsExchange(host.AccessDirectory))
+                .AddSingleton(new NotificationMail(NotificationTests.NewStore(), "https://console.example.test", false))));
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = admin.DefaultRequestHeaders.Authorization;
 
@@ -125,6 +127,7 @@ public sealed class ConnectionStatusTests(DatabaseFactory host) : IClassFixture<
             mail.Recipients = ["sensitive@example.invalid"];
             mail.From = mail.Recipients[0];
             mail.Host = "sensitive.invalid";
+            mail.Username = "sensitive";
             mail.PasswordEncrypted = "sensitive-password";
             var recipient = NotificationDelivery.CreateBatch(mail.Recipients, Guid.NewGuid(), now.AddMinutes(-30)).Single();
             recipient.Status = "sent";
@@ -132,6 +135,7 @@ public sealed class ConnectionStatusTests(DatabaseFactory host) : IClassFixture<
             var latest = NotificationDelivery.CreateBatch(["a@example.invalid", "b@example.invalid"], Guid.NewGuid(), now).ToArray();
             latest[0].Status = "sent";
             latest[1].Status = "failed";
+            latest[1].Attempts = 1;
             latest[1].UserErrorReason = "sensitive-mail";
             db.NotificationOutbox.AddRange(latest);
             db.FlytimpLinks.Add(new FlytimpLink { CustomerId = c.Id, SummaryAt = now.AddDays(-2),
@@ -159,8 +163,13 @@ public sealed class ConnectionStatusTests(DatabaseFactory host) : IClassFixture<
         Assert.NotNull(saved["Backups"].LastSuccessAt);
         Assert.Equal("Waiting", saved["Microsoft invoices"].State);
         Assert.Equal("Not verified", saved["Accounting"].State);
-        foreach (var name in new[] { "Partner Center licenses", "Azure usage", "FLYTIMP", "Partner Center secret expiry",
-            "Webhooks", "Request mail (SMTP)", "Console certificate" }) Assert.Equal("Needs attention", saved[name].State);
+        foreach (var name in new[] { "Partner Center licenses", "Azure usage", "Webhooks", "Request mail (SMTP)" })
+            Assert.Equal("Needs attention", saved[name].State);
+        Assert.Equal("Not verified", saved["Console certificate"].State);
+        Assert.Equal("Not verified", saved["FLYTIMP"].State);
+        Assert.Contains("No report read in the last day", saved["FLYTIMP"].Reason);
+        Assert.Null(saved["Partner Center secret expiry"].ExpiresAt); // Audit history is not the active credential.
+        Assert.Contains("background jobs", saved["Partner Center licenses"].NextStep);
         Assert.Equal("Example North", Assert.Single(saved["Partner Center licenses"].Affected!).Name);
         Assert.True(saved["Request mail (SMTP)"].LastSuccessAt < now.AddMinutes(-29));
         Assert.DoesNotContain(host.Logs, line => line.Contains("sensitive"));
@@ -184,6 +193,8 @@ public sealed class ConnectionStatusTests(DatabaseFactory host) : IClassFixture<
         var partial = await Read(partialClient);
         Assert.Equal("Not verified", partial["Request mail (SMTP)"].State);
         Assert.Contains("could not be read", partial["Request mail (SMTP)"].Reason);
+        Assert.Equal("Could not read connection status for Request mail (SMTP) (IOException)",
+            Assert.Single(host.Logs, line => line.StartsWith("Could not read connection status for Request mail")).Trim());
         Assert.Equal("Waiting", partial["Partner Center devices"].State);
         Assert.Equal(11, partial["Partner Center licenses"].AffectedCount);
         Assert.Equal(8, partial["Partner Center licenses"].Affected!.Length);

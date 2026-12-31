@@ -15,7 +15,7 @@ const report: ConnectionReport = {
       affected: [{ name: "Example North", reason: "The latest sync failed." }, { name: "Example South", reason: "The last sync was over 6 hours ago." }],
     } },
     { name: "Console certificate", destination: "certificate", status: {
-      state: "Not verified", lastSuccessAt: null, reason: "Deployment history cannot confirm the certificate in use.",
+      state: "Not verified", lastSuccessAt: null, reason: "The console certificate could not be verified.",
       nextStep: "Open Certificate to check the listener and expiry.",
     } },
     { name: "Azure usage", destination: "usage", status: {
@@ -31,10 +31,11 @@ const report: ConnectionReport = {
   ],
 }
 
-export default function Preview() {
+export default async function Preview({ searchParams }: { searchParams: Promise<{ state?: string }> }) {
   if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
   return <PortalShell preview previewClientSecrets={buildClientSecretsFixture()} variant="admin" active="settings"
     me={{ displayName: "Partner administrator", roles: ["Partner.Admin"] }}>
-    <ConnectionStatus preview initial={report} />
+    <ConnectionStatus initial={(await searchParams).state === "error" ? null : report}
+      previewResult={{ ...report, readAt: "2026-12-30T09:05:00Z" }} />
   </PortalShell>
 }
