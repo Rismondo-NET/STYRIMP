@@ -323,9 +323,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   }, [restored, items, server.loading])
 
   // The row offers the next step only. The details offer all of them.
-  function buttons(row: RequestItem, close?: () => void) {
+  function buttons(row: RequestItem, close?: () => void, position?: number) {
     if (busy.includes(row.id)) return <span role="status">Saving request...</span>
-    const name = subject(row)
+    const name = subject(row, position)
     const disabled = held.has(row.customerId)
     const open = (decision: Decision) => { close?.(); ask(row, decision) }
     return <>
@@ -363,7 +363,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     { key: "updated", label: "Updated", width: 140, min: 110, max: 300, text: row => date(row.updatedAt), sort: row => Date.parse(row.updatedAt) },
     { key: "created", label: "Requested", width: 140, min: 110, max: 300, text: row => date(row.createdAt), sort: row => Date.parse(row.createdAt) },
     { key: "actions", label: "Actions", width: 196, min: 130, max: 420, sortable: false, text: row => row.canReopen ? "Reopen request" : row.canReportIncomplete ? incomplete : row.alreadyVisible && row.canComplete ? "Mark completed" : row.canDecide ? "Approve or reject" : row.canComplete ? row.renewal ? "Schedule" : "Order" : row.canCancel ? "Withdraw" : "",
-      cell: row => row.canCancel || row.canDecide || row.canComplete || row.canReopen || row.canReportIncomplete ? <div className={styles.actions}>{buttons(row)}</div> : "—" },
+      cell: (row, position) => row.canCancel || row.canDecide || row.canComplete || row.canReopen || row.canReportIncomplete ? <div className={styles.actions}>{buttons(row, undefined, position)}</div> : "—" },
   ]
   const kept = ["request", ...(allCustomers ? ["customer"] : []), "status", ...(azure || allCustomers ? [] : ["quantity"]),
     ...(showActions ? ["actions"] : ["creator"]), "updated"]
