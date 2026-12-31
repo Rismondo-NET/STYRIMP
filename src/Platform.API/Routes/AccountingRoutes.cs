@@ -70,7 +70,6 @@ internal static class AccountingRoutes
         var state = await db.Set<AccountingConnection>().FromSqlRaw("SELECT * FROM accounting_connection FOR UPDATE").SingleAsync(token);
         if (state.Revision != revision) throw new BillingError("Accounting settings changed. Reload the page and try again.", 409);
         state.Revision++;
-        state.UpdatedAt = DateTimeOffset.UtcNow;
         return state;
     }
 
@@ -106,6 +105,8 @@ internal static class AccountingRoutes
         state.Address = input.Address;
         state.AllowPrivateAddress = allow;
         state.Enabled = enabled;
+        // Dates the connection itself. Earlier checks and reads prove nothing about new settings.
+        state.UpdatedAt = DateTimeOffset.UtcNow;
         await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId, "accounting.settings",
             "accounting", null, "success", new { state.Revision, enabled, allow, addressChanged = changed,
                 replaced = input.Token != null, removed = remove && input.Token == null }, token);
@@ -134,7 +135,7 @@ internal static class AccountingRoutes
         }
         else if (customer.AccountingNumber == null) throw new BillingError("This customer is already unlinked. Reload the list.", 409);
         customer.AccountingNumber = input.Number;
-        customer.UpdatedAt = state.UpdatedAt!.Value;
+        customer.UpdatedAt = DateTimeOffset.UtcNow;
         await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId,
             input.Number == null ? "accounting.unlinked" : "accounting.linked", "customer", customerId, "success", new { state.Revision }, token);
         await reads.CommitAsync(tx, state.Revision, CancellationToken.None);
@@ -227,12 +228,13 @@ internal static class AccountingRoutes
         if (number == null) return Missing("unlinked", "No accounting number is linked. Contact your administrator.");
         var link = new AccountingLink(customerId, number);
         var revision = state.Revision;
+        var connection = state.UpdatedAt;
         async Task<bool> Current() => await Number() == number &&
             await db.Set<AccountingConnection>().AnyAsync(c => c.Revision == revision && c.Enabled && c.Address == state.Address, token);
         using var operation = reads.Begin(revision, token);
         token = operation.Token;
         void Failed(AccountingFailure reason) => LogFailure(http, customerId, reason);
-        IResult Unknown() => Missing("unreadable", Unavailable, reads.Last(number, revision));
+        IResult Unknown() => Missing("unreadable", Unavailable, reads.Last(link, connection, revision));
         IResult Changed()
         {
             Failed(AccountingFailure.Changed);
@@ -264,7 +266,7 @@ internal static class AccountingRoutes
                     reads.Reserve();
                     reads.Forget(link, revision);
                     var pdf = await AccountingReader.DownloadAsync(reader, customerId, [link], id, version, () => DateTimeOffset.UtcNow,
-                        AccountingReads.MaxAge, reads.Last(number, revision), token, Current, Failed);
+                        AccountingReads.MaxAge, reads.Last(link, connection, revision), token, Current, Failed);
                     token.ThrowIfCancellationRequested();
                     if (pdf == null || !await Current())
                     {
@@ -277,7 +279,7 @@ internal static class AccountingRoutes
                     http.Response.Headers.XContentTypeOptions = "nosniff";
                     return Results.File(pdf.Bytes, "application/pdf", pdf.FileName);
                 }
-                var result = await reads.Read(reader, link, revision, token, Failed);
+                var result = await reads.Read(reader, link, connection, revision, token, Failed);
                 if (!await Current()) return Changed();
                 if (result.Unknown) return Unknown();
                 static string Amount(decimal value) => value.ToString(CultureInfo.InvariantCulture);

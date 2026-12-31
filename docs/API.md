@@ -1836,7 +1836,7 @@ Exact `Partner.Admin` only. The console requires a same-origin request. Keys are
 
 | Step | Effect |
 | --- | --- |
-| `prepare` | Also send a new `clientId` (UUID), write-only `value` (up to 8,192 characters) and future UTC `expiresAt`. Checks the pair in the configured tenant. Keeps the current app active, saves the checked pair encrypted and returns impact. The ID must differ from other original, current, previous and prepared apps. |
+| `prepare` | Also send a new `clientId` (UUID), write-only `value` (up to 8,192 characters) and future UTC `expiresAt`. Checks the pair in the configured tenant. Keeps the current app active, saves the checked pair encrypted and returns impact. The ID must differ from other original, current, previous and prepared apps. For the staff and Partner Center keys, the original client ID of the same app is also refused once it was replaced (400 `CREDENTIAL_CLIENT_ID_INVALID`). Recovery over SSH returns to it. |
 | `review` | Refreshes impact for a prepared change or for going back. Records `client_secret.reviewed` without checking credentials. |
 | `discard` | Removes the preparation. |
 | `switch` | Rechecks the prepared pair, saves the exact previous pair and activates the new one. |
@@ -2156,7 +2156,8 @@ The console maps the destination to a local page. Values are `general`, `custome
 - For devices, licenses, FLYTIMP and webhooks, `total` counts active customers with
   the respective module, active linked customers or receivers in scope. Webhooks
   exclude suspended customers and manually disabled receivers. A receiver disabled
-  by HTTP 410 remains visible while there is evidence for its current revision. `affectedCount`
+  by HTTP 410 remains visible while there is evidence for its current revision.
+  Tests and deliveries from before the latest secret rotation do not count as success. `affectedCount`
   counts entries needing attention, unverified or waiting. `affected` lists up to eight
   of them with local customer `name` and `reason`, most urgent first. A receiver for
   all customers is labelled accordingly. The last success is the newest in the group,
@@ -3172,7 +3173,8 @@ Only exact `Partner.Admin` may use `/api/v1/admin/accounting`. The console check
 the origin of writes. Send JSON up to 8 KiB. All edits and checks take the
 current integer `revision`. Stale requests return 409. Every successful edit
 advances the shared revision, returns `{revision}`, cancels pending reads, clears cached invoice reads and provider pauses
-and writes an audit event without the token or customer number.
+and writes an audit event without the token or customer number. A link change keeps `updatedAt`, so it keeps the
+connection evidence and the last good read time of unchanged links.
 
 | Method | Path under the settings route | Request and result |
 | --- | --- | --- |
@@ -3182,7 +3184,7 @@ and writes an audit event without the token or customer number.
 | PUT | `/customers/{customerId}` | `{revision, number}` links a number or unlinks it with explicit null. |
 
 `address` is an HTTPS origin or null. Both switches default to false.
-`updatedAt` is UTC or null before the first change. `tokenState` is `missing`,
+`updatedAt` is the UTC time the connection settings were last saved, or null before that. `tokenState` is `missing`,
 `saved`, `unreadable` or `unavailable` (storage is unconfigured). The API never
 returns the token. Omitting it keeps the saved value only for the exact same
 address. Send a new bearer token of up to 4,096 characters to replace it.

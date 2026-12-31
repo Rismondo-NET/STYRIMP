@@ -644,13 +644,19 @@ and check that source on its own page.
 - Request mail covers staff and customer messages. Check the mail setup and
   the latest batch in **Notifications**. The server must have accepted mail for
   every recipient attempted. Branding changes keep the delivery history valid.
-  A change to delivery settings requires fresh evidence.
+  A change to delivery settings requires fresh evidence. A refused recipient
+  address alone keeps mail **Working** while the server accepted another mail in
+  the last 30 days. Check the recipient addresses in **Notifications**. If the
+  server gives no clear reason (a plain 554), it counts as a general failure.
 - A webhook receiver that returned HTTP 410 needs attention. A successful test
   can confirm a receiver without deliveries if it applies to the current settings.
+  After you rotate the signing secret, send a new test. Earlier tests and
+  deliveries do not confirm the new secret.
   Mail and webhook successes are current for 30 days.
 - **Accounting** uses the latest **Check connection** result or successful invoice
-  download since the last settings change. Run the check again if the last success
-  was more than 30 days ago. Only administrators can see check results in Activity.
+  download since the last settings change. Linking or unlinking a customer number
+  keeps that result. Run the check again if the last success was more than 30 days
+  ago. Only administrators can see check results in Activity.
 - **Certificate** checks the certificate served locally. Check the listener if
   it does not answer. Check the names and fingerprint if they do not match.
   Replacement warnings start 30 days before expiry for manually installed

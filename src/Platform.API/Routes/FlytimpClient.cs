@@ -14,8 +14,9 @@ internal sealed class FlytimpFailure(string message, DateTimeOffset? retry = nul
 
 internal sealed class FlytimpClient(IHttpClientFactory factory)
 {
-    // One limit for the whole read, apart from the timeout of each request. Tests shorten it.
+    // One limit for the whole read, apart from the timeout of each request. Tests move the clock.
     internal TimeSpan Deadline { get; init; } = TimeSpan.FromSeconds(10);
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     internal static string? Address(string? input)
     {
@@ -69,9 +70,9 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
     internal async Task<(string Id, string Name, string Summary)> Read(string url, string credential,
         string tenantId, string? expectedId, CancellationToken token)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(Deadline);
-        token = deadline.Token;
+        using var deadline = new CancellationTokenSource(Deadline, Clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
+        token = linked.Token;
         using var client = factory.CreateClient("Flytimp");
         client.BaseAddress = new Uri(url + "/api/automation/v1/");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);

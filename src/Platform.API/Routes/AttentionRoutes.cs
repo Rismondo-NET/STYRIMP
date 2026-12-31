@@ -78,8 +78,10 @@ public static class AttentionRoutes
             var today = SubscriptionDates.LocalDate(readAt);
             // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
             var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
-            var identities = await SignInAccounts.IdentitiesAsync(db, token);
-            var dependent = admin ? await SignInAccounts.DependentCustomersAsync(db, identities, missingApp, token) : [];
+            // Only administrators see sign-in facts. Matching them reads saved tenant IDs, so nobody else loads those,
+            // and one customer's alerts load only that customer's.
+            var identities = admin ? await SignInAccounts.IdentitiesAsync(db, token, customerId) : db.CustomerIdentities.Where(i => false);
+            var dependent = admin ? await SignInAccounts.DependentCustomersAsync(db, identities, missingApp, token, customerId) : [];
             // Exact Partner.Admin only. Customers, device operators and other spellings of the role get no return windows.
             // One statement reads the windows together with the sync they belong to.
             var windows = !admin || !partner || !seesLicenses ? null
