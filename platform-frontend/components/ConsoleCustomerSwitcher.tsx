@@ -17,6 +17,7 @@ export default function ConsoleCustomerSwitcher({ customers, customerId, allCust
   const open = (id: string) => startTransition(() => router.push(switchedAddress(pathname, params, id), { scroll: false }))
   // Billed cost shows one customer, the rest of these tabs show all of them.
   const billedCost = params.get("tab") === "invoices" && params.get("view") === "history"
+  if (billing && params.get("tab") === "recurring-sales") return <>Billing · All active customers</>
   if (billing && !billedCost && ["usage", "invoices"].includes(params.get("tab") ?? "")) return <>MSP settings · All customers</>
   if (!hasCustomers) return <>{unavailable ? "Customer unavailable" : "Partner console"}</>
   return <CustomerSwitcher preview={preview} customers={customers} customerId={customerId} unavailable={unavailable} disabled={busy || pending} onSelect={open}

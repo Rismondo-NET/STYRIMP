@@ -11,6 +11,8 @@ import { notFound } from "next/navigation"
 import { autopilotCustomers, previewScope } from "@/components/preview/fixtures"
 import { selectCustomer } from "@/lib/customer-selection"
 import PortalShell from "@/components/PortalShell"
+import RecurringSalesPage from "./RecurringSalesPage"
+import { sampleSales } from "../preview/recurring-sales"
 import AdminBilling from "./AdminBilling"
 import EstimateView from "./EstimateView"
 import { CustomerPricing, PriceLists } from "./PricingSettings"
@@ -79,7 +81,8 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
   const adminEstimate = { ...estimate, subscriptions: lines.map((subscription, i) => ({ subscription, daysToRenewal: [19, 65, null][i],
     pricing: i === 2 ? null : { cost: i ? 120 : 10, markupPercent: 12.5, erpPrice: i ? 130 : 13, aboveErp: i === 1 } })) }
   return <PortalShell preview variant="admin" active="billing" me={me} customers={empty ? [] : autopilotCustomers} customerId={customer?.id} unavailableId={customer ? undefined : query.customerId}>
-    {query.tab === "quotations" ? <Quotations staff customerId={customer?.id ?? "demo"} name={customer?.name ?? "Contoso Manufacturing"} preview={sampleQuotations(true).map(q => query.state === "repriced" ? { ...q, currency: "CHF" } : q)} /> :
+    {query.tab === "recurring-sales" ? <RecurringSalesPage report={sampleSales(customers, query.state)} /> :
+      query.tab === "quotations" ? <Quotations staff customerId={customer?.id ?? "demo"} name={customer?.name ?? "Contoso Manufacturing"} preview={sampleQuotations(true).map(q => query.state === "repriced" ? { ...q, currency: "CHF" } : q)} /> :
       query.tab === "customer-invoices" ? <AccountingInvoices admin customerId={customer?.id ?? "demo"} preview={sampleAccount(query.state)} /> :
       query.tab === "invoices" ? <PartnerInvoicesPage {...previewView(query)} /> :
       query.tab === "azure" ? <AzureCosts admin preview customerId={customer?.id} data={{ ...usage, portalVisible: customer?.azureEnabled }} /> :

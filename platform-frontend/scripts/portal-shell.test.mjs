@@ -310,3 +310,60 @@ test("an unconfirmed switch warns both staff roles throughout the console only",
     assert.doesNotMatch(shell(me.roles), /needs confirmation/)
   }
 })
+
+test("only exact partner administrators can read recurring sales through the billing proxy", async () => {
+  let role = ""
+  let calls = 0
+  const proxy = load("../app/api/v1/admin/billing/[...action]/route.ts", {
+    "next/server": { NextResponse: Response }, "@/lib/client-secrets/access.mjs": access,
+    "@/lib/auth": { safeAuth: () => role ? { user: { roles: [role] } } : null },
+    "@/lib/server-api": { proxyToPlatformApi: (_, path) => {
+      assert.equal(path, "/api/v1/admin/billing/recurring-sales")
+      calls++
+      return new Response()
+    } },
+  })
+  const send = method => proxy[method]({ method, nextUrl: { search: "" } }, { params: Promise.resolve({ action: ["recurring-sales"] }) })
+  assert.equal((await send("GET")).status, 401)
+  for (role of ["Customer.Admin", "Customer.BillingReader", "Partner.DeviceOperator", "partner.admin"])
+    assert.equal((await send("GET")).status, 403)
+  role = "Partner.Admin"
+  for (const method of ["POST", "PUT"]) assert.equal((await send(method)).status, 405)
+  assert.equal(calls, 0)
+  const response = await send("GET")
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get("cache-control"), "no-store")
+  assert.equal(calls, 1)
+})
+
+test("the recurring sales tab is admin-only and distinguishes empty, incomplete and failed reports", () => {
+  const billing = require("../lib/billing.ts")
+  const { BillingTabs } = load("../components/billing/AzureUsage.tsx", {
+    "next/navigation": { useSearchParams: () => new URLSearchParams("customerId=chosen") },
+    "@/components/ui/button": {}, "@/lib/server-clock": {}, "@/lib/billing": billing,
+    "@/lib/navigation": navigation, "@/lib/source": require("../lib/source.ts"), "@/lib/azure-sync": require("../lib/azure-sync.ts"),
+    "../azure/Costs.module.css": {},
+  }, { URLSearchParams })
+  const portal = renderToStaticMarkup(createElement(BillingTabs, { admin: false, access: { licenseBilling: true, azureBilling: true, invoices: true } }))
+  assert.doesNotMatch(portal, /recurring-sales|Recurring sales/)
+  const { sampleSales } = require("../components/preview/recurring-sales.ts")
+  const page = load("../components/billing/RecurringSalesPage.tsx", {
+    "./AzureUsage": { BillingTabs }, "@/lib/billing": billing, "@/lib/recurring-sales": require("../lib/recurring-sales.ts"),
+    "@/lib/inventory-table": require("../lib/inventory-table.ts"), "@/components/ui/button": { Button: "button" },
+    "@/components/AlertProvider": { ConsoleUserId: require("react").createContext("example") },
+    "@/components/inventory/InventoryTable": { InventoryTable: props => createElement("div", null,
+      props.localExport(props.rows, props.defaults.keys), props.details(props.rows[0]), props.actions(props.rows[0])) },
+  }).default
+  const render = report => renderToStaticMarkup(createElement(page, { report }))
+  assert.match(render(null), /role="alert".*could not be loaded/)
+  assert.match(render(sampleSales([])), /No active customers with licenses/)
+  const html = render(sampleSales([{ id: "a&b", name: "Example" }]))
+  assert.match(html, /tab=recurring-sales" aria-current="page"/)
+  assert.match(html, /Incomplete estimate.*1 subscription has no selling price/)
+  assert.match(html, /Annual · EUR.*Monthly · EUR/)
+  assert.match(html, /1 of 1 stored subscriptions priced<.*1 of 2 stored subscriptions priced · Incomplete/)
+  const outdated = render(sampleSales([{ id: "a", name: "Example" }], "failed"))
+  assert.match(outdated, /1 of 1 stored subscriptions priced · Incomplete/)
+  assert.match(html, /Export CSV · 2 matching rows/)
+  assert.match(html, /href="\?tab=licenses&amp;customerId=a%26b"/)
+})

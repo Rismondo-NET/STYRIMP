@@ -7,6 +7,8 @@ import CustomerUnavailable from "@/components/CustomerUnavailable"
 import AzureUsage, { BillingTabs, type SyncStatus } from "@/components/billing/AzureUsage"
 import { redirect } from "next/navigation"
 import PortalShell from "@/components/PortalShell"
+import RecurringSalesPage from "@/components/billing/RecurringSalesPage"
+import type { RecurringSales } from "@/lib/recurring-sales"
 import AdminBilling from "@/components/billing/AdminBilling"
 import { requirePageSession } from "@/lib/page-session"
 import { billing, type AdminLine, type Customer, type Estimate, type Lists } from "@/lib/billing"
@@ -33,6 +35,12 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         : <AzureReport admin customerId={customer.id} query={query} /> :
         <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs tab={query.tab} />
           <CustomerUnavailable problem={problem} canAdd /></section>}
+    </PortalShell>
+  }
+  if (query.tab === "recurring-sales") {
+    const [scope, report] = await Promise.all([loadPartnerScope(query.customerId, false), loadOptionalJson<RecurringSales>(billing + "/recurring-sales")])
+    return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} hasCustomers={scope.hasCustomers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>
+      <RecurringSalesPage report={report.data} />
     </PortalShell>
   }
   if (query.tab === "usage") {

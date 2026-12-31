@@ -2352,9 +2352,38 @@ the license rate.
 | GET | `/lists/{id}/review` | For a completed inactive list, return `activeId`, `activeFile`, `activeRows` and nullable `warning` compared with the current list for that market and month |
 | GET | `/lists/{id}/changes` | Read-only offer comparison for partner administrators. Optional `against` (upload GUID), `kind` (added, removed, repriced, ambiguous), `search` and one-based `page`. See below |
 | POST | `/lists/{id}/activate` | Confirm a held list or restore a previous completed list with the reviewed `activeId`. Returns `id`. The switch and audit are atomic. Missing candidate returns 404, ineligible candidate, mismatched market or month, or a changed active list returns 409 |
+| GET | `/recurring-sales` | Current list estimates for all active customers, grouped by currency and billing cycle. Read-only with `Cache-Control: no-store`. See below |
 | GET | `/customers/{customerId}/estimate` | As below with each subscription wrapped under `subscription`, plus nullable `daysToRenewal` (auto-renew only, Vienna dates) and `pricing` (unit cost, markupPercent, sellingPrice, erpPrice, total and aboveErp) |
 | GET | `/customers/{customerId}/estimate-options` | Required positive integer `quantity`, optional `search` (up to 100 characters, literal name or product/SKU match). Returns `currency`, `more` and up to 50 priced `options` with `name`, `unitPrice` and an `item` ready for the PDF request. Refine the search when `more` is true |
 | POST | `/customers/{customerId}/estimate-pdf` | Download a non-binding estimate as an `application/pdf` attachment with `Cache-Control: no-store`. See below |
+
+**Recurring sales.** The response contains `asOf`, `customers`, `totals`, `unpriced`
+and `incomplete`. One snapshot covers stored active license subscriptions,
+the current UTC month's active lists and the same pricing rules as the
+individual estimate. No sync runs. Portal visibility switches do not limit
+this administrator report. It excludes Azure usage, VAT and actual invoices.
+
+Each customer has `id`, `name`, `markupMissing` (after inheritance), nullable
+`subscriptionsReadAt` and `lastSyncStatus`, `inventoryStale`, `unpriced`,
+`incomplete` and `totals`. The time since the last successful read is the
+difference between `asOf` and `subscriptionsReadAt`. A missing read, a failed
+latest sync or a read older than 48 hours or in the future sets
+`inventoryStale`. An active customer without the `licenses` module is listed
+only while stored active subscriptions remain. The customer
+is incomplete if the inventory is stale or any stored subscription lacks a
+selling price. The whole report is incomplete if any customer is incomplete.
+An empty totals array means no active licenses in storage. Check the read
+time before interpreting an empty array.
+
+Both `totals` arrays group by `currency` and `billingCycle` without conversion.
+Each group has `subscriptions` and `unpriced` counts. Unpriced subscriptions
+include those without a markup or a matching list price. Only lines with
+both prices contribute to `sellingPrice`, `partnerCost` and `margin` (selling
+price less partner cost). These values are null without a priced line.
+`marginPercent` is 100 times the group's margin divided by its selling price,
+rounded to two decimal places, or null for zero or unknown sales.
+`costWithoutSellingPrice` separately sums known costs on excluded lines,
+or is null when none are known.
 
 **Price estimate PDFs.** Send a JSON body up to 128 KiB with `items` (1–50),
 `validDays` (1–30, defaults to 14) optional `note` (up to 500 characters) and optional `currency`.

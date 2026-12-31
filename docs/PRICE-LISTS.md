@@ -27,6 +27,30 @@ leaves prices on request. Older lists stay visible for diagnosis. There is no
 country or currency substitution. The UI uses de-AT numbers, Europe/Vienna
 timestamps and English labels. No tax calculation, payment or order occurs.
 
+## Recurring license sales
+
+In **Billing → Recurring sales**, a partner administrator can see estimates
+for all active customers with licenses at today's list prices. Running terms keep their
+original price. The estimates exclude VAT, Azure usage and actual invoices.
+
+Each currency and billing cycle has its own total. A subscription billed
+annually stays annual. Only subscriptions with a selling price and partner
+cost count towards the amounts. Margin is the difference between the two.
+The percentage uses the total selling price as its base and stays blank
+when that price is zero or unknown.
+
+**Incomplete** means a selling price is missing or the latest inventory
+read failed, never succeeded or is more than 48 hours old. An outdated
+inventory marks every total, because it can hide subscriptions. Open a row to
+check the last successful read, missing markup and any known cost excluded
+from the estimate. Choose **Open estimate** to check the subscriptions.
+Sync licenses or check the current price list and markup as needed.
+
+Search, filter by billing cycle or select **Incomplete** to narrow the rows.
+The totals still cover all listed customers. **Export CSV** includes all
+matching rows in the selected order, with the chosen columns, currency,
+cycle, completeness and read times. Keep the file with partner staff.
+
 ## Quotations
 
 Non-binding. Accepting does not place an order. Microsoft's prices at the time of ordering apply.
