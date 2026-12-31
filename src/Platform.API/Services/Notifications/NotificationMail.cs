@@ -157,6 +157,6 @@ internal sealed partial class SmtpNotificationSender(NotificationMail settings) 
     private static bool RefusedRecipient(SmtpException ex) =>
         ex is SmtpFailedRecipientException || (int)ex.StatusCode == 556 || BadDestination().IsMatch(ex.Message);
 
-    [GeneratedRegex(@"server response was: 5\.1\.(1|2|3|6|10)(?!\d)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[^:]*server response was: 5\.1\.(1|2|3|6|10)(?!\d)", RegexOptions.CultureInvariant)]
     private static partial Regex BadDestination();
 }

@@ -136,6 +136,7 @@ public sealed class NotificationTests
     [InlineData("RCPT", 554, "RecipientRefused", "5.1.10 No mail for this domain")]
     [InlineData("RCPT", 554, "Rejected")]
     [InlineData("RCPT", 554, "Rejected", "5.7.1 Relay denied")]
+    [InlineData("RCPT", 554, "Rejected", "5.7.1 Relay denied, upstream server response was: 5.1.1 Unknown address")]
     [InlineData("RCPT", 450, "TemporaryFailure")]
     [InlineData("MAIL", 550, "Rejected")]
     [InlineData("MAIL", 554, "Rejected", "5.1.8 Bad sender")]
