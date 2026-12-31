@@ -162,26 +162,35 @@ internal sealed partial class EstimateService(PlatformDbContext db)
             throw new BillingError("Set a billing country for this customer before creating an estimate.");
         var currency = settings.Currency;
         var day = DateOnly.FromDateTime(now.UtcDateTime);
-        var month = new DateOnly(day.Year, day.Month, 1);
-        var list = await db.PriceListUploads.AsNoTracking().SingleOrDefaultAsync(x => x.Market == market && x.Active && x.Month == month, token);
+        var list = await CurrentLists(day).SingleOrDefaultAsync(x => x.Market == market, token);
         var rows = await LoadRowsAsync(list, currency, day, keys, token);
         return (list, customer.BillingMarkupPercent ?? settings.MarkupPercent, currency, customer, rows);
     }
+
+    private IQueryable<PriceListUpload> CurrentLists(DateOnly day)
+    {
+        var month = new DateOnly(day.Year, day.Month, 1);
+        return db.PriceListUploads.AsNoTracking().Where(x => x.Active && x.Month == month);
+    }
+
+    private IQueryable<PriceListItem> EffectiveRows(string currency, DateOnly day, string[] products) =>
+        db.PriceListItems.AsNoTracking().Where(i => i.Currency == currency && products.Contains(i.ProductId) &&
+            i.EffectiveStart <= day && (i.EffectiveEnd == null || i.EffectiveEnd >= day));
+
+    private static ProductKey RowKey(PriceListItem i) => new(i.ProductId, i.SkuId, i.TermDuration, i.BillingPlan, i.Segment);
 
     private async Task<ILookup<ProductKey, PriceListItem>> LoadRowsAsync(PriceListUpload? list, string currency,
         DateOnly day, IEnumerable<ProductKey?> keys, CancellationToken token, int? quantity = null)
     {
         var wanted = keys.OfType<ProductKey>().ToArray();
         var products = wanted.Select(k => k.Product).Distinct().ToArray();
-        // Large searches also filter by SKU and quantity tier, because one product can hold thousands of rows.
-        var skus = quantity == null ? [] : wanted.Select(k => k.Sku).Distinct().ToArray();
+        // One product can hold thousands of SKUs, even for a single requested seat change.
+        var skus = wanted.Select(k => k.Sku).Distinct().ToArray();
         List<PriceListItem> rows = list == null || products.Length == 0 ? [] :
-            await db.PriceListItems.AsNoTracking().Where(i => i.UploadId == list.Id && i.Market == list.Market &&
-                i.Currency == currency && products.Contains(i.ProductId) && i.EffectiveStart <= day &&
-                (i.EffectiveEnd == null || i.EffectiveEnd >= day) &&
-                (quantity == null || (skus.Contains(i.SkuId) && (i.TierMin == null || i.TierMin <= quantity) &&
+            await EffectiveRows(currency, day, products).Where(i => i.UploadId == list.Id && i.Market == list.Market &&
+                skus.Contains(i.SkuId) && (quantity == null || ((i.TierMin == null || i.TierMin <= quantity) &&
                     (i.TierMax == null || i.TierMax >= quantity)))).ToListAsync(token);
-        return rows.ToLookup(i => new ProductKey(i.ProductId, i.SkuId, i.TermDuration, i.BillingPlan, i.Segment));
+        return rows.ToLookup(RowKey);
     }
 
     internal async Task<CustomerPrice> LookupAsync(Guid customerId, ProductKey key, int quantity, CancellationToken token)
@@ -212,26 +221,31 @@ internal sealed partial class EstimateService(PlatformDbContext db)
         var now = DateTimeOffset.UtcNow;
         // The inventory and its sync timestamp must come from the same snapshot.
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
-        var subscriptions = await LicenseRequestPolicy.VisibleSubscriptions(db.LicenseSubscriptions, canOpenAzure: false).AsNoTracking()
-            .Where(s => s.CustomerId == customerId && s.Status != null && s.Status.ToLower() == "active")
+        var subscriptions = await ActiveSubscriptions().Where(s => s.CustomerId == customerId)
             .OrderBy(s => s.CommitmentEndAt).ThenBy(s => s.FriendlyName).ToListAsync(token);
         var identified = subscriptions.Select(s => (Sub: s, Key: Pricing.Identify(s))).ToArray();
         var book = await LoadAsync(customerId, identified.Select(x => x.Key), now, token);
         await snapshot.CommitAsync(token);
-        var lines = identified.Select(pair =>
-        {
-            var (sub, key) = pair;
-            var count = sub.Quantity ?? 0;
-            var row = key == null ? null : Pricing.Match(book.Rows[key], count, DateOnly.FromDateTime(now.UtcDateTime));
-            var price = row == null ? null : Pricing.Calculate(row, book.Markup, count);
-            var dates = SubscriptionDates.Read(sub.RawPayload, sub.CommitmentEndAt);
-            var line = new CustomerLine(sub.Id, sub.FriendlyName ?? sub.SkuPartNumber ?? "License subscription",
-                sub.Quantity, Pricing.Plan(sub.BillingCycle ?? ""), dates.TermEnd, sub.AutoRenewEnabled,
-                price?.SellingPrice, price?.Total, book.Currency, dates.NoEndDate);
-            return new AdminLine(line, price, sub.AutoRenewEnabled == true && dates.TermEnd is { } end
-                ? SubscriptionDates.LocalDate(end).DayNumber - SubscriptionDates.LocalDate(now).DayNumber : null);
-        }).ToArray();
+        var lines = identified.Select(pair => EstimateLine(pair.Sub, pair.Key, book.Rows, book.Markup, book.Currency, now)).ToArray();
         return new(now, book.List?.Month, lines, Pricing.Totals(lines.Select(x => x.Subscription)),
             book.Customer.LicensesLastSyncSuccessAt, book.Customer.LicensesLastSyncStatus);
+    }
+
+    private IQueryable<LicenseSubscription> ActiveSubscriptions() =>
+        LicenseRequestPolicy.VisibleSubscriptions(db.LicenseSubscriptions, canOpenAzure: false).AsNoTracking()
+            .Where(s => s.Status != null && s.Status.ToLower() == "active");
+
+    private static AdminLine EstimateLine(LicenseSubscription sub, ProductKey? key, ILookup<ProductKey, PriceListItem> rows,
+        decimal? markup, string currency, DateTimeOffset now)
+    {
+        var count = sub.Quantity ?? 0;
+        var row = key == null ? null : Pricing.Match(rows[key], count, DateOnly.FromDateTime(now.UtcDateTime));
+        var price = row == null ? null : Pricing.Calculate(row, markup, count);
+        var dates = SubscriptionDates.Read(sub.RawPayload, sub.CommitmentEndAt);
+        var line = new CustomerLine(sub.Id, sub.FriendlyName ?? sub.SkuPartNumber ?? "License subscription",
+            sub.Quantity, Pricing.Plan(sub.BillingCycle ?? ""), dates.TermEnd, sub.AutoRenewEnabled,
+            price?.SellingPrice, price?.Total, currency, dates.NoEndDate);
+        return new AdminLine(line, price, sub.AutoRenewEnabled == true && dates.TermEnd is { } end
+            ? SubscriptionDates.LocalDate(end).DayNumber - SubscriptionDates.LocalDate(now).DayNumber : null);
     }
 }

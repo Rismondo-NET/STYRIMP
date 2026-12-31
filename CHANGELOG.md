@@ -13,6 +13,9 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **The first customer is read by itself.** After the first customer is added, STYRIMP queues the existing read-only device and license syncs for the areas that are on. It is tried once. If queueing fails, setup says so at once and the regular hourly sync reads the customer anyway, or you choose Sync now. Two administrators adding customers together decide once. If background jobs are off, no sync is on or Partner Center asks to wait, the customer page and the list say so and name the next step. Only the first customer's own result counts. It reads only.
 - **Back up now in Finish setup.** One button runs a backup with your saved backup settings, waits for the host and closes the step only when the host lists a verified backup. It never starts by itself and never changes the schedule.
 - **End service.** Partner administrators can [review open work and access](docs/GETTING-STARTED.md#end-service-for-a-customer), export requests and licenses, and record or undo manual Microsoft checks before suspending a customer. Suspension keeps records and leaves subscriptions and consent unchanged.
+- **Connection status.** **Settings > Connection status** shows in one list whether syncs, invoices, accounting, FLYTIMP, mail, webhooks, backups, the certificate and app secrets work, with the last success, the affected customers and the next step.
+- **Recurring sales.** **Billing > Recurring sales** shows partner administrators the selling price, partner cost and margin of all active license subscriptions at current list prices, separate by currency and billing cycle. Missing prices and outdated inventories are marked.
+- **Estimated request costs.** The license cart estimates added seats and says when a price is missing. In **Orders**, partner administrators see today's selling price and partner cost in the request details. STYRIMP saves no price with the request.
 
 ### Changed
 
@@ -33,8 +36,13 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 ### Fixed
 
 - **Safer device moves.** STYRIMP checks every page before removal, requires an existing destination and leaves at least one device in each source group. It blocks separate removals from the groups involved and can restore the saved profile when a new registration has none. Older moves that already removed a device can try once to create a missing group. If a device is missing, a return fails or a move is unconfirmed, Operations names the original group and explains what to check before registering again.
+- **Webhooks and setup.** A request that could not be completed is no longer reported as rejected. Setup refuses host names that are too long for a Microsoft sign-in address.
 
 ## 0.4.20 · 30.12.2026
+
+### Known issue
+
+- **Moving Autopilot devices.** Until you install 0.4.21, choose an existing destination group and leave at least one device in the group you move from. If Microsoft refuses the new registration after the old group disappeared, the device can stay unregistered. **Operations** then says so. Register the device again in STYRIMP or Partner Center. Installations with device changes turned off are not affected.
 
 ### Fixed
 

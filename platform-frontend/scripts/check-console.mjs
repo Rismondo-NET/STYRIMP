@@ -26,6 +26,7 @@ import { checkBackdrop } from "./check-backdrop.mjs"
 import { checkSeatComparison } from "./check-seat-comparison.mjs"
 import { checkPartnerInvoices } from "./check-partner-invoices.mjs"
 import { checkFavourites } from "./check-favourites.mjs"
+import { checkConnectionStatus } from "./check-connection-status.mjs"
 import { checkSecurityChecks } from "./check-security-checks.mjs"
 import { withPreview } from "./console-browser.mjs"
 
@@ -317,6 +318,7 @@ await withPreview(async newTab => {
   await checkFavourites(other)
   await checkPartnerInvoices(other)
   await checkSecurityChecks(other)
+  await checkConnectionStatus(other)
   await checkAccounting(other)
   await checkQuotations(other)
   await checkDiscovery(other)

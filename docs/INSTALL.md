@@ -620,6 +620,46 @@ switches the staff cookie names. Sign in again when prompted.
 Restrict access to administration names separately
 if they should be reachable only from a private network.
 
+## Connection status
+
+Open **Settings > Connection status** as a partner administrator. The list covers
+all customers. Open a row for the reason, the next step and a link to the relevant
+settings. For customer syncs, the list shows the latest success across the group.
+The details name up to eight affected customers or webhook scopes. Times are in
+Vienna time. **Refresh status** rereads saved results and checks the local HTTPS
+listener. It does not contact providers, start jobs or send test messages.
+
+**Needs attention** comes first. **Waiting** means work is pending or paused.
+**Off** means the feature is disabled or no active customer uses it. **Not verified**
+means there is no reliable result. If a source could not be read, refresh the list
+and check that source on its own page.
+
+- Background jobs use the job server heartbeat. Inventory syncs go out of date
+  after 6 hours for licenses and 48 hours for devices. The limit is 48 hours for
+  Azure usage, Microsoft invoices and verified backups. An overdue sync still
+  needs attention while a retry is pending. If scheduled syncs have stopped,
+  check **General > Background jobs**.
+- Open the customer to refresh a FLYTIMP report after a day or a temporary error.
+  A rejected or expired credential needs attention.
+- Request mail covers staff and customer messages. Check the mail setup and
+  the latest batch in **Notifications**. The server must have accepted mail for
+  every recipient attempted. Branding changes keep the delivery history valid.
+  A change to delivery settings requires fresh evidence.
+- A webhook receiver that returned HTTP 410 needs attention. A successful test
+  can confirm a receiver without deliveries if it applies to the current settings.
+  Mail and webhook successes are current for 30 days.
+- **Accounting** uses the latest **Check connection** result or successful invoice
+  download since the last settings change. Run the check again if the last success
+  was more than 30 days ago. Only administrators can see check results in Activity.
+- **Certificate** checks the certificate served locally. Check the listener if
+  it does not answer. Check the names and fingerprint if they do not match.
+  Replacement warnings start 30 days before expiry for manually installed
+  certificates. Caddy renews its internal certificates automatically.
+- **App registrations** shows the expiry of each active secret. Warnings start
+  30 days before expiry. A pending change shows **Waiting**, an unreadable
+  credential needs attention and a missing date shows **Not verified**.
+  Customer sign-in shows **Off** until configured.
+
 ## General settings and recovery
 
 Fresh installs and manual upgrades install `styrimp-settings.path` and

@@ -76,6 +76,8 @@ type Props<T> = {
     label?: string
     exportControl?: (keys: string[]) => ReactNode
   }
+  /** All matching local rows in display order, before rendering is limited. */
+  localExport?: (rows: T[], keys: string[]) => ReactNode
   columns: Column<T>[]
   defaults: Layout
   identity: (row: T) => { icon: ReactNode; secondary: ReactNode; copy?: string }
@@ -466,6 +468,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     }
   }}>
     {server?.exportControl?.(layout.keys)}
+    {!server && props.localExport?.(results, layout.keys)}
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
     {selectedRows.length > 0 && <div className={styles.bar}>
       <span role="status">{selectedRows.length} selected{outside > 0 && ` (${outside} outside this view)`}</span>

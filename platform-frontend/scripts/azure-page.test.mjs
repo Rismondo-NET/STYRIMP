@@ -2,6 +2,7 @@ import { rowSubjects, statusCategories } from "../lib/inventory-table.ts"
 import { syncDemo } from "../components/preview/azure-costs.ts"
 import * as azureSync from "../lib/azure-sync.ts"
 import * as billing from "../lib/billing.ts"
+import * as requestPrices from "../lib/request-prices.ts"
 import * as source from "../lib/source.ts"
 import * as navigation from "../lib/navigation.ts"
 import * as roles from "../lib/roles.ts"
@@ -47,6 +48,7 @@ const table = component("licenses/RequestsTable", {
   "@/components/ui/search": component("ui/search", ui),
   "@/lib/dashboard-data": { awaitsApproval, isApprovedRequest },
   "@/lib/renewal-requests": renewals,
+  "@/lib/request-prices": requestPrices,
   "@/lib/server-clock": { useServerNow: () => Date.now() },
   "@/lib/busy": { useBusy: () => {} },
   "@/lib/datetime": { formatDateTime },
@@ -203,8 +205,10 @@ test("only partners see the manual check note for an unchecked offer", async () 
       const row = { id: "linked", actionType: "buy", status: "approved", updatedAt: "2026-12-19T08:13:00Z", offerChecked }
       const stream = await renderToReadableStream(createElement(PagedRequests, { audience, requestId: row.id, actions: [row] }))
       const html = await new Response(stream).text()
+      assert.equal(html.includes("Estimated today"), audience === "admin")
       assert.equal(html.includes("Check the offer before ordering."), audience === "admin" && offerChecked === false)
       const closed = await new Response(await renderToReadableStream(createElement(PagedRequests, { audience, actions: [row] }))).text()
+      assert.doesNotMatch(closed, /Estimated today|Checking today’s price/)
       assert.equal(closed.includes("Offer not checked"), audience === "admin" && offerChecked === false)
     }
   }

@@ -977,6 +977,7 @@ app.MapAttentionRoutes();
 app.MapSetupRoutes();
 app.MapEndServiceRoutes(JsonMessage);
 app.MapSecurityCheckRoutes();
+app.MapConnectionStatusRoutes();
 app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();

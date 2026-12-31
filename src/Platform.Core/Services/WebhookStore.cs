@@ -58,7 +58,17 @@ public static class WebhookEvents
                 .AnyAsync(x => x.CustomerId == item.CustomerId && x.TargetId == item.TargetId, token) ||
             await LicenseRequestPolicy.AzureRequests(db.LicenseCommerceActions)
                 .AnyAsync(x => x.CustomerId == item.CustomerId && x.Id == item.TargetId, token));
-        return action with { Area = azure ? "azure" : "requests" };
+        return action with { Area = azure ? "azure" : "requests",
+            Message = CouldNotComplete(item) ? ActivityActions.CouldNotCompleteForStaff : action.Message };
+    }
+
+    // Both outcomes share one stored action. Activity tells them apart in the same way.
+    private static bool CouldNotComplete(AuditEvent item)
+    {
+        if (item.Action != "licenses.commerce_action.rejected" || item.Detail == null) return false;
+        using var detail = JsonDocument.Parse(item.Detail);
+        return detail.RootElement.ValueKind == JsonValueKind.Object &&
+            detail.RootElement.TryGetProperty("couldNotComplete", out var value) && value.ValueKind == JsonValueKind.True;
     }
 
     /// <summary>How often the customer was suspended so far, or null while it is not active. One statement, so both belong together.</summary>

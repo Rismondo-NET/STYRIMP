@@ -150,7 +150,7 @@ internal static class AccountingRoutes
     }
 
     private static async Task<IResult> Test(HttpContext http, PlatformDbContext db, AccountingTokenStore store,
-        AccountingReads reads, AccountingReaderFactory create, CancellationToken token)
+        AccountingReads reads, AccountingReaderFactory create, IAuditService audit, CancellationToken token)
     {
         var input = await BillingRoutes.ReadAsync<Check>(http, token);
         var state = await db.Set<AccountingConnection>().AsNoTracking().SingleAsync(token);
@@ -159,6 +159,19 @@ internal static class AccountingRoutes
             throw new BillingError("Save the address and token and turn on accounting first.", 409);
         using var operation = reads.Begin(state.Revision, token);
         reads.Reserve(check: true);
+
+        async Task RecordAsync(string result)
+        {
+            // A reply for an earlier configuration must never validate the next one.
+            await using var tx = await db.Database.BeginTransactionAsync(token);
+            var active = await db.Set<AccountingConnection>().FromSqlRaw("SELECT * FROM accounting_connection FOR SHARE")
+                .AsNoTracking().SingleAsync(token);
+            if (active.Revision != state.Revision) throw new BillingError("Settings changed. Reload the page.", 409);
+            await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
+                "accounting.check", "accounting", null, result, new { }, token);
+            await tx.CommitAsync(token);
+        }
+
         try
         {
             using var reader = create(state.Address, bearer!, state.AllowPrivateAddress);
@@ -172,6 +185,7 @@ internal static class AccountingRoutes
         {
             LogFailure(http, null, AccountingFailure.Throttled);
             reads.Delay(later.Delay, state.Revision);
+            // The service answered. A limit says nothing about the address or token.
             throw;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
@@ -179,10 +193,10 @@ internal static class AccountingRoutes
             var changed = reads.Changed(state.Revision);
             LogFailure(http, null, changed ? AccountingFailure.Changed : AccountingReader.Reason(error));
             if (changed) throw new BillingError("Settings changed. Reload the page.", 409);
+            await RecordAsync("failure");
             throw new BillingError("Could not read the service details. Check the address and token.", 502);
         }
-        if (!await db.Set<AccountingConnection>().AnyAsync(s => s.Revision == state.Revision, token))
-            throw new BillingError("Settings changed. Reload the page.", 409);
+        await RecordAsync("success");
         return Results.Ok(new { message = "Connection checked. The service supports invoice reads." });
     }
 

@@ -111,13 +111,16 @@ def address(a):
     return "https://" + a[HOST].lower() + ("" if a[HTTPS] == "443" else ":" + a[HTTPS])
 
 
+CUSTOMER_CALLBACK = "/api/customer-auth/callback/customer"
+
+
 def callbacks(a, customer):
     hosts = [a[HOST].lower()] + [a[k].lower() for k in (EXTERNAL, CUSTOMER) if a.get(k) and (customer or k != CUSTOMER)]
     if (any(not valid_dns(host) for host in hosts) or len(set(hosts)) != len(hosts)
             or not re.fullmatch("[1-9][0-9]{0,4}", a[HTTPS]) or int(a[HTTPS]) > 65535):
         raise Problem("Check the DNS names and HTTPS port. Use a different full name for each host.")
     origins = [address(a)] + ["https://" + host for host in hosts[1:]]
-    path = "/api/customer-auth/callback/customer" if customer else "/api/auth/callback/azure-ad"
+    path = CUSTOMER_CALLBACK if customer else "/api/auth/callback/azure-ad"
     uris = [origin + path for origin in origins]
     if any(len(uri) > 256 for uri in uris):
         raise Problem("Microsoft limits a redirect address to 256 characters. Use a shorter DNS name.")
@@ -161,7 +164,7 @@ def print_manifests(a):
     print("\nNew apps only: just registered, without a secret, consent or other settings.")
     print("Pasting over an existing or shared app would drop its other settings.")
     print("If an address changes later, edit it under Authentication > Web. Do not paste a manifest again.")
-    print("Use Check manifest and the manual steps in docs/APP-REGISTRATION.md for those apps.")
+    print("Follow the manual steps in docs/APP-REGISTRATION.md for those apps. After setup, Check manifest helps in the console.")
     print("Register MSP as single tenant or Customer Portal as multitenant (work or school only).")
     print("Leave Redirect URI empty. Create the Partner Center app in Partner Center, without a manifest.")
     choices = {"1": CLIENT, "2": PORTAL}
@@ -174,7 +177,7 @@ def print_manifests(a):
             if not choice:
                 return
             if choice not in choices:
-                print("Choose 1 or 2.")
+                print("Type 1 for MSP, 2 for Customer Portal or press Enter to finish.")
                 continue
             key = choices[choice]
             while True:
@@ -187,7 +190,7 @@ def print_manifests(a):
                     if any(client in ids for other, ids in used.items() if other != key):
                         raise Problem("This client ID belongs to another STYRIMP app. Each app needs its own registration.")
                     if client == saved[key]:
-                        raise Problem("Setup already saved this app. Keep its manifest and use Check manifest or the manual steps.")
+                        raise Problem("Setup already saved this app. Keep its manifest and follow the manual steps in the guide.")
                     used[key].add(client)
                     break
                 except Problem as error:
@@ -323,6 +326,8 @@ def validate(key, value, a):
             return "Use different names for the console, external address and customer portal."
         if not valid_dns(value):
             return "Enter a full DNS name without protocol, path or port."
+        if len("https://" + value + ":65535" + CUSTOMER_CALLBACK) > 256:
+            return "This name is too long for a Microsoft sign-in address. Use a shorter DNS name."
         if key == CUSTOMER and not resolves(value):
             return "The customer name does not resolve. Check DNS and try again."
     elif key in (HTTPS, HTTP):

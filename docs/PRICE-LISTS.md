@@ -27,6 +27,54 @@ leaves prices on request. Older lists stay visible for diagnosis. There is no
 country or currency substitution. The UI uses de-AT numbers, Europe/Vienna
 timestamps and English labels. No tax calculation, payment or order occurs.
 
+## Recurring license sales
+
+In **Billing → Recurring sales**, a partner administrator can see estimates
+for all active customers with licenses at today's list prices. Running terms keep their
+original price. The estimates exclude VAT, Azure usage and actual invoices.
+
+Each currency and billing cycle has its own total. A subscription billed
+annually stays annual. Only subscriptions with a selling price and partner
+cost count towards the amounts. Margin is the difference between the two.
+The percentage uses the total selling price as its base and stays blank
+when that price is zero or unknown.
+
+**Incomplete** means a selling price is missing or the latest inventory
+read failed, never succeeded or is more than 48 hours old. An outdated
+inventory marks every total, because it can hide subscriptions. Open a row to
+check the last successful read, missing markup and any known cost excluded
+from the estimate. Choose **Open estimate** to check the subscriptions.
+Sync licenses or check the current price list and markup as needed.
+
+A customer with the Licenses module off appears only while active
+subscriptions are stored. If its licenses were never read, a note counts it
+as not included. Turn on Licenses and sync to add it.
+
+Search, filter by billing cycle or select **Incomplete** to narrow the rows.
+The totals still cover all listed customers. **Export CSV** includes all
+matching rows in the selected order, with the chosen columns, currency,
+cycle, completeness and read times. Keep the file with partner staff.
+
+## License request estimates
+
+The cart and **Review and submit** show the estimated selling price of new
+licenses and added seats, excluding VAT. Customers see amounts only with
+**Store prices** enabled. Increasing a subscription from 8 to 10 seats uses
+the 10-seat tier for the 2 added seats. The existing 8 keep their running
+term price. The estimate covers a full billing period without proration.
+
+Totals stay separate by billing cycle and currency. A warning above an
+incomplete total counts the items missing a price. Reductions, cancellations
+and changes at renewal contribute no savings. Refunds depend on the return
+window.
+
+In **Orders**, open a purchase or seat change to see **Estimated today**.
+Approving does not wait for the estimate. Partner
+administrators see both selling price and partner cost. Each opening uses
+the current month's list and the latest synced seat count. The amounts may
+differ from the price when the request was sent or the price of the running
+term. No estimate is saved with the request. Approval places no order.
+
 ## Quotations
 
 Non-binding. Accepting does not place an order. Microsoft's prices at the time of ordering apply.

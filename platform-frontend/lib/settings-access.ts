@@ -8,7 +8,7 @@ export function settingsLimit(url: string) {
   if (/^\/api\/v1\/admin\/client-secrets\/[^/]+\/app\//i.test(path)) return 4096
   if (/^\/api\/v1\/admin\/access-recovery(?:\/|$)/i.test(path)) return 1_450_000
   if (/^\/api\/v1\/admin\/(?:customer-sign-in(?:\/|$)|customers\/[^/]+\/identities(?:\/|$))/i.test(path)) return 4096
-  if (/^\/api\/v1\/admin\/(?:general|backups|updates\/schedule|certificate\/internal|client-secrets\/[^/]+\/(?:installation|expiry|check))\/?$/i.test(path)) return 4096
+  if (/^\/api\/v1\/admin\/(?:connection-status|general|backups|updates\/schedule|certificate\/internal|client-secrets\/[^/]+\/(?:installation|expiry|check))\/?$/i.test(path)) return 4096
   if (/^\/api\/v1\/admin\/certificate(?:\/(?:preview|deployments))?\/?$/i.test(path)) return 1_450_000
   return 0
 }

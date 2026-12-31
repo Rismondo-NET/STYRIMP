@@ -2020,6 +2020,43 @@ open the corresponding Orders row using the configured external HTTPS host
 when available, otherwise `STYRIMP_PUBLIC_URL`. Customer messages use the
 customer HTTPS host instead when configured.
 
+## Connection status
+
+`GET /api/v1/admin/connection-status` requires the exact role `Partner.Admin` and returns
+`Cache-Control: no-store`. The report covers the installation and all customers, regardless
+of the customer selected in the console. It reads saved results and checks the certificate
+served by the local Caddy listener with a five-second timeout. The credential store
+opens the active configuration in memory and supplies expiry metadata only. The route
+does not contact providers, start jobs, send mail or reconcile pending changes.
+
+The response is `{readAt, rows}`. Each row has `name`, `destination` and `status`.
+The console maps the destination to a local page. Values are `general`, `customers`,
+`usage`, `invoices`, `accounting`, `flytimp`, `notifications`, `webhooks`, `backups`,
+`certificate` and `clientSecrets`.
+
+- `status.state` is one of `Needs attention`, `Not verified`, `Waiting`, `Working`
+  or `Off`, in that display order. Each status has a plain `reason` and `nextStep`.
+  A failed read leaves the other rows available. The row shows `Not verified` and the
+  status reader logs only the row name and exception type. A credential that the
+  store reports as unreadable needs attention. A pending change shows `Waiting`.
+- `lastSuccessAt` and `expiresAt` are nullable UTC timestamps. A worker heartbeat,
+  verified backup, local certificate check, accounting check or invoice download
+  can supply the last success. A recorded secret expiry proves only the date. The report does
+  not check whether the app can sign in.
+- For devices, licenses, FLYTIMP and webhooks, `total` counts active customers with
+  the respective module, active linked customers or receivers in scope. Webhooks
+  exclude suspended customers and manually disabled receivers. A receiver disabled
+  by HTTP 410 remains visible while there is evidence for its current revision. `affectedCount`
+  counts entries needing attention, unverified or waiting. `affected` lists up to eight
+  of them with local customer `name` and `reason`, most urgent first. A receiver for
+  all customers is labelled accordingly. The last success is the newest in the group,
+  so it can belong to a different customer from the one with a problem. The three
+  aggregate fields are null when unavailable or inapplicable.
+
+No account, tenant, receiver or deployment identifiers, provider messages, addresses,
+invoice amounts or usage costs are included. See [Connection status](INSTALL.md#connection-status)
+for the freshness rules and follow-up checks.
+
 ## Partner administrator general settings
 
 `GET /api/v1/admin/general` and `POST /api/v1/admin/general` require the exact
@@ -2352,9 +2389,53 @@ the license rate.
 | GET | `/lists/{id}/review` | For a completed inactive list, return `activeId`, `activeFile`, `activeRows` and nullable `warning` compared with the current list for that market and month |
 | GET | `/lists/{id}/changes` | Read-only offer comparison for partner administrators. Optional `against` (upload GUID), `kind` (added, removed, repriced, ambiguous), `search` and one-based `page`. See below |
 | POST | `/lists/{id}/activate` | Confirm a held list or restore a previous completed list with the reviewed `activeId`. Returns `id`. The switch and audit are atomic. Missing candidate returns 404, ineligible candidate, mismatched market or month, or a changed active list returns 409 |
+| GET | `/recurring-sales` | Current list estimates for active customers with licenses, grouped by currency and billing cycle. Read-only with `Cache-Control: no-store`. See below |
 | GET | `/customers/{customerId}/estimate` | As below with each subscription wrapped under `subscription`, plus nullable `daysToRenewal` (auto-renew only, Vienna dates) and `pricing` (unit cost, markupPercent, sellingPrice, erpPrice, total and aboveErp) |
+| GET | `/customers/{customerId}/requests/{requestId}/estimate` | Exact Partner.Admin. Read today's estimate for a license purchase or seat change of an active customer. Returns 404 for another customer's request or an unsupported action |
 | GET | `/customers/{customerId}/estimate-options` | Required positive integer `quantity`, optional `search` (up to 100 characters, literal name or product/SKU match). Returns `currency`, `more` and up to 50 priced `options` with `name`, `unitPrice` and an `item` ready for the PDF request. Refine the search when `more` is true |
 | POST | `/customers/{customerId}/estimate-pdf` | Download a non-binding estimate as an `application/pdf` attachment with `Cache-Control: no-store`. See below |
+
+**Recurring sales.** The response contains `asOf`, `customers`, `totals`, `unpriced`,
+`incomplete` and `notIncluded`. One snapshot covers stored active license subscriptions,
+the current UTC month's active lists and the same pricing rules as the
+individual estimate. No sync runs. The billing visibility switches do
+not limit this administrator report. It excludes Azure usage, VAT and actual invoices.
+
+Each customer has `id`, `name`, `markupMissing` (after inheritance), nullable
+`subscriptionsReadAt` and `lastSyncStatus`, `inventoryStale`, `unpriced`,
+`incomplete` and `totals`. The time since the last successful read is the
+difference between `asOf` and `subscriptionsReadAt`. A missing read, a failed
+latest sync or a read older than 48 hours or in the future sets
+`inventoryStale`. An active customer without the `licenses` module is listed
+only while stored active subscriptions remain. `notIncluded` counts active
+customers left out for this reason whose licenses were never read, so their
+sales may be missing. The customer
+is incomplete if the inventory is stale or any stored subscription lacks a
+selling price. The whole report is incomplete if any customer is incomplete.
+An empty totals array means no active licenses in storage. Check the read
+time before interpreting an empty array.
+
+Both `totals` arrays group by `currency` and `billingCycle` without conversion.
+Each group has `subscriptions` and `unpriced` counts. Unpriced subscriptions
+include those without a markup or a matching list price. Only lines with
+both prices contribute to `sellingPrice`, `partnerCost` and `margin` (selling
+price less partner cost). These values are null without a priced line.
+`marginPercent` is 100 times the group's margin divided by its selling price,
+rounded to two decimal places, or null for zero or unknown sales.
+`costWithoutSellingPrice` separately sums known costs on excluded lines,
+or is null when none are known.
+
+**Request estimates.** The response contains `isEstimate: true`, `currency` and
+nullable `listMonth`, `billingCycle`, `seats`, `total` (selling price) and
+`partnerCost`. Both amounts exclude VAT and cover one billing period. A
+purchase needs an unambiguous product, SKU, term and billing plan. For an
+existing subscription, the requested total selects the tier. Only seats
+above the current synced count contribute. For a relative change the target
+comes from the request's recorded expected total. An unknown target, an
+unmatched offer, a reduction or a renewal has no monetary estimate. Zero
+`seats` means no additional seats are needed. A missing markup leaves
+`total` null. The response uses `Cache-Control: no-store`. Requests,
+notifications, audit events and webhooks receive no estimate.
 
 **Price estimate PDFs.** Send a JSON body up to 128 KiB with `items` (1–50),
 `validDays` (1–30, defaults to 14) optional `note` (up to 500 characters) and optional `currency`.
@@ -2426,6 +2507,16 @@ ID returns 403. Only active non-Azure license subscriptions are included.
   and `items` (`product` as sent, `quantity` and nullable `unitPrice` per
   license per billing period for that tier). Identical pairs appear once.
   Only current-month prices are eligible.
+- `POST /seat-prices` is a read for the license cart. Customers need both
+  `prices` and `licenses`. Staff need exact Partner.Admin. Send a JSON array
+  of 1–100 items (32 KiB maximum), each with `subscriptionId` (local GUID),
+  `currentQuantity` (positive integer) and `quantity` (higher resulting total).
+  Invalid input returns 400. Returns `isEstimate: true`, `currency`, nullable
+  `listMonth` and `items` in input order with `subscriptionId`, `quantity`,
+  nullable `billingCycle` and nullable selling `unitPrice`. An unknown or
+  foreign subscription, a changed current count or an unavailable price
+  leaves the amount null. Multiply by `quantity - currentQuantity` only.
+  No partner figures are returned. The response uses `Cache-Control: no-store`.
 - `GET /price?productId=FICT-1&skuId=0001&termDuration=P1Y&billingPlan=Monthly&segment=Commercial&quantity=1`
   requires product and SKU. Optional fields default to the values shown.
   Returns `isEstimate: true`, nullable `unitPrice`, `currency`, `billingCycle`
@@ -2956,7 +3047,11 @@ returns the token. Omitting it keeps the saved value only for the exact same
 address. Send a new bearer token of up to 4,096 characters to replace it.
 To remove it send `removeToken:true` and `enabled:false`. Enabling without
 an address and a usable token for it returns 400. Checks require an enabled
-connection.
+connection. A completed check writes one administrator-only `accounting.check`
+event with result `success` or `failure` and empty detail. Rate limits, local or from
+the service, and replies superseded by a settings change do not record a check. Connection status
+uses the newest check or successful `accounting.download` since the last settings
+change. A success is current for 30 days.
 
 Each customer has `{id, name, tenantId, status, number}`. The number is null
 until linked. Use 1–128 printable ASCII characters without outer spaces,

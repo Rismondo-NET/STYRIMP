@@ -56,7 +56,7 @@ internal sealed class LicenseOfferChecker(PlatformDbContext db, LicenseCatalog c
     }
 
     // Shop: product + product:sku. Older drafts may split the pair or supply product:sku:availability.
-    private static (string Product, string Sku)? Identify(CreateLicenseCommerceActionInput input)
+    internal static (string Product, string Sku)? Identify(CreateLicenseCommerceActionInput input)
     {
         var offer = input.TargetOfferId?.ToUpperInvariant().Split(':');
         var sku = input.TargetSkuId?.ToUpperInvariant().Split(':');
