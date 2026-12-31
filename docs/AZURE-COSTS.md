@@ -98,9 +98,12 @@ and each row shows when it was updated.
 **While a sync is queued or running,** the last stored failures stay visible, each with its own time
 and version, until the new result replaces them. The page explains when a pending Microsoft invoice has to finish first.
 
-**Download limits.** Each file of an export may take three minutes and all its files together 15
-minutes. A slower download ends as interrupted, stores nothing of that month and is tried again.
-Microsoft invoice files have the same limits.
+**Download limits.** Each file of an export may take three minutes, counted from the request, and
+all its files together 15 minutes. Past either limit nothing of that month is stored and STYRIMP
+tries again. A file over its own limit counts as an interrupted download. When all files together
+take too long, the page says that the connection was too slow for this export
+(`download-too-slow`): check how fast this server downloads from Microsoft storage and whether a
+proxy or firewall slows HTTPS down, then choose **Sync now**. Microsoft invoices have the same limits.
 
 **Timing information.** The API logs one timing summary per usage run. It gives elapsed
 milliseconds for requests, polling waits inside the worker, downloads, publication and

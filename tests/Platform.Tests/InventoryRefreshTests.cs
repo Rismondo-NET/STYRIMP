@@ -1,3 +1,4 @@
+using Platform.Core.Entities;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -189,6 +190,44 @@ public sealed class InventoryRefreshTests(DatabaseFactory host) : IClassFixture<
         Assert.Equal(suspended ? "disabled" : "synced", (await view).Outcome);
         Assert.Equal(suspended ? HttpStatusCode.Forbidden : HttpStatusCode.OK, (await manual).StatusCode);
         Assert.Equal(suspended ? 1 : 2, Reads());
+    }
+
+    [Theory]
+    [InlineData(false, "success")]
+    [InlineData(false, "failed")]
+    [InlineData(true, "success")]
+    public async Task Times_ahead_of_the_clock_neither_count_as_current_nor_block_a_read(bool devices, string status)
+    {
+        var c = await host.AddCustomerAsync();
+        var id = c.Customer.Id;
+        host.PartnerCenter.Subscriptions[c.Customer.PartnerCenterId] = [];
+        var future = DateTimeOffset.UtcNow.AddDays(2);
+        await host.UseDatabaseAsync(async db =>
+        {
+            if (devices) db.AuditEvents.Add(new AuditEvent { Id = Guid.NewGuid(), CustomerId = id, CreatedAt = future,
+                Action = "autopilot.partner_center_sync.completed", TargetType = "customer", Result = "success" });
+            await db.SaveChangesAsync(Token);
+            return await db.Customers.Where(x => x.Id == id).ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.LicensesLastSyncStatus, status)
+                .SetProperty(x => x.LicensesLastSyncAttemptAt, future)
+                .SetProperty(x => x.LicensesLastSyncSuccessAt, status == "success" ? future : null), Token);
+        });
+        Assert.Equal("synced", (await Refresh.RunAsync(id, devices, token: Token)).Outcome);
+    }
+
+    [Fact]
+    public async Task A_manual_sync_replaces_an_attempt_dated_in_the_future()
+    {
+        var c = await host.AddCustomerAsync();
+        var id = c.Customer.Id;
+        host.PartnerCenter.Subscriptions[c.Customer.PartnerCenterId] = [];
+        await host.UseDatabaseAsync(db => db.Customers.Where(x => x.Id == id).ExecuteUpdateAsync(
+            set => set.SetProperty(x => x.LicensesLastSyncAttemptAt, DateTimeOffset.UtcNow.AddDays(2)), Token));
+        var admin = await host.AddPartnerAsync();
+        (await admin.PostAsync($"/api/v1/admin/customers/{id}/licenses/sync/run", null, Token)).EnsureSuccessStatusCode();
+        var stored = await host.UseDatabaseAsync(db => db.Customers.AsNoTracking().SingleAsync(x => x.Id == id, Token));
+        Assert.Equal("success", stored.LicensesLastSyncStatus);
+        Assert.True(stored.LicensesLastSyncAttemptAt < DateTimeOffset.UtcNow.AddMinutes(1));
     }
 
     [Fact]

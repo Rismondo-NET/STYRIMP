@@ -429,7 +429,15 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             return await db.SaveChangesAsync(Token);
         });
         await RunAsync(new Clock(DateTimeOffset.UtcNow.AddDays(3)));
-        Assert.Equal(expected, await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(n => n.RequestId == key && n.Reminder != null, Token)));
+        var reminders = await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.RequestId == key && n.Reminder != null)
+            .Select(n => new { n.Recipient, n.Reminder }).ToArrayAsync(Token));
+        if (!expected) Assert.Empty(reminders);
+        else
+        {
+            var reminder = Assert.Single(reminders);
+            Assert.Equal("staff@example.test", reminder.Recipient);
+            Assert.Equal("due_soon", reminder.Reminder);
+        }
     }
 
     [Fact]

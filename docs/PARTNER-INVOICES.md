@@ -174,6 +174,7 @@ name. Keep the invoice, customer information and download links private.
 | Where it stopped | What to check |
 | --- | --- |
 | File list or download | Microsoft may have reported no data, omitted the file list, supplied an unsupported address or interrupted the transfer. Wait for the next attempt. |
+| Slow download | Each file may take three minutes and all files of one invoice 15 minutes. If the connection was too slow for the export (`download-too-slow`), check how fast this server downloads from Microsoft storage and whether a proxy or firewall slows HTTPS down, then choose **Check now**. |
 | File check | STYRIMP needs every file. An empty, damaged or oversized part stops the import, even when the other files are readable. |
 | Invoice line | Check the named field in the billed invoice reconciliation file in Partner Center. A line can also have dates in the wrong order or a total more than 0.02 away from its subtotal plus tax. |
 | Listed amount | Compare the invoice and reconciliation file, including tax and adjustments. Neither sum matched exactly. The message gives only the closer difference by range in invoice currency and whether the file had one line or several. |

@@ -236,6 +236,8 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
 
             last = customer.LicensesLastSyncSuccessAt;
             var failed = customer.LicensesLastSyncStatus == "failed" ? customer.LicensesLastSyncAttemptAt : null;
+            // A time ahead of the clock says nothing about the inventory. A few minutes allow for clock drift.
+            var ahead = DateTimeOffset.UtcNow.AddMinutes(5);
             if (devices)
             {
                 var history = await db.AuditEvents.Where(e => e.CustomerId == id &&
@@ -244,7 +246,7 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
                 var rows = await db.AutopilotPartnerCenterDevices.Where(d => d.CustomerId == id)
                     .MaxAsync(d => (DateTimeOffset?)d.SyncedAt, token);
                 last = new[] { rows, history.Find(e => e.Key.EndsWith(".completed"))?.At,
-                    deviceSuccess.TryGetValue(id, out var saved) ? saved : (DateTimeOffset?)null }.Max();
+                    deviceSuccess.TryGetValue(id, out var saved) ? saved : (DateTimeOffset?)null }.Where(t => !(t > ahead)).Max();
                 failed = history.Find(e => e.Key.EndsWith(".failed"))?.At;
             }
             if (!(devices ? customer.AutopilotPartnerCenterSyncEnabled : customer.LicensesSyncEnabled))
@@ -253,9 +255,9 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
             var now = DateTimeOffset.UtcNow;
             var retry = PauseUntil();
             if (failures.TryGetValue((id, devices), out var recent) && (failed == null || recent > failed)) failed = recent;
-            if (failed is { } at && (last == null || at > last) && at.AddMinutes(5) > retry) retry = at.AddMinutes(5);
+            if (failed is { } at && at <= ahead && (last == null || last > ahead || at > last) && at.AddMinutes(5) > retry) retry = at.AddMinutes(5);
             if (retry > now) return new("waiting", last, retry);
-            if (last > now - Limit(devices, reason)) return new("current", last);
+            if (last > now - Limit(devices, reason) && last <= ahead) return new("current", last);
 
             var trigger = scheduled ? "scheduled" : "view";
             if (devices)

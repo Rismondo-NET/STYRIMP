@@ -103,7 +103,7 @@ public sealed partial class PartnerInvoiceTests(DatabaseFactory host) : IClassFi
     }
     private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
 
-    private Task Run(Fake fake, IPartnerCenterAdapter adapter, bool rejectWrites = false) => host.UseDatabaseAsync(async db =>
+    private Task Run(Fake fake, IPartnerCenterAdapter adapter, bool rejectWrites = false, TimeProvider? clock = null) => host.UseDatabaseAsync(async db =>
     {
         if (rejectWrites) db.SavingChanges += (_, _) => throw new DbUpdateException("Write refused");
         using var http = new HttpClient(fake, false);
@@ -111,7 +111,7 @@ public sealed partial class PartnerInvoiceTests(DatabaseFactory host) : IClassFi
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build();
         using var logging = LoggerFactory.Create(x => x.AddProvider(new QueueLoggerProvider(host.Logs)));
-        await new PartnerInvoiceJob(db, new(http, config, fake, cache), new(() => adapter), config, new AuditService(db),
+        await new PartnerInvoiceJob(db, new(http, config, fake, cache) { Clock = clock ?? TimeProvider.System }, new(() => adapter), config, new AuditService(db),
             logging.CreateLogger<PartnerInvoiceJob>()).RunAsync(Token);
         return true;
     });
@@ -156,6 +156,51 @@ public sealed partial class PartnerInvoiceTests(DatabaseFactory host) : IClassFi
             PartnerInvoiceJob.Reset(sync);
             sync.Enabled = false;
             sync.PollAt = null;
+            return await db.SaveChangesAsync(Token);
+        });
+    }
+
+    [Fact]
+    public async Task A_slow_invoice_download_keeps_the_export_and_says_what_to_check()
+    {
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            PartnerInvoiceJob.Reset(sync);
+            sync.Enabled = true;
+            sync.LastMaintenance = DateOnly.FromDateTime(DateTime.UtcNow);
+            sync.InvoiceNumber = "SLOW";
+            sync.InvoiceDate = Regions.Month;
+            sync.OperationId = "op";
+            sync.StartedAt = DateTimeOffset.UtcNow;
+            return await db.SaveChangesAsync(Token);
+        });
+        await Due();
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(_ => throw new InvalidOperationException());
+        var clock = new ManualClock();
+        using var fake = new Fake(request =>
+        {
+            if (request.RequestUri!.Host == "graph.microsoft.com")
+                return Task.FromResult(Json(new { status = "succeeded", resourceLocation = new {
+                    partnerTenantId = partner, dataFormat = "compressedJSON", rootDirectory = "https://example.blob.core.windows.net/test",
+                    sasToken = "sig=marker", blobCount = 1, blobs = new[] { new { name = "a.gz" } } } }));
+            clock.Advance(TimeSpan.FromMinutes(15));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[64]) });
+        });
+        await Run(fake, adapter, clock: clock);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            Assert.Equal("SLOW", sync.InvoiceNumber);
+            Assert.Equal("op", sync.OperationId);
+            Assert.Equal("temporary:download-too-slow", sync.Problem);
+            Assert.True(sync.NextAttemptAt > DateTimeOffset.UtcNow.AddMinutes(14));
+            var failure = PartnerInvoiceFailure.Read(sync.Problem!);
+            Assert.Equal("download", failure.Stage);
+            Assert.Contains("too slow", failure.Message);
+            Assert.Contains("proxy or firewall", failure.NextStep);
+            PartnerInvoiceJob.Reset(sync);
+            sync.Enabled = false;
             return await db.SaveChangesAsync(Token);
         });
     }

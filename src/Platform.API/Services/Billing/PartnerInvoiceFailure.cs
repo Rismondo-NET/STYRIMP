@@ -13,6 +13,7 @@ internal sealed record PartnerInvoiceFailure(string Problem, string Stage, strin
     private const string Report = "Copy the support line and send it to support.";
     private const string Compare = "Check the reconciliation file in Partner Center. If the problem persists, send the support line.";
     private const string Wait = "Wait for the next attempt. If the problem persists, send the support line.";
+    private const string Slow = "Check how fast this server downloads from Microsoft storage and whether a proxy or firewall slows HTTPS down, then choose Check now.";
     private const string Storage = "Check free disk space and the database, then choose Check now.";
 
     private static readonly Dictionary<string, (string Stage, string Message, string Step)> Known = new()
@@ -82,7 +83,7 @@ internal sealed record PartnerInvoiceFailure(string Problem, string Stage, strin
         {
             var shared = AzureSyncReason.Describe(code + ":" + reason);
             if (shared.Reason != null)
-                return new(code, shared.Stage, shared.Reason, shared.Message, code is "temporary" or "expired" ? Wait : Report);
+                return new(code, shared.Stage, shared.Reason, shared.Message, shared.Reason == "download-too-slow" ? Slow : code is "temporary" or "expired" ? Wait : Report);
         }
         var detail = reason.Split('.');
         if (detail is [var category, var field] && Fields.Contains(field))

@@ -65,21 +65,21 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
 
     private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null,
         long file = 96 << 20, long all = 512 << 20,
-        TimeSpan? fileTime = null, TimeSpan? allTime = null) =>
+        ManualClock? clock = null) =>
         new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache)
         {
             BodyTimeout = timeout ?? TimeSpan.FromMinutes(1), MaxFile = file, MaxTotal = all,
-            FileTimeout = fileTime ?? TimeSpan.FromMinutes(3), DownloadTimeout = allTime ?? TimeSpan.FromMinutes(15)
+            Clock = (TimeProvider?)clock ?? TimeProvider.System
         };
 
-    private Task Run(Fake fake, TimeSpan pause = default) => host.UseDatabaseAsync(async db =>
+    private Task Run(Fake fake, TimeSpan pause = default, ManualClock? clock = null) => host.UseDatabaseAsync(async db =>
     {
         using var http = new HttpClient(fake, false);
         using var cache = new PartnerCenterTokenCache();
         using var logging = LoggerFactory.Create(x => x.AddProvider(new QueueLoggerProvider(host.Logs)));
         var logger = logging.CreateLogger<AzureCostJob>();
-        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db), logger, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["STYRIMP_VERSION"] = "0.4.20" }).Build()) { MinimumDelay = pause }.RunAsync(Token);
+        await new AzureCostJob(db, Client(http, fake, cache, clock: clock), new AuditService(db), logger, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["STYRIMP_VERSION"] = "0.4.20" }).Build()) { MinimumDelay = pause }.RunAsync(Token);
         return true;
     });
 
@@ -421,45 +421,145 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             client.Step("current", "EUR", "test", Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
     }
 
-    // Waits without looking at the token, then answers. Stands for bytes that arrive after the limit has passed.
-    private sealed class Slow(byte[] body, TimeSpan delay) : MemoryStream(body)
+    // Moves the clock on while a file arrives and ignores the token, like bytes that were already on the way.
+    private sealed class Arriving(byte[] body, Action<bool> read) : MemoryStream(body)
     {
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
         {
-            if (Position == 0) await Task.Delay(delay, CancellationToken.None);
-            // Like a connection, the next read notices that the limit has passed.
-            else token.ThrowIfCancellationRequested();
-            return Read(buffer.Span);
+            var count = Read(buffer.Span);
+            read(count == 0);
+            return ValueTask.FromResult(count);
         }
     }
 
-    private static HttpResponseMessage SlowFile(byte[] body, TimeSpan delay)
+    private static HttpResponseMessage File(Stream body)
     {
-        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Slow(body, delay)) };
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) };
         response.Content.Headers.ContentLength = body.Length;
         return response;
     }
 
-    [Theory]
-    // Each file alone is well within its own limit. Only the limit for all files together ends the read.
-    [InlineData(180, 30_000, 300)]
-    // The limit of one file passes while bytes still arrive. The reason stays the same.
-    [InlineData(300, 100, 30_000)]
-    public async Task A_slow_download_ends_with_its_reason(int delay, int file, int all)
+    private byte[] Usage() => Zip(Row(Guid.NewGuid().ToString(), 2, "1"));
+
+    private async Task<(Exception? Error, int Files)> Fetch(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
+        ManualClock clock, CancellationToken token)
     {
-        var body = Zip(Row(Guid.NewGuid().ToString(), 2, "1"));
-        using var fake = new Fake(_ => Task.FromResult(SlowFile(body, TimeSpan.FromMilliseconds(delay))));
-        using var http = new HttpClient(fake);
+        using var handler = new Transport(send);
+        using var fake = new Fake(_ => throw new InvalidOperationException());
+        using var http = new HttpClient(handler);
         using var cache = new PartnerCenterTokenCache();
-        var client = Client(http, fake, cache, fileTime: TimeSpan.FromMilliseconds(file), allTime: TimeSpan.FromMilliseconds(all));
         var parts = new List<FileStream>();
         try
         {
-            var error = await Assert.ThrowsAsync<SyncProblem>(() => client.Download(Manifest(), parts, Token));
-            Assert.Equal("temporary", error.Code);
-            Assert.Equal("download-interrupted", error.Reason);
+            var error = await Record.ExceptionAsync(() => Client(http, fake, cache, clock: clock).Download(Manifest(), parts, token));
+            return (error, parts.Count);
         }
         finally { foreach (var part in parts) await part.DisposeAsync(); }
+    }
+
+    private sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => send(request, token);
+    }
+
+    private static void Ends(Exception? error, string reason)
+    {
+        var problem = Assert.IsType<SyncProblem>(error);
+        Assert.Equal("temporary", problem.Code);
+        Assert.Equal(reason, problem.Reason);
+    }
+
+    [Fact]
+    public async Task The_file_limit_counts_the_wait_for_the_headers()
+    {
+        var clock = new ManualClock();
+        var (error, _) = await Fetch(async (_, token) =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(3));
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException();
+        }, clock, Token);
+        Ends(error, "download-interrupted");
+    }
+
+    [Theory]
+    // The limit passes before the end of the file is seen, or while its last bytes arrive.
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_late_answer_is_not_a_success(bool atEnd)
+    {
+        var clock = new ManualClock();
+        var body = Usage();
+        var (error, _) = await Fetch((request, _) => Task.FromResult(File(new Arriving(body, end =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/b.gz") && end == atEnd) clock.Advance(TimeSpan.FromMinutes(3));
+        }))), clock, Token);
+        Ends(error, "download-interrupted");
+    }
+
+    [Fact]
+    public async Task The_shared_limit_passing_at_the_second_file_names_a_slow_connection()
+    {
+        var clock = new ManualClock();
+        var body = Usage();
+        var requested = new List<string>();
+        var (error, files) = await Fetch((request, token) =>
+        {
+            requested.Add(request.RequestUri!.Segments.Last());
+            if (requested.Count == 2)
+            {
+                clock.Advance(TimeSpan.FromMinutes(15));
+                token.ThrowIfCancellationRequested();
+            }
+            return Task.FromResult(File(new MemoryStream(body)));
+        }, clock, Token);
+        Ends(error, "download-too-slow");
+        Assert.Equal(["a.gz", "b.gz"], requested);
+        Assert.Equal(1, files);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_caller_who_cancels_gets_a_cancellation(bool atEnd)
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var body = Usage();
+        var (error, _) = await Fetch((request, _) => Task.FromResult(File(new Arriving(body, end =>
+        {
+            if (end == atEnd) caller.Cancel();
+        }))), new ManualClock(), caller.Token);
+        Assert.IsAssignableFrom<OperationCanceledException>(error);
+    }
+
+    [Fact]
+    public async Task A_slow_export_is_stored_for_a_retry_of_the_same_export()
+    {
+        await Start();
+        var clock = new ManualClock();
+        using var fake = new Fake(request =>
+        {
+            var uri = request.RequestUri!;
+            if (request.Method == HttpMethod.Post) return Task.FromResult(Accepted("test"));
+            if (uri.Host == "graph.microsoft.com")
+                return Task.FromResult(Json(new { status = "succeeded", resourceLocation = Manifest() }));
+            clock.Advance(TimeSpan.FromMinutes(15));
+            return Task.FromResult(File(new MemoryStream(Usage())));
+        });
+        await Run(fake);
+        await Due();
+        var before = await host.UseDatabaseAsync(db => db.AzureCostSnapshots.CountAsync());
+        await Run(fake, clock: clock);
+        var operations = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ToArrayAsync());
+        Assert.All(operations, op =>
+        {
+            Assert.Equal("test", op.OperationId);
+            Assert.NotNull(op.StartedAt);
+            Assert.StartsWith("temporary:download-too-slow@", op.Problem);
+            Assert.True(op.RetryAt > DateTimeOffset.UtcNow.AddMinutes(4));
+            Assert.False(op.Completed);
+        });
+        Assert.Equal(before, await host.UseDatabaseAsync(db => db.AzureCostSnapshots.CountAsync()));
     }
 
     [Fact]
