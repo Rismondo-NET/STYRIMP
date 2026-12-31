@@ -40,6 +40,9 @@ public static class AttentionRoutes
 
     private static IResult JsonMessage(int status, string message) => Results.Json(new { message }, statusCode: status);
 
+    // What may be shown as a subscription's end of term, by the same rule as the lists.
+    private static EndOfTermReading? Term(Platform.Core.Entities.LicenseSubscription row, DateTimeOffset now) => EndOfTermStored.Read(row).Usable(row, now);
+
     internal static string InventoryState(string? status, DateTimeOffset? success, DateTimeOffset readAt)
     {
         if (status?.Trim().ToLowerInvariant() is "failed" or "error" or "throttled") return "failed";
@@ -121,7 +124,7 @@ public static class AttentionRoutes
                               (s.CommitmentEndAt == null || (s.CommitmentEndAt >= dueFrom && s.CommitmentEndAt <= dueUntil)))))
                             .Select(s => new
                             {
-                                Id = s.PartnerCenterSubscriptionId, Suspended = s.Status!.Trim().ToLower() == "suspended",
+                                Id = s.PartnerCenterSubscriptionId, RowId = s.Id, Suspended = s.Status!.Trim().ToLower() == "suspended",
                                 s.AutoRenewEnabled, s.TermDuration, s.CommitmentEndAt, s.EndOfTerm, s.EndOfTermReadAt,
                                 RawPayload = s.Status!.Trim().ToLower() == "suspended" ? null : s.RawPayload
                             }).ToList(),
@@ -185,13 +188,17 @@ public static class AttentionRoutes
                             NextDate = renewals[row.Id].Where(r => !r.Review && r.Date > today).Min(r => (DateOnly?)r.Date)
                         },
                         // What was read for the due subscriptions. A key without an entry is unknown. Partner administrators only.
-                        TermEnds = !admin || !partner ? null : due!.Select(s => (s.Key, Read: EndOfTermStored.Parse(s.Row.EndOfTerm, s.Row.EndOfTermReadAt)
-                                .Usable(new()
-                                {
-                                    Status = "active", RawPayload = s.Row.RawPayload, CommitmentEndAt = s.Row.CommitmentEndAt
-                                }, readAt)))
+                        TermEnds = !admin || !partner ? null : due!.Select(s => (s.Key, s.Row.RowId, Read: Term(new()
+                            {
+                                Id = s.Row.RowId, PartnerCenterSubscriptionId = s.Row.Id, Status = "active", RawPayload = s.Row.RawPayload,
+                                CommitmentEndAt = s.Row.CommitmentEndAt, EndOfTerm = s.Row.EndOfTerm, EndOfTermReadAt = s.Row.EndOfTermReadAt
+                            }, readAt)))
                             .Where(s => s.Read != null && s.Read.Action != "unknown")
-                            .Select(s => new { s.Key, State = s.Read!.Action, s.Read.Quantity, s.Read.ReadAt }),
+                            .Select(s => new
+                            {
+                                s.Key, SubscriptionId = s.RowId, State = s.Read!.Action, s.Read.Quantity, s.Read.ReadAt,
+                                AttemptedAt = s.Read.ReadAt, s.Read.ExpiresAt
+                            }),
                         ReturnWindows = windows == null ? null : ReturnWindows.Summarize(row.Status == "active",
                             windows.GetValueOrDefault(row.Id), readAt),
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,

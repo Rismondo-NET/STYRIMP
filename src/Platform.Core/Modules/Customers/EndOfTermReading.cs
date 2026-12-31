@@ -18,6 +18,18 @@ public sealed record EndOfTermReading(string Action, DateOnly EffectiveDate, int
     private const string DayFormat = "yyyy-MM-dd";
 
     /// <summary>
+    /// From this instant on the value is not shown: 48 hours after it was asked, or when the last day of its term is over in
+    /// Vienna, whichever comes first. Staff pages get this instant with the value and only compare it.
+    /// </summary>
+    public DateTimeOffset ExpiresAt => Expiry(ReadAt, EffectiveDate);
+
+    internal static DateTimeOffset Expiry(DateTimeOffset askedAt, DateOnly? lastDay)
+    {
+        var age = askedAt.ToUniversalTime() + EndOfTermStored.MaxAge;
+        return lastDay is { Year: < 9999 } day && SubscriptionDates.DayStart(day.AddDays(1)) is var over && over < age ? over : age;
+    }
+
+    /// <summary>
     /// The value of an answer for the term that ends on <paramref name="lastDay"/>, or null when the answer cannot be
     /// tied to that term: an unreadable answer, or one for another term. An answer for this term whose action is not
     /// clear is a value too, because it no longer supports what was read before.
@@ -95,24 +107,32 @@ public sealed record EndOfTermReading(string Action, DateOnly EffectiveDate, int
 
 /// <summary>
 /// What staff see of a stored read. <see cref="State"/> is "unknown" when the value is old, belongs to another term or a later
-/// read failed. <see cref="FailedAt"/> is set only when the last attempt failed.
+/// attempt failed or could not be stored. <see cref="FailedAt"/> is set only when the last attempt failed.
+/// <see cref="AttemptedAt"/> is the attempt that decided this: between two answers the newer one wins, and Unknown on a tie.
+/// <see cref="ExpiresAt"/> is set with a value, from then on it is unknown.
 /// </summary>
 public sealed record EndOfTermView(string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Quantity,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ReadAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? FailedAt);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? FailedAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? AttemptedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ExpiresAt = null);
 
 /// <summary>
 /// What is kept per subscription: the last good value and the last read that gave none. The value and the failure time are
-/// in <c>end_of_term</c>, the read time of the value in <c>end_of_term_read_at</c>.
+/// in <c>end_of_term</c>, the read time of the value in <c>end_of_term_read_at</c>. <see cref="UnsavedAt"/> is never
+/// stored: a later read gave a value that could not be saved, see <see cref="EndOfTermUnsaved"/>.
 /// </summary>
-public sealed record EndOfTermStored(EndOfTermReading? Reading = null, DateTimeOffset? FailedAt = null)
+public sealed record EndOfTermStored(EndOfTermReading? Reading = null, DateTimeOffset? FailedAt = null,
+    DateTimeOffset? UnsavedAt = null)
 {
     /// <summary>An older value is no longer shown, like an inventory that was not synced for as long.</summary>
     public static readonly TimeSpan MaxAge = TimeSpan.FromHours(48);
     private const string FailedName = "failedAt";
 
-    public static EndOfTermStored Read(LicenseSubscription item) => Parse(item.EndOfTerm, item.EndOfTermReadAt);
+    /// <summary>The stored row together with what this process could not store. Every page and plan reads through here.</summary>
+    public static EndOfTermStored Read(LicenseSubscription item) =>
+        EndOfTermUnsaved.AddTo(item, Parse(item.EndOfTerm, item.EndOfTermReadAt));
 
     public static EndOfTermStored Parse(string? json, DateTimeOffset? readAt)
     {
@@ -144,35 +164,60 @@ public sealed record EndOfTermStored(EndOfTermReading? Reading = null, DateTimeO
     /// <summary>The last attempt gave no value.</summary>
     public bool Failed => FailedAt != null && !(Reading?.ReadAt >= FailedAt);
 
+    /// <summary>The attempt that decides what is shown: the newest one. A time far in the future counts as none.</summary>
+    public DateTimeOffset? AttemptedAt(DateTimeOffset now) =>
+        new[] { Reading?.ReadAt, FailedAt, UnsavedAt }.Where(at => at <= now + EndOfTermReading.ClockDrift).Max();
+
     /// <summary>The value that may be used now, or null when it has to be treated as unknown.</summary>
-    public EndOfTermReading? Usable(LicenseSubscription item, DateTimeOffset now) =>
-        Reading is { } value && value.IsCurrent(item, now) && value.ReadAt >= now - MaxAge &&
-        !(Failed && FailedAt <= now + EndOfTermReading.ClockDrift) ? value : null;
+    public EndOfTermReading? Usable(LicenseSubscription item, DateTimeOffset now)
+    {
+        var limit = now + EndOfTermReading.ClockDrift;
+        return Reading is { } value && value.IsCurrent(item, now) && now < value.ExpiresAt &&
+            !(Failed && FailedAt <= limit) && !(UnsavedAt > value.ReadAt && UnsavedAt <= limit) ? value : null;
+    }
 
     /// <summary>
     /// What may be shown now for one answer from Partner Center, also a cached one. It counts like a stored read: it has to
-    /// belong to the term in the inventory, and a later failure or a later value wins. Without a term in the inventory there
-    /// is nothing to compare the answer with.
+    /// belong to the term in the inventory, and a later failure or a later value wins. Only when the inventory names no term
+    /// at all is there nothing to compare the answer with.
     /// </summary>
     public EndOfTerm Displayed(LicenseSubscription item, SubscriptionDetails details, DateTimeOffset readAt, DateTimeOffset now)
     {
-        if (EndOfTermReading.Term(item) is not { } term) return details.EndOfTerm;
-        var live = EndOfTermReading.From(details, term.LastDay, readAt);
-        var usable = With(live, readAt, now).Usable(item, now);
-        if (usable == null) return EndOfTerm.Unknown;
-        return usable == live ? details.EndOfTerm : new(usable.Action, usable.Quantity);
+        if (EndOfTermReading.Term(item) is { } term)
+        {
+            var live = EndOfTermReading.From(details, term.LastDay, readAt);
+            var next = With(live, readAt, now);
+            if (next.Usable(item, now) is not { } usable) return next.Undecided(readAt, now);
+            var shown = usable == live ? details.EndOfTerm : new(usable.Action, usable.Quantity);
+            return shown with { AttemptedAt = usable.ReadAt, ExpiresAt = usable.ExpiresAt };
+        }
+        // Judged by what the page shows. A term it names but that cannot be read in full contradicts or completes nothing.
+        var named = SubscriptionDates.Read(item.RawPayload, item.CommitmentEndAt) is { TermEnd: not null } or { NoEndDate: true };
+        var end = details.CommitmentEnd ?? details.EndOfTerm.EffectiveDate;
+        var expires = EndOfTermReading.Expiry(readAt, end is { } last ? DateOnly.FromDateTime(last.UtcDateTime) : null);
+        return named || AttemptedAt(now) > readAt || now >= expires
+            ? Undecided(readAt, now)
+            : details.EndOfTerm with { AttemptedAt = readAt, ExpiresAt = expires };
+    }
+
+    // Unknown, dated by the newer of the answer that was asked about and what is kept.
+    private EndOfTerm Undecided(DateTimeOffset readAt, DateTimeOffset now)
+    {
+        var attempted = AttemptedAt(now) is { } kept && kept > readAt ? kept : readAt;
+        return EndOfTerm.Unknown with { AttemptedAt = attempted, FailedAt = Failed && FailedAt == attempted ? attempted : null };
     }
 
     /// <summary>For staff pages. Null when there is no active license term or nothing was ever tried.</summary>
     public EndOfTermView? View(LicenseSubscription item, DateTimeOffset now)
     {
-        if ((Reading == null && FailedAt == null) || !EndOfTermReading.IsActive(item) ||
+        if ((Reading == null && FailedAt == null && UnsavedAt == null) || !EndOfTermReading.IsActive(item) ||
             LicenseRequestPolicy.IsUsageBased(item) || EndOfTermReading.Term(item) == null) return null;
         var limit = now + EndOfTermReading.ClockDrift;
         var usable = Usable(item, now);
         return new(usable?.Action ?? "unknown", usable?.Quantity,
             Reading?.ReadAt <= limit ? Reading.ReadAt : null,
-            Failed && FailedAt <= limit ? FailedAt : null);
+            Failed && FailedAt <= limit ? FailedAt : null,
+            AttemptedAt(now), usable?.ExpiresAt);
     }
 
     /// <summary>
@@ -187,6 +232,6 @@ public sealed record EndOfTermStored(EndOfTermReading? Reading = null, DateTimeO
         var failed = FailedAt <= limit ? FailedAt : null;
         if (fresh == null) return this with { FailedAt = failed > attemptedAt ? failed : attemptedAt };
         if (Reading is { } kept && kept.ReadAt <= limit && kept.ReadAt >= fresh.ReadAt) return this;
-        return new(fresh, failed > fresh.ReadAt ? failed : null);
+        return new(fresh, failed > fresh.ReadAt ? failed : null, UnsavedAt > fresh.ReadAt ? UnsavedAt : null);
     }
 }

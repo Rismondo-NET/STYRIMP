@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Data.Common;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
@@ -20,9 +19,6 @@ internal sealed class EndOfTermReadJob(PlatformDbContext db, IServiceScopeFactor
     // Minute 0 has the device sync and the reminders, 30 the license sync, 45 the request checks and every tenth the recovery.
     internal static string Schedule => Cron.Hourly(15);
     private TimeProvider Clock => clock ?? TimeProvider.System;
-    // Attempts whose result could not be saved. Without this they would look never asked and take the same places in every
-    // run. Kept in memory only, so a restart allows them once more.
-    private static readonly ConcurrentDictionary<Guid, DateTimeOffset> Unsaved = new();
 
     [DisableConcurrentExecution(timeoutInSeconds: 1)]
     [AutomaticRetry(Attempts = 0)]
@@ -78,14 +74,13 @@ internal sealed class EndOfTermReadJob(PlatformDbContext db, IServiceScopeFactor
                 if (await EndOfTermStore.SaveAsync(services.GetRequiredService<PlatformDbContext>(),
                         services.GetRequiredService<IAuditService>(), outcome.Read.CustomerId, outcome.Read.SubscriptionId,
                         // An answer for a term that was replaced meanwhile is an attempt without a value.
-                        last => last == outcome.Read.LastDay ? outcome.Reading : null, outcome.AttemptedAt, Clock.GetUtcNow(),
-                        CancellationToken.None))
+                        outcome.Reading == null ? null : last => last == outcome.Read.LastDay ? outcome.Reading : null,
+                        outcome.AttemptedAt, Clock.GetUtcNow(), CancellationToken.None))
                     saved++;
-                else Unsaved[outcome.Read.SubscriptionId] = outcome.AttemptedAt;
             }
+            // The store remembers what it could not write, so this subscription is not asked again today.
             catch (Exception ex) when (ex is DbException or DbUpdateException or InvalidOperationException)
             {
-                Unsaved[outcome.Read.SubscriptionId] = outcome.AttemptedAt;
                 Failed(ex);
             }
         });
@@ -103,12 +98,8 @@ internal sealed class EndOfTermReadJob(PlatformDbContext db, IServiceScopeFactor
         }
     }
 
-    private static EndOfTermCandidate Candidate(Customer customer, LicenseSubscription subscription)
-    {
-        var stored = EndOfTermStored.Read(subscription);
-        if (Unsaved.TryGetValue(subscription.Id, out var at) && !(stored.FailedAt >= at)) stored = stored with { FailedAt = at };
-        return new(customer, subscription, stored);
-    }
+    private static EndOfTermCandidate Candidate(Customer customer, LicenseSubscription subscription) =>
+        new(customer, subscription, EndOfTermStored.Read(subscription));
 
     // The plan is older with every read. Choose again for this one subscription, from what the database says now.
     private async Task<bool> StillDueAsync(EndOfTermRead read, CancellationToken token)

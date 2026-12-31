@@ -50,7 +50,8 @@ public static class EndOfTermReadPlan
             if (days is < 0 or > WindowDays) continue;
 
             var kept = candidate.Stored?.Reading;
-            var failed = candidate.Stored?.FailedAt is { } at && at <= limit ? at : (DateTimeOffset?)null;
+            // An attempt whose result could not be stored takes its turn like a failed one.
+            var failed = new[] { candidate.Stored?.FailedAt, candidate.Stored?.UnsavedAt }.Where(at => at <= limit).Max();
             // When it was last asked, whatever became of the value: a term that changed since does not allow a second attempt.
             var asked = new[] { failed, kept?.ReadAt <= limit ? kept.ReadAt : (DateTimeOffset?)null }.Max();
             if (asked is { } last && (SubscriptionDates.LocalDate(last) >= today || last > now - Recent)) continue;

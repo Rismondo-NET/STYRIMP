@@ -29,6 +29,15 @@ public sealed record EndOfTerm(string State, int? Quantity = null, DateTimeOffse
 {
     public static readonly EndOfTerm Unknown = new("unknown");
 
+    // Only on the answers staff see, see EndOfTermStored.Displayed: the attempt that decided the instruction, when it stops
+    // holding, and whether that attempt failed.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? AttemptedAt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ExpiresAt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? FailedAt { get; init; }
+
     internal static EndOfTerm Read(JsonElement root)
     {
         root.TryGetProperty("autoRenewEnabled", out var automatic);

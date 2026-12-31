@@ -3,19 +3,23 @@ import { noteTerm, seatPath, SeatReader, type SeatAnswer, type SeatReport } from
 import { serverNow } from "@/lib/server-clock"
 
 export async function readSeats(path: string, id: string, signal: AbortSignal): Promise<SeatAnswer> {
-  // A failure is as old as the question, like on the server.
-  const attemptedAt = serverNow()
+  const started = serverNow()
   const answer = await askSeats(path, id, signal)
-  // A throttled or abandoned question says nothing about the subscription.
-  if (!answer.throttled && !signal.aborted) noteTerm(path, answer.report, attemptedAt)
+  // A throttled or abandoned question says nothing about the subscription. The server dates its own failures. Without
+  // that, a failure is as old as the question.
+  if (!answer.throttled && !signal.aborted) noteTerm(path, answer.report, answer.attemptedAt ?? new Date(started).toISOString())
   return answer
 }
 
 async function askSeats(path: string, id: string, signal: AbortSignal): Promise<SeatAnswer> {
   try {
     const response = await fetch(path, { signal, cache: "no-store" })
-    if (response.status === 409) return { report: { reported: false, total: null, windows: [], renewalInProgress: true } }
-    if (!response.ok) return { report: null, throttled: response.status === 429, retryAfter: response.headers.get("retry-after") }
+    if (!response.ok) {
+      const failure = await response.json().catch(() => null)
+      const attemptedAt = Number.isFinite(Date.parse(failure?.attemptedAt)) ? failure.attemptedAt as string : undefined
+      if (response.status === 409) return { attemptedAt, report: { reported: false, total: null, windows: [], renewalInProgress: true } }
+      return { attemptedAt, report: null, throttled: response.status === 429, retryAfter: response.headers.get("retry-after") }
+    }
     const data = await response.json()
     const valid = data?.subscriptionId === id && Array.isArray(data.windows) && Number.isFinite(Date.parse(data.readAt))
     return { serverDate: response.headers.get("date"), report: valid ? data : null }

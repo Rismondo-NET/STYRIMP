@@ -325,8 +325,8 @@ STYRIMP reads the end of term by itself every hour for license subscriptions tha
 subscription at most once a day, so many subscriptions can take several hours. Opening a
 subscription reads it again. The value also appears in the alerts for subscriptions due
 within 30 days. It shows **Unknown** when the last read failed, is older than 48 hours or
-belongs to an earlier term, also on a page that stays open. The read changes nothing in Partner Center, and customers do not
-see it.
+belongs to an earlier term, and once the term's last day is over in Vienna, also on a page
+that stays open. The read changes nothing in Partner Center, and customers do not see it.
 
 For cancellation at renewal, set the end of term to **Cancel** in Partner Center.
 Switching off auto-renew alone can move an eligible subscription to a paid

@@ -196,11 +196,13 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
             db.ChangeTracker.Clear();
             if (await EndOfTermStore.FindAsync(db, customerId, providerId, token) is not { } subscription) return;
             await EndOfTermStore.SaveAsync(db, audit, customerId, subscription,
-                last => details == null ? null : EndOfTermReading.From(details, last, readAt), readAt, Now, token);
+                details == null ? null : last => EndOfTermReading.From(details, last, readAt), readAt, Now, token);
         }
         // The check of the request matters more than the copy of the fact.
         catch (Exception ex) when (ex is DbException or DbUpdateException or InvalidOperationException)
         {
+            // By the provider's ID, because the row may not have been found.
+            EndOfTermUnsaved.Note(providerId, readAt, failed: details == null);
             db.ChangeTracker.Clear();
             logger?.LogWarning("An end of term could not be stored ({Type}).", ex.GetType().Name);
         }

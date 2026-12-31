@@ -218,9 +218,13 @@ test("a hidden drawer expires without reading and respects the pause when visibl
 
 test("a stored read is shown with its time and is unknown when old or failed", () => {
   const at = Date.parse("2027-01-10T12:00:00Z")
-  const readAt = "2027-01-10T08:00:00Z"
-  assert.deepEqual(storedTerm({ state: "cancel", readAt }, at), { state: "cancel", label: "Cancels at term end", note: "Checked 10.01.2027, 09:00" })
-  assert.equal(storedTerm({ state: "cancel", readAt }, at + 49 * 3_600_000).label, "Unknown")
+  const readAt = "2027-01-10T08:00:00Z", expiresAt = "2027-01-10T23:00:00Z"
+  const cancel = { state: "cancel", readAt, attemptedAt: readAt, expiresAt }
+  assert.deepEqual(storedTerm(cancel, at), { state: "cancel", label: "Cancels at term end", note: "Checked 10.01.2027, 09:00" })
+  assert.equal(storedTerm(cancel, Date.parse(expiresAt) - 1).label, "Cancels at term end")
+  assert.equal(storedTerm(cancel, Date.parse(expiresAt)).label, "Unknown")
+  // Without an expiry from the server nothing is claimed.
+  assert.equal(storedTerm({ state: "cancel", readAt }, at).label, "Unknown")
   assert.deepEqual(storedTerm({ state: "unknown", readAt, failedAt: "2027-01-10T10:00:00Z" }, at),
     { state: "unknown", label: "Unknown", note: "Could not be read 10.01.2027, 11:00" })
   assert.equal(storedTerm({ state: "unknown" }, at).note, "")
@@ -229,11 +233,13 @@ test("a stored read is shown with its time and is unknown when old or failed", (
 
 test("the newest of the stored and the live reading is shown, a failed attempt like a value", () => {
   const at = Date.parse("2027-01-10T12:00:00Z")
-  const live = { readAt: "2027-01-10T11:00:00Z", endOfTerm: { state: "renew" }, reported: false, total: null, windows: [] }
-  const older = { state: "cancel", readAt: "2027-01-10T08:00:00Z" }
-  const failed = { state: "unknown", failedAt: "2027-01-10T11:30:00Z" }
+  const term = (state, attemptedAt) => ({ state, attemptedAt, expiresAt: "2027-01-12T00:00:00Z" })
+  // The seat time of a report says nothing about its end of term.
+  const live = { readAt: "2027-01-10T07:00:00Z", endOfTerm: term("renew", "2027-01-10T11:00:00Z"), reported: false, total: null, windows: [] }
+  const older = term("cancel", "2027-01-10T08:00:00Z")
+  const failed = { state: "unknown", attemptedAt: "2027-01-10T11:30:00Z", failedAt: "2027-01-10T11:30:00Z" }
   assert.equal(shownTerm(at, older, undefined, live).label, "Renews")
-  assert.equal(shownTerm(at, { state: "cancel", readAt: "2027-01-10T11:30:00Z" }, undefined, live).label, "Cancels at term end")
+  assert.equal(shownTerm(at, term("cancel", "2027-01-10T11:30:00Z"), undefined, live).label, "Cancels at term end")
   assert.equal(shownTerm(at, failed, undefined, live).label, "Unknown")
   assert.equal(shownTerm(at, older, failed, live).label, "Unknown")
   assert.equal(shownTerm(at, older, failed, notChecked).label, "Unknown")

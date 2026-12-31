@@ -2,8 +2,24 @@ import { formatDate, formatDateTime, viennaDayNumber } from "./datetime.ts"
 import { headerTime } from "./server-clock.ts"
 import { renewalDay } from "./renewal-requests.ts"
 
+/**
+ * One end-of-term answer, separate from any seat numbers. The server dates it and says until when its value holds. The page
+ * only compares and expires.
+ */
+export type TermAnswer = {
+  state: string
+  quantity?: number | null
+  /** The attempt that decided this answer. */
+  attemptedAt?: string
+  /** From this instant on a value is unknown. */
+  expiresAt?: string
+  readAt?: string
+  /** Set when that attempt failed. */
+  failedAt?: string
+}
+
 export type SeatReport = {
-  endOfTerm?: { state: string; quantity?: number | null }
+  endOfTerm?: TermAnswer
   readAt?: string
   // Local time minus the server clock. Read times and deadlines stay in their original UTC form.
   clockOffset?: number
@@ -27,64 +43,81 @@ export function endOfTermLabel(term?: SeatReport["endOfTerm"]) {
   return "Unknown"
 }
 
-export type StoredTerm = { state: string; quantity?: number | null; readAt?: string; failedAt?: string }
-
-export const storedTermAge = 48 * 3_600_000
-
-/**
- * What a stored read says. The server reports an old, obsolete or failed read as unknown. A page that stays open ages the
- * value here.
- */
-export function storedTerm(stored: StoredTerm | null | undefined, now: number) {
-  if (!stored) return null
-  const fresh = now - Date.parse(stored.readAt ?? "") <= storedTermAge
-  const state = fresh && !stored.failedAt ? stored.state : "unknown"
+/** What one answer says at this instant of the server's time. */
+export function storedTerm(term: TermAnswer | null | undefined, now: number) {
+  if (!term) return null
+  // A value without an expiry is not one the server stands behind.
+  const state = !term.failedAt && now < Date.parse(term.expiresAt ?? "") ? term.state : "unknown"
+  const checked = term.readAt ?? term.attemptedAt
   return {
     state,
-    label: endOfTermLabel({ state, quantity: stored.quantity }),
-    note: stored.failedAt ? `Could not be read ${formatDateTime(stored.failedAt)}` : stored.readAt ? `Checked ${formatDateTime(stored.readAt)}` : "",
+    label: endOfTermLabel({ state, quantity: term.quantity }),
+    note: term.failedAt ? `Could not be read ${formatDateTime(term.failedAt)}` : checked ? `Checked ${formatDateTime(checked)}` : "",
   }
+}
+
+const attempted = (term: TermAnswer) => {
+  const at = Date.parse(term.attemptedAt ?? "")
+  return Number.isFinite(at) ? at : -Infinity
+}
+
+/** The newer attempt wins. On a tie Unknown beats a known instruction. */
+export function newerTerm(kept?: TermAnswer | null, other?: TermAnswer | null): TermAnswer | undefined {
+  if (!kept || !other) return kept ?? other ?? undefined
+  const difference = attempted(other) - attempted(kept)
+  return difference > 0 || (difference === 0 && endOfTermLabel(other) === "Unknown") ? other : kept
 }
 
 export const seatPath = (base: string, id: string) => `${base}/${encodeURIComponent(id)}/reducible-seats`
 
-// What this page read live, per subscription, for as long as it is loaded. The list, the planner and the drawer share it.
-const seenTerms = new Map<string, StoredTerm>()
+// What this page read live, per subscription, for as long as it is loaded. The list, the planner, the drawer and the
+// alerts share it.
+const seenTerms = new Map<string, TermAnswer>()
 const seenListeners = new Set<() => void>()
+let seenCount = 0
+export const seenChanges = () => seenCount
 export const seenTerm = (path: string | null) => path ? seenTerms.get(path) : undefined
+export function seenTermOf(subscriptionId?: string) {
+  if (!subscriptionId) return undefined
+  const end = seatPath("", subscriptionId)
+  let newest: TermAnswer | undefined
+  for (const [path, term] of seenTerms) if (path.endsWith(end)) newest = newerTerm(newest, term)
+  return newest
+}
 export function subscribeSeen(notify: () => void) {
   seenListeners.add(notify)
   return () => { seenListeners.delete(notify) }
 }
 
-const termTime = (term?: StoredTerm | null) => Date.parse(term?.failedAt ?? term?.readAt ?? "")
-
 /** Keeps the end of term of one live read. A failed attempt counts like a value, so nothing older comes back after it. */
-export function noteTerm(path: string, report: SeatReport | null, attemptedAt: number) {
-  const term = !report || report.renewalInProgress ? { state: "unknown", failedAt: new Date(attemptedAt).toISOString() }
-    : report.endOfTerm && report.readAt ? { ...report.endOfTerm, readAt: report.readAt } : null
-  if (!term || termTime(seenTerms.get(path)) > termTime(term)) return
+export function noteTerm(path: string, report: SeatReport | null, failedAt: string) {
+  const term = !report || report.renewalInProgress ? { state: "unknown", attemptedAt: failedAt, failedAt } : report.endOfTerm
+  if (!term) return
+  const known = seenTerms.get(path)
+  if (newerTerm(known, term) === known) return
   seenTerms.set(path, term)
+  seenCount++
   seenListeners.forEach(notify => notify())
 }
 
-/**
- * What may be shown now as the end of term of one subscription. The newest of the stored read, what this page read live and
- * the report on screen counts, a failed attempt like a value. Null when none of them says anything.
- */
-export function shownTerm(now: number, stored?: StoredTerm | null, seen?: StoredTerm, report?: SeatReport | null, syncedAt?: string | null) {
+/** The answer that counts for one subscription: of the stored read, what this page read live and the report on screen. */
+export function decidingTerm(stored?: TermAnswer | null, seen?: TermAnswer, syncedAt?: string | null, report?: SeatReport | null) {
+  // A sync after a live read can have replaced the term. The stored read answers for the new one.
+  const kept = seen && !seen.failedAt && Date.parse(syncedAt ?? "") > attempted(seen) ? undefined : seen
+  return newerTerm(newerTerm(stored, kept), report?.renewalInProgress ? undefined : report?.endOfTerm)
+}
+
+/** What may be shown now as the end of term of one subscription. Null when nothing says anything. */
+export function shownTerm(now: number, stored?: TermAnswer | null, seen?: TermAnswer, report?: SeatReport | null, syncedAt?: string | null) {
   // In a preview nothing is kept. A report that failed there speaks for itself.
   if (!seen && report !== undefined && (!report || report.renewalInProgress)) return storedTerm({ state: "unknown" }, now)
-  const shown = report?.readAt && report.endOfTerm && !report.renewalInProgress ? { ...report.endOfTerm, readAt: report.readAt } : undefined
-  // A sync after a live read can have replaced the term. The stored read answers for the new one.
-  const kept = seen && !seen.failedAt && Date.parse(syncedAt ?? "") > termTime(seen) ? undefined : seen
-  let newest = stored ?? undefined
-  for (const term of [kept, shown]) if (term && !(termTime(newest) >= termTime(term))) newest = term
-  return storedTerm(newest, now)
+  return storedTerm(decidingTerm(stored, seen, syncedAt, report), now)
 }
 
 type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }
-export type SeatAnswer = { report: SeatReport | null; serverDate?: string | null; throttled?: boolean; retryAfter?: string | null }
+export type SeatAnswer = { report: SeatReport | null; serverDate?: string | null; throttled?: boolean; retryAfter?: string | null
+  /** When the server asked Partner Center, for a read it says failed. */
+  attemptedAt?: string }
 
 export const cacheTime = 120_000
 const retryDelay = 15_000, automaticRetries = 3, longestTimer = 2 ** 31 - 1

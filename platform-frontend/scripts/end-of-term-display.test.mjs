@@ -4,6 +4,7 @@ import { createRequire } from "node:module"
 import test from "node:test"
 import ts from "typescript"
 import * as datetime from "../lib/datetime.ts"
+import { liveAttention, storedAttention, windowChanges } from "../lib/overview-attention.ts"
 import * as seats from "../lib/reducible-seats.ts"
 import * as serverClock from "../lib/server-clock.ts"
 
@@ -26,7 +27,14 @@ const inventory = (modules) => load("../components/licenses/SubscriptionInventor
 const { readSeats } = load("../components/licenses/useReducibleSeats.ts", "readSeats")
 
 const start = Date.parse("2027-01-10T12:00:00Z")
-const stored = { state: "cancel", readAt: "2027-01-10T08:00:00Z" }
+const read = "2027-01-10T08:00:00Z"
+const stored = { state: "cancel", readAt: read, attemptedAt: read, expiresAt: "2027-01-12T08:00:00Z" }
+/** One end-of-term answer as the server sends it: a value with its expiry, or a failed attempt. */
+const answer = (state, attemptedAt, extra = {}) => ({ state, attemptedAt,
+  ...(state === "unknown" ? {} : { expiresAt: new Date(Date.parse(attemptedAt) + 48 * 3_600_000).toISOString() }), ...extra })
+const seatsBody = (id, endOfTerm, readAt = new Date(Date.now()).toISOString()) =>
+  ({ subscriptionId: id, readAt, endOfTerm, reported: false, total: null, windows: [] })
+const now = () => new Date(Date.now()).toISOString()
 const base = "/api/v1/admin/customers/c1/licenses/subscriptions"
 const text = (component, props) => renderToStaticMarkup(createElement(component, props)).replace(/<[^>]*>/g, " ")
 
@@ -51,7 +59,7 @@ for (const status of [409, 502]) {
     const id = `failed-${status}`
     t.mock.timers.enable({ apis: ["Date"], now: start })
     assert.match(views(inventory(), id, undefined).list, /Cancels at term end/)
-    const report = await live(t, id, status)
+    const report = await live(t, id, status, { message: "No.", attemptedAt: now() })
     for (const view of Object.values(views(inventory(), id, report))) assert.doesNotMatch(view, /Cancels at term end/)
 
     // The two-minute report has expired, and the drawer can be opened again.
@@ -64,10 +72,10 @@ for (const status of [409, 502]) {
     }
 
     // A newer successful read ends it, from this page or from the list.
-    const newer = { state: "renew", readAt: new Date(Date.now() + 1000).toISOString() }
+    const newer = answer("renew", new Date(Date.now() + 1000).toISOString())
     assert.match(views(inventory(), id, undefined, { stored: newer }).list, /Renews/)
     t.mock.timers.tick(60_000)
-    await live(t, id, 200, { subscriptionId: id, readAt: new Date(Date.now()).toISOString(), endOfTerm: { state: "extended" }, reported: false, total: null, windows: [] })
+    await live(t, id, 200, seatsBody(id, answer("extended", now())))
     assert.match(views(inventory(), id, undefined).list, /Extended service term/)
   })
 }
@@ -75,28 +83,71 @@ for (const status of [409, 502]) {
 test("a live read before the last sync does not speak for the term after it", async t => {
   const id = "synced"
   t.mock.timers.enable({ apis: ["Date"], now: start })
-  await live(t, id, 200, { subscriptionId: id, readAt: new Date(start).toISOString(), endOfTerm: { state: "renew" }, reported: false, total: null, windows: [] })
+  await live(t, id, 200, seatsBody(id, answer("renew", now())))
   assert.match(views(inventory(), id, undefined).list, /Renews/)
-  const after = { syncedAt: new Date(start + 60_000).toISOString(), stored: { state: "unknown", readAt: stored.readAt } }
+  const after = { syncedAt: new Date(start + 60_000).toISOString(), stored: answer("unknown", read, { readAt: read }) }
   assert.doesNotMatch(views(inventory(), id, undefined, after).list, /Renews/)
 })
 
-test("48 hours end by the server's clock, without a live read, after a skipped one and after an expired one", t => {
+test("the newest attempt decides, also while the seats of a cached answer keep their old time", async t => {
+  const id = "cached"
+  t.mock.timers.enable({ apis: ["Date"], now: start })
+  // The list was read before the check that failed; the cached seats are from the same moment as the listed value.
+  await live(t, id, 200, seatsBody(id, answer("unknown", "2027-01-10T10:00:00Z", { failedAt: "2027-01-10T10:00:00Z" }), read))
+  const cached = seats.receivedSeats(seatsBody(id, seats.seenTerm(`${base}/${id}/reducible-seats`), read), null, Date.now())
+  for (const view of Object.values(views(inventory(), id, cached))) assert.match(view, /Unknown[\s\S]*Could not be read 10\.01\.2027, 11:00/)
+
+  // A later successful read, still with the old seats.
+  await live(t, id, 200, seatsBody(id, answer("renew", "2027-01-10T11:00:00Z"), read))
+  for (const view of Object.values(views(inventory(), id, undefined))) assert.match(view, /Renews/)
+})
+
+test("on a tie Unknown beats a known instruction, from either side", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: start })
+  await live(t, "tie-live", 200, seatsBody("tie-live", answer("unknown", read), read))
+  for (const view of Object.values(views(inventory(), "tie-live", undefined))) assert.doesNotMatch(view, /Cancels at term end/)
+  await live(t, "tie-list", 200, seatsBody("tie-list", answer("cancel", read), read))
+  const listed = { stored: answer("unknown", read, { readAt: read }) }
+  for (const view of Object.values(views(inventory(), "tie-list", undefined, listed))) assert.doesNotMatch(view, /Cancels at term end/)
+})
+
+test("a value ends at the instant the server gave, without a live read, after a skipped one and after an expired one", t => {
   t.mock.timers.enable({ apis: ["Date"], now: start })
   let serverNow = start
   const asked = []
   const components = inventory({ "@/lib/server-clock": { ...serverClock, useServerNow: (readAt, instants) => { asked.push(...instants); return serverNow } } })
-  const expired = { readAt: stored.readAt, endOfTerm: { state: "cancel" }, reported: false, total: null, windows: [], receivedAt: start - 121_000 }
-  const age = Date.parse(stored.readAt) + 48 * 3_600_000 + 1
+  // The last day of the term is over at midnight in Vienna, long before the value is 48 hours old.
+  const over = "2027-01-10T23:00:00Z"
+  const ending = { stored: { ...stored, expiresAt: over } }
+  const expired = { readAt: read, endOfTerm: ending.stored, reported: false, total: null, windows: [], receivedAt: start - 121_000 }
 
   for (const report of [undefined, seats.notChecked, expired]) {
     asked.length = 0
     serverNow = start
-    for (const view of Object.values(views(components, "aged", report))) assert.match(view, /Cancels at term end/)
+    for (const view of Object.values(views(components, "ending", report, ending))) assert.match(view, /Cancels at term end/)
     // The page is told when to look again.
-    assert.ok(asked.includes(age), "no look at the end of the 48 hours")
+    assert.ok(asked.includes(Date.parse(over)), "no look at the end of the value")
     // The server is past it, whatever the browser says.
-    serverNow = age
-    for (const view of Object.values(views(components, "aged", report))) assert.doesNotMatch(view, /Cancels at term end/)
+    serverNow = Date.parse(over)
+    for (const view of Object.values(views(components, "ending", report, ending))) assert.doesNotMatch(view, /Cancels at term end/)
   }
+})
+
+test("the alert follows what the page read, and ends at the same instant", async t => {
+  const id = "alerted", key = "m:2027-01-25"
+  t.mock.timers.enable({ apis: ["Date"], now: start })
+  const items = storedAttention({ readAt: now(), customers: [{ id: "a", name: "Test", status: "active", devices: null, licenses: {
+    licensesSyncEnabled: true, licensesLastSyncSuccessAt: now(), licensesLastSyncStatus: "success", suspended: 0, suspendedIds: [],
+    hasSubscriptions: true, waiting: 0, toOrder: 0, endingKeys: [key], renewingKeys: [],
+    termEnds: [{ ...stored, key, subscriptionId: id }] } }] }, { variant: "admin", roles: ["Partner.Admin"] }).items
+  const alert = () => liveAttention(items, Date.now()).find(item => item.id.split(":")[1] === "ending").text
+  assert.match(alert(), /End of term: Cancels at term end\./)
+  assert.ok(windowChanges(items).includes(Date.parse(stored.expiresAt)), "no look at the end of the value")
+
+  await live(t, id, 409, { message: "No.", attemptedAt: now() })
+  assert.match(alert(), /Check what happens at term end\. End of term: Unknown\.$/)
+
+  t.mock.timers.tick(60_000)
+  await live(t, id, 200, seatsBody(id, answer("renew", now())))
+  assert.match(alert(), /End of term: Renews\./)
 })

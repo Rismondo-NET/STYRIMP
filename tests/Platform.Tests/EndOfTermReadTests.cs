@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
@@ -348,18 +349,93 @@ public sealed class EndOfTermReadTests
         var item = Candidate(Customer(), 20).Subscription;
         var reading = new EndOfTermReading("cancel", Today.AddDays(20), null, Now.AddHours(-47));
 
-        Assert.Equal(new("cancel", null, reading.ReadAt, null), new EndOfTermStored(reading).View(item, Now));
+        Assert.Equal(new("cancel", null, reading.ReadAt, null, reading.ReadAt, reading.ReadAt.AddHours(48)),
+            new EndOfTermStored(reading).View(item, Now));
         // A failure before the value says nothing about it.
         Assert.Equal("cancel", new EndOfTermStored(reading, Now.AddHours(-48)).View(item, Now)!.State);
-        Assert.Equal(new("unknown", null, reading.ReadAt, Now.AddHours(-1)), new EndOfTermStored(reading, Now.AddHours(-1)).View(item, Now));
+        Assert.Equal(new("unknown", null, reading.ReadAt, Now.AddHours(-1), Now.AddHours(-1)),
+            new EndOfTermStored(reading, Now.AddHours(-1)).View(item, Now));
         Assert.Equal("unknown", new EndOfTermStored(reading).View(item, Now.AddHours(2))!.State);
-        Assert.Equal(new("unknown", null, null, Now), new EndOfTermStored(FailedAt: Now).View(item, Now));
+        Assert.Equal(new("unknown", null, null, Now, Now), new EndOfTermStored(FailedAt: Now).View(item, Now));
         Assert.Null(new EndOfTermStored().View(item, Now));
 
         item.CommitmentEndAt = End(21);
-        Assert.Equal(new("unknown", null, reading.ReadAt, null), new EndOfTermStored(reading).View(item, Now));
+        Assert.Equal(new("unknown", null, reading.ReadAt, null, reading.ReadAt), new EndOfTermStored(reading).View(item, Now));
         item.Status = "deleted";
         Assert.Null(new EndOfTermStored(reading).View(item, Now));
+    }
+
+    // The page takes the term from the inventory. A live answer is shown beside it only when it fits that term.
+    [Theory]
+    [InlineData("""{"commitmentEndDate":"2027-01-25","commitmentStartDate":null}""", 10, "unknown")]
+    [InlineData("""{"commitmentEndDate":"2027-01-25","commitmentStartDate":"2027-02-01"}""", 10, "unknown")]
+    [InlineData("{}", 10, "unknown")]
+    [InlineData("""{"commitmentEndDate":"9999-12-31"}""", null, "unknown")]
+    [InlineData(null, null, "cancel")]
+    [InlineData("{}", null, "cancel")]
+    public void A_live_answer_is_shown_without_an_inventory_term_only_when_none_is_named(string? payload, int? storedEnd, string state)
+    {
+        var item = Candidate(Customer(), 10).Subscription;
+        item.RawPayload = payload;
+        item.CommitmentEndAt = storedEnd is { } days ? SubscriptionDates.StoredEnd(payload, End(days)) : SubscriptionDates.StoredEnd(payload);
+        var live = new SubscriptionDetails(null, new("cancel"), null, End(375));
+
+        Assert.Equal(state, new EndOfTermStored().Displayed(item, live, Now, Now).State);
+    }
+
+    // The last day of a term is over at midnight in Vienna, which is 22:00 or 23:00 UTC, also next to a change of the clocks.
+    [Theory]
+    [InlineData("2027-01-15", "2027-01-15T23:00:00Z")]
+    [InlineData("2027-03-27", "2027-03-27T23:00:00Z")]
+    [InlineData("2027-03-28", "2027-03-28T22:00:00Z")]
+    [InlineData("2027-10-30", "2027-10-30T22:00:00Z")]
+    [InlineData("2027-10-31", "2027-10-31T23:00:00Z")]
+    public void A_value_holds_until_48_hours_or_the_end_of_the_last_Vienna_day(string lastDay, string over)
+    {
+        var last = DateOnly.Parse(lastDay, CultureInfo.InvariantCulture);
+        var end = DateTimeOffset.Parse(over, CultureInfo.InvariantCulture);
+        var item = Candidate(Customer()).Subscription;
+        item.CommitmentEndAt = new(last.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+
+        var late = new EndOfTermStored(new EndOfTermReading("cancel", last, null, end.AddHours(-1)));
+        Assert.Equal(end, late.Reading!.ExpiresAt);
+        Assert.NotNull(late.Usable(item, end.AddTicks(-1)));
+        Assert.Null(late.Usable(item, end));
+
+        var early = new EndOfTermStored(new EndOfTermReading("cancel", last, null, end.AddHours(-72)));
+        Assert.Equal(end.AddHours(-24), early.Reading!.ExpiresAt);
+        Assert.NotNull(early.Usable(item, end.AddHours(-24).AddTicks(-1)));
+        Assert.Null(early.Usable(item, end.AddHours(-24)));
+    }
+
+    [Fact]
+    public void An_attempt_that_could_not_be_stored_hides_the_value_until_the_row_catches_up()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var reading = new EndOfTermReading("cancel", Today.AddDays(20), null, Now.AddHours(-3));
+        void Keep(EndOfTermStored stored) => (item.EndOfTerm, item.EndOfTermReadAt) = (stored.ToJson(), stored.Reading?.ReadAt);
+        Keep(new(reading));
+
+        // A value that could not be saved: the older one is out of date, but nothing failed.
+        EndOfTermUnsaved.Note(item.Id, Now.AddHours(-2), failed: false);
+        var view = EndOfTermStored.Read(item).View(item, Now)!;
+        Assert.Equal(("unknown", null, Now.AddHours(-2)), (view.State, view.FailedAt, view.AttemptedAt!.Value));
+
+        // A later failure that could not be saved either.
+        EndOfTermUnsaved.Note(item.Id, Now.AddHours(-1), failed: true);
+        view = EndOfTermStored.Read(item).View(item, Now)!;
+        Assert.Equal(("unknown", Now.AddHours(-1), Now.AddHours(-1)), (view.State, view.FailedAt!.Value, view.AttemptedAt!.Value));
+
+        // The row has a newer read again, and the entry is gone for good.
+        Keep(new(reading with { ReadAt = Now }));
+        Assert.Equal("cancel", EndOfTermStored.Read(item).View(item, Now)!.State);
+        Keep(new(reading));
+        Assert.Equal("cancel", EndOfTermStored.Read(item).View(item, Now)!.State);
+
+        // An entry is dropped once every value from before it has expired.
+        EndOfTermUnsaved.Note(item.Id, Now.AddHours(-2), failed: true);
+        EndOfTermUnsaved.Note(Guid.NewGuid(), Now.AddHours(47), failed: true);
+        Assert.Equal("cancel", EndOfTermStored.Read(item).View(item, Now)!.State);
     }
 
     [Fact]

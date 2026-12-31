@@ -7,6 +7,9 @@ public readonly record struct SubscriptionDates(DateTimeOffset? TermEnd, bool No
 {
     private static readonly TimeZoneInfo Vienna = TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna");
     public static DateOnly LocalDate(DateTimeOffset instant) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, Vienna).Date);
+    /// <summary>Midnight in Vienna at the start of that day. Daylight saving changes at 02:00 and 03:00, never then.</summary>
+    public static DateTimeOffset DayStart(DateOnly day) =>
+        new(TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), Vienna), TimeSpan.Zero);
 
     public bool Matches(string filter, bool? autoRenew, string? term, DateOnly today)
     {

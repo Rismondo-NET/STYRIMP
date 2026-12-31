@@ -367,6 +367,113 @@ public sealed class EndOfTermJobTests(DatabaseFactory host) : IClassFixture<Data
     }
 
     [Fact]
+    public async Task The_drawer_answer_carries_the_time_of_the_attempt_that_decided_it()
+    {
+        var owner = await Customer();
+        var item = await Subscription(owner);
+        var last = DateOnly.FromDateTime(End().UtcDateTime);
+        Answer(item, () => new(null, new("cancel"), null, End()));
+        var staff = await host.AddPartnerAsync();
+        async Task<(string? State, DateTimeOffset Attempted, DateTimeOffset Seats, JsonElement Term)> Shown()
+        {
+            var body = await staff.GetFromJsonAsync<JsonElement>(Seats(item), Token);
+            var term = body.GetProperty("endOfTerm");
+            return (term.GetProperty("state").GetString(), term.GetProperty("attemptedAt").GetDateTimeOffset(),
+                body.GetProperty("readAt").GetDateTimeOffset(), term);
+        }
+        var first = await Shown();
+        Assert.Equal(("cancel", first.Seats), (first.State, first.Attempted));
+
+        // A later read succeeds: the cached answer gives way and says when that was.
+        await Task.Delay(20, Token);
+        var newer = Past(0);
+        await Store(item, new("renew", last, null, newer), newer);
+        var replaced = await Shown();
+        Assert.Equal(("renew", newer, first.Seats), (replaced.State, replaced.Attempted, replaced.Seats));
+        Assert.False(replaced.Term.TryGetProperty("failedAt", out _));
+
+        // A later one fails: Unknown, dated by the failure, while the seats keep the time of their own read.
+        await Task.Delay(20, Token);
+        var failed = Past(0);
+        await Store(item, null, failed);
+        var unknown = await Shown();
+        Assert.Equal(("unknown", failed, first.Seats), (unknown.State, unknown.Attempted, unknown.Seats));
+        Assert.Equal(failed, unknown.Term.GetProperty("failedAt").GetDateTimeOffset());
+        Assert.False(unknown.Term.TryGetProperty("expiresAt", out _));
+        Assert.Single(Calls(owner));
+    }
+
+    [Fact]
+    public async Task A_failed_staff_read_says_when_it_was_tried()
+    {
+        var owner = await host.AddCustomerAsync("Customer.Admin");
+        var item = await Subscription(owner.Customer);
+        Answer(item, () => throw new PartnerCenterApiException("private", "private", HttpStatusCode.Conflict));
+        var staff = await host.AddPartnerAsync();
+
+        var response = await staff.GetAsync(Seats(item), Token);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+
+        var stored = EndOfTermStored.Read(await Row(item)).FailedAt!.Value;
+        Assert.True((body.GetProperty("attemptedAt").GetDateTimeOffset() - stored).Duration() < TimeSpan.FromMilliseconds(1));
+        var portal = await owner.Client.GetAsync(
+            $"/api/v1/customers/{owner.Customer.Id}/licenses/subscriptions/{item.Id}/reducible-seats", Token);
+        Assert.Equal(HttpStatusCode.Conflict, portal.StatusCode);
+        Assert.DoesNotContain("attemptedAt", await portal.Content.ReadAsStringAsync(Token));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failure_that_could_not_be_stored_hides_the_older_value_everywhere(bool fromJob)
+    {
+        var owner = await host.AddCustomerAsync("Customer.Admin", c => c.LicensesSyncEnabled = fromJob);
+        await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id != owner.Customer.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.LicensesSyncEnabled, false), Token));
+        var item = await Subscription(owner.Customer, s => s.AutoRenewEnabled = false);
+        var at = Past(30);
+        await Store(item, new("cancel", DateOnly.FromDateTime(End().UtcDateTime), null, at), at);
+        await host.RejectAuditEventsAsync(owner.Customer.Id);
+        Answer(item, () => throw new PartnerCenterApiException("private", "private", HttpStatusCode.Conflict));
+        var staff = await host.AddPartnerAsync();
+
+        if (fromJob) await Assert.ThrowsAsync<InvalidOperationException>(() => Run());
+        else Assert.Equal(HttpStatusCode.Conflict, (await staff.GetAsync(Seats(item), Token)).StatusCode);
+
+        // Nothing could be saved.
+        Assert.Null(EndOfTermStored.Parse((await Row(item)).EndOfTerm, at).FailedAt);
+        var list = await staff.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{owner.Customer.Id}/licenses/subscriptions", Token);
+        var term = list[0].GetProperty("endOfTerm");
+        Assert.Equal("unknown", term.GetProperty("state").GetString());
+        Assert.True(term.TryGetProperty("failedAt", out _));
+        var alerts = await staff.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{owner.Customer.Id}/attention", Token);
+        Assert.Empty(alerts.GetProperty("customers")[0].GetProperty("licenses").GetProperty("termEnds").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task List_drawer_and_alert_carry_the_same_expiry()
+    {
+        var owner = await host.AddCustomerAsync("Customer.Admin");
+        var item = await Subscription(owner.Customer, s => (s.CommitmentEndAt, s.AutoRenewEnabled) = (End(1), false));
+        var staff = await host.AddPartnerAsync();
+        var admin = $"/api/v1/admin/customers/{owner.Customer.Id}/licenses/subscriptions";
+
+        var drawer = (await staff.GetFromJsonAsync<JsonElement>(Seats(item), Token)).GetProperty("endOfTerm");
+        var list = (await staff.GetFromJsonAsync<JsonElement>(admin, Token))[0].GetProperty("endOfTerm");
+        var alerts = await staff.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{owner.Customer.Id}/attention", Token);
+        var alert = Assert.Single(alerts.GetProperty("customers")[0].GetProperty("licenses").GetProperty("termEnds").EnumerateArray());
+
+        // The term ends before the value is 48 hours old: at the Vienna midnight that closes its last day.
+        var midnight = Vienna(DateOnly.FromDateTime(End(2).UtcDateTime));
+        foreach (var shown in new[] { drawer, list, alert })
+            Assert.Equal(midnight, shown.GetProperty("expiresAt").GetDateTimeOffset());
+        Assert.Equal(item.Id, alert.GetProperty("subscriptionId").GetGuid());
+        foreach (var shown in new[] { list, alert })
+            Assert.Equal(drawer.GetProperty("attemptedAt").GetDateTimeOffset().ToUnixTimeMilliseconds(),
+                shown.GetProperty("attemptedAt").GetDateTimeOffset().ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
     public async Task A_subscription_that_changed_after_the_plan_was_made_is_not_read()
     {
         var owner = await Customer();
@@ -447,6 +554,9 @@ public sealed class EndOfTermJobTests(DatabaseFactory host) : IClassFixture<Data
         return await EndOfTermStore.SaveAsync(db, scope.ServiceProvider.GetRequiredService<IAuditService>(), item.CustomerId,
             item.Id, _ => reading, readAt, DateTimeOffset.UtcNow, CancellationToken.None);
     });
+
+    private static DateTimeOffset Vienna(DateOnly day) => new(TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue),
+        TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna")), TimeSpan.Zero);
 
     private static DateTimeOffset Past(double hours)
     {

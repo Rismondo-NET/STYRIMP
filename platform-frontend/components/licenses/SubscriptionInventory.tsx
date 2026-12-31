@@ -1,4 +1,4 @@
-import { currentSeats, laterReading, pauseUntil, seatExpiry, seatPath, seenTerm, shownTerm, storedTermAge, subscribePause, subscribeSeen, type SeatReport, type StoredTerm } from "@/lib/reducible-seats"
+import { currentSeats, laterReading, pauseUntil, seatExpiry, seatPath, seenTerm, shownTerm, subscribePause, subscribeSeen, type SeatReport, type TermAnswer } from "@/lib/reducible-seats"
 import { useServerNow } from "@/lib/server-clock"
 import { readSeats, useReducibleSeats } from "./useReducibleSeats"
 import type { useSubscriptionPages } from "./useSubscriptionPages"
@@ -48,15 +48,15 @@ type Props = {
   requestLabel: (item: Item) => string | null
 }
 
-// What may be shown now. It moves on by the server's clock when a read gets too old, also while the page stays open.
-function useShownTerm(path: string | null, readAt: string | undefined, stored?: StoredTerm, report?: SeatReport | null, syncedAt?: string) {
+// What may be shown now. It moves on by the server's clock when a value expires, also while the page stays open.
+function useShownTerm(path: string | null, readAt: string | undefined, stored?: TermAnswer, report?: SeatReport | null, syncedAt?: string) {
   const seen = useSyncExternalStore(subscribeSeen, () => seenTerm(path), () => seenTerm(path))
-  const ages = [stored, seen, report].map(term => Date.parse(term?.readAt ?? "") + storedTermAge + 1)
-  const now = useServerNow(readAt, ages.filter(Number.isFinite))
+  const expiries = [stored, seen, report?.endOfTerm].map(term => Date.parse(term?.expiresAt ?? ""))
+  const now = useServerNow(readAt, expiries.filter(Number.isFinite))
   return shownTerm(now, stored, seen, report, syncedAt)
 }
 
-type TermSource = { path: string | null; readAt?: string; stored?: StoredTerm; syncedAt?: string }
+type TermSource = { path: string | null; readAt?: string; stored?: TermAnswer; syncedAt?: string }
 
 function TermDetails({ item, base, preview, readAt }: { item: Item; base: string | null; preview?: Props["previewSeats"]; readAt?: string }) {
   const read = useReducibleSeats(base, [item])

@@ -277,7 +277,7 @@ test("due subscriptions name what was read, its age and what is still unknown", 
   const due = extra => Object.fromEntries(read(row("a", { suspended: 0, suspendedIds: [], renewingKeys: [], ...extra }))
     .map(item => [item.id.split(":")[1], item]))
   const keys = ["m:2027-04-04", "o:2027-04-05"]
-  const cancel = { key: keys[0], state: "cancel", readAt: "2027-03-27T06:00:00Z" }
+  const cancel = { key: keys[0], state: "cancel", readAt: "2027-03-27T06:00:00Z", attemptedAt: "2027-03-27T06:00:00Z", expiresAt: "2027-03-29T06:00:00Z" }
   const some = due({ endingKeys: keys, termEnds: [cancel] }).ending
   assert.match(some.text, /auto-renew off\. Check what happens at term end\. End of term: Cancels at term end \(1\), Unknown \(1\)\. Checked 27\.03\.2027, 07:00 Vienna time\.$/)
   const all = due({ endingKeys: [keys[0]], termEnds: [cancel] }).ending
@@ -289,14 +289,14 @@ test("due subscriptions name what was read, its age and what is still unknown", 
   assert.doesNotMatch(due({ endingKeys: keys }).ending.text, /End of term/)
 })
 
-test("an open page stops naming what was read once it is older than 48 hours", () => {
-  const key = "m:2027-04-04"
+test("an open page stops naming what was read at the instant the server gave", () => {
+  const key = "m:2027-04-04", expiresAt = "2027-03-27T22:00:00Z"
   const items = read(row("a", { suspended: 0, suspendedIds: [], renewingKeys: [], endingKeys: [key],
-    termEnds: [{ key, state: "cancel", readAt: "2027-03-27T06:00:00Z" }] }))
-  const age = Date.parse("2027-03-29T06:00:00Z") + 1
-  assert.ok(windowChanges(items).includes(age), "no look at the end of the 48 hours")
+    termEnds: [{ key, state: "cancel", readAt: "2027-03-27T06:00:00Z", attemptedAt: "2027-03-27T06:00:00Z", expiresAt }] }))
+  const over = Date.parse(expiresAt)
+  assert.ok(windowChanges(items).includes(over), "no look at the end of the value")
   const ending = now => liveAttention(items, now).find(item => item.id.split(":")[1] === "ending")
-  assert.match(ending(age - 1).text, /with auto-renew off\. End of term: Cancels at term end\./)
-  assert.match(ending(age).text, /auto-renew off\. Check what happens at term end\. End of term: Unknown\.$/)
-  assert.equal(ending(age).id, ending(age - 1).id)
+  assert.match(ending(over - 1).text, /with auto-renew off\. End of term: Cancels at term end\./)
+  assert.match(ending(over).text, /auto-renew off\. Check what happens at term end\. End of term: Unknown\.$/)
+  assert.equal(ending(over).id, ending(over - 1).id)
 })

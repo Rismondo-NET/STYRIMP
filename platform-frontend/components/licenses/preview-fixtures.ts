@@ -581,11 +581,13 @@ export function previewPlan(item: LicenseSubscriptionSummaryItem, actions: Licen
       unavailableReason: active ? null : request ? "Open request · Customer suspended" : "Requests are unavailable for a suspended customer." } }
 }
 
+const previewTerm = (state: string, quantity?: number) => ({ state, quantity, attemptedAt: iso(0), expiresAt: iso(48) })
+
 export function previewSeats(item: LicenseSubscriptionSummaryItem) {
   if (item.id === "sub-e3") return {
-    readAt: iso(0), endOfTerm: { state: "extended" }, reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
+    readAt: iso(0), endOfTerm: previewTerm("extended"), reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
   }
-  if (item.id === "sub-business-premium") return { readAt: iso(0), endOfTerm: { state: "change", quantity: 64 }, reported: true, total: 0, windows: [] }
-  if (item.id === "sub-notes") return { readAt: iso(0), endOfTerm: { state: "renew" }, reported: true, total: 0, windows: [] }
+  if (item.id === "sub-business-premium") return { readAt: iso(0), endOfTerm: previewTerm("change", 64), reported: true, total: 0, windows: [] }
+  if (item.id === "sub-notes") return { readAt: iso(0), endOfTerm: previewTerm("renew"), reported: true, total: 0, windows: [] }
   return { reported: true, total: 0, windows: [] }
 }
