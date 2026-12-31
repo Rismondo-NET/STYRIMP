@@ -1,3 +1,4 @@
+import type { SeatEvidence } from "../lib/assigned-seats"
 export type CustomerListItem = {
   id: string
   name: string
@@ -111,6 +112,8 @@ export type RenewalState = "waiting" | "approved" | "due_soon" | "due" | "needs_
 export type RenewalRequestSummary = { confirmCancellation?: boolean; date: string; seats: number; state: RenewalState; reviewReason: string | null }
 
 export type LicenseCommerceActionSummary = {
+  /** Seat reductions on partner console routes only. */
+  seatEvidence?: SeatEvidence
   alreadyVisible?: { observed: string; readAt: string }
   confirmedByMicrosoft?: boolean
   verification?: {

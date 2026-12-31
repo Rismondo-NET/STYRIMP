@@ -16,6 +16,8 @@ import { formatDateTime } from "@/lib/datetime"
 import { renewalDay, renewalNextStep, renewalStateLabels, renewalTone, verificationLabel } from "@/lib/renewal-requests"
 import type { LicenseCommerceActionSummary } from "@/types/customers"
 import { findCatalogOfferByAction } from "./catalog"
+import { belowAssignedWarning, readSeatFields, seatFacts, seatFields, type SeatFields } from "@/lib/assigned-seats"
+import AssignedSeatsFields from "./AssignedSeatsFields"
 import { ProductMark } from "./ProductMark"
 import RequestDialog from "./RequestDialog"
 import styles from "./Requests.module.css"
@@ -149,6 +151,7 @@ function Details({ row, admin, send }: EstimateProps & { admin: boolean }) {
     ["Partner Center check", visible ? visibleLabel : check && verificationLabel(row, admin)],
     ["Confirmation", !admin && verificationLabel(row, admin)],
     ["Expected seats", check?.expectedTotal ?? row.expectedTotal],
+    ...(admin && row.seatEvidence ? seatFacts(row.seatEvidence) : []),
     ["Observed", visible ? visible.observed : check?.observed],
     ["Checked", visible ? date(visible.readAt) : check?.readAt && date(check.readAt)],
     ["Reason for check", row.renewal?.reviewReason], ["Seats at request", row.renewal && String(row.renewal.seats)],
@@ -177,6 +180,13 @@ export function stillOpen(actions: RequestItem[], read: RequestItem, decision: D
   return Boolean({ approve: row.canDecide && awaitsApproval(row), reopen: row.canReopen, reject: row.canReportIncomplete || row.canDecide, complete: row.canComplete, cancel: row.canCancel, delete: row.canDelete }[decision])
 }
 
+/** The row an open dialog must show instead, when what it displays was replaced without changing the request. */
+export function replacedRow(actions: RequestItem[], read: RequestItem) {
+  const row = actions.find(item => item.id === read.id && item.customerId === read.customerId)
+  const shown = (item: RequestItem) => JSON.stringify([item.alreadyVisible?.readAt, item.seatEvidence?.assigned?.enteredAt, item.seatEvidence?.belowAssigned])
+  return row && shown(row) !== shown(read) ? row : null
+}
+
 const scrollKeys = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "])
 
 export default function RequestsTable({ userId, audience, requestId, allCustomers, onChange, azure, view: chosen, onView, embedded, server, exportTarget, send = fetch }: Props) {
@@ -192,7 +202,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   const { items, counts } = server
   const expiry = (row: RequestItem) => Date.parse(row.alreadyVisible!.readAt) + 48 * 60 * 60 * 1000
   // Expire the advice even while a refresh is waiting for the network.
-  const now = useServerNow(server.serverTime, [...items, ...(server.linked ? [server.linked] : [])].filter(row => row.alreadyVisible).map(expiry))
+  const now = useServerNow(server.serverTime, [...items, ...(server.linked ? [server.linked] : [])].filter(row => row.alreadyVisible).map(expiry), 60_000)
   const current = (row: RequestItem) => row.alreadyVisible && (server.stale || !(expiry(row) > now))
     ? { ...row, alreadyVisible: undefined } : row
   const rows = items.map(current)
@@ -208,6 +218,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   useBusy(busy.length > 0)
   const [dialog, setDialog] = useState<{ row: RequestItem; decision: Decision } | null>(null)
   const [note, setNote] = useState("")
+  const [seats, setSeats] = useState<{ row: RequestItem; remove: boolean; fields: SeatFields } | null>(null)
   const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null)
   const admin = audience === "admin"
   const wording = admin ? labels : customerLabels
@@ -244,9 +255,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     if (!stillOpen(available, dialog.row, dialog.decision)) {
       setDialog(null)
       setNotice({ message: "This request changed. Nothing was saved. Check its status before trying again.", error: true })
-    } else if (dialog.row.alreadyVisible) {
-      const latest = available.find(item => item.id === dialog.row.id)!
-      if (latest.alreadyVisible?.readAt !== dialog.row.alreadyVisible.readAt) setDialog({ ...dialog, row: latest })
+    } else {
+      const latest = replacedRow(available, dialog.row)
+      if (latest) setDialog({ ...dialog, row: latest })
     }
   }
 
@@ -306,6 +317,33 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     }
   }
 
+  function askSeats(row: RequestItem, remove: boolean) {
+    setSeats({ row, remove, fields: seatFields(row.seatEvidence!) })
+  }
+
+  // The server refuses a change to an entry somebody else has replaced since the person read it.
+  async function saveSeats({ row, remove, fields }: NonNullable<typeof seats>) {
+    const reading = remove ? null : readSeatFields(fields, now).reading
+    setBusy(current => [...current, row.id])
+    setNotice(null)
+    try {
+      const response = await send(`/api/v1/admin/customers/${encodeURIComponent(row.customerId)}/licenses/actions/${encodeURIComponent(row.id)}/assigned-seats`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assignedSeats: reading?.assignedSeats ?? null, readAt: reading?.readAt ?? null,
+          expectedEnteredAt: row.seatEvidence?.assigned?.enteredAt ?? null }) })
+      const data = await response.json().catch(() => null)
+      if (response.ok && data?.id !== row.id) throw new Error()
+      if (response.ok || response.status === 409 || response.status === 404) await server.refresh()
+      setNotice(response.ok ? { message: remove ? "Assigned seats removed." : "Assigned seats saved." }
+        : { message: data?.message || "The assigned seats could not be saved. Check the request and try again.", error: true })
+    } catch {
+      setNotice({ message: "The change could not be confirmed. Reload the list before trying again.", error: true })
+    } finally {
+      setSeats(null)
+      setBusy(current => current.filter(key => key !== row.id))
+    }
+  }
+
   // Runs in the commit that holds the refreshed rows (the refresh was started before this update, so both land together).
   useLayoutEffect(() => {
     const pending = restore.current
@@ -355,7 +393,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
           {row.reopened && <small>Reopened</small>}
           {admin && isApprovedRequest(row) && row.alreadyVisible && <small><Badge variant="outline" className="license-pill info"
             title={visibleLabel}>Already visible</Badge></small>}
-          {check && <small><Badge variant="outline" className={`license-pill ${checkTone}`}>{check}</Badge></small>}</>
+          {check && <small><Badge variant="outline" className={`license-pill ${checkTone}`}>{check}</Badge></small>}
+          {admin && isOpen(row) && row.seatEvidence?.belowAssigned && <small><Badge variant="outline" className="license-pill warning"
+            title={belowAssignedWarning}>Below assigned seats</Badge></small>}</>
       } },
     { key: "renewalDate", label: "Renewal date", width: 130, min: 110, max: 300, text: row => row.renewal ? renewalDay(row.renewal.date) : "", sort: row => row.renewal?.date ?? null },
     { key: "quantity", label: "Quantity", width: 90, min: 80, max: 200, text: amount, sort: row => row.requestedQuantity ?? row.requestedSeatDelta },
@@ -399,6 +439,11 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
           secondary: <>{actionText(row)}{timing(row) && ` · ${timing(row)}`}{amount(row) && ` · ${amount(row)}`}{admin && isOpen(row) && row.offerChecked === false && " · Offer not checked"}</>,
         })}
         details={row => <><div><span>Type</span>{actionText(row)}</div><Details row={row} admin={admin} send={send} />
+          {admin && row.seatEvidence?.canEdit && <div className={styles.actions}>
+            <Button size="sm" variant="outline" disabled={held.has(row.customerId)} onClick={() => askSeats(row, false)}>
+              {row.seatEvidence.assigned ? "Correct assigned seats..." : "Enter assigned seats..."}</Button>
+            {row.seatEvidence.assigned && <Button size="sm" variant="outline" disabled={held.has(row.customerId)} onClick={() => askSeats(row, true)}>Remove assigned seats...</Button>}
+          </div>}
           {row.canDelete && <Button size="sm" variant="outline" className={styles.remove} disabled={held.has(row.customerId)} onClick={() => ask(row, "delete")}>Delete request...</Button>}</>}
         actions={buttons} />
       {dialog && <RequestDialog title={decisionText(dialog.row, dialog.decision).label} submit={decisionText(dialog.row, dialog.decision).label}
@@ -411,6 +456,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
           ? "The subscription no longer matches this request. Check it in Partner Center first. Say in the note what you checked and scheduled."
           : dialog.row.renewal.confirmCancellation ? "Auto-renew is off. Check that the end of term is set to Cancel in Partner Center and confirm it in the note."
           : `Confirm that you scheduled this change in Partner Center for ${renewalDay(dialog.row.renewal.date)}. STYRIMP changes nothing at Microsoft.`}</p>}
+        {admin && dialog.decision === "complete" && dialog.row.seatEvidence?.belowAssigned && <p>{belowAssignedWarning}</p>}
         {dialog.decision === "complete" && dialog.row.expectedTotal != null && <p>Check that the subscription has {dialog.row.expectedTotal} seats in total. Do not apply the seat change twice.</p>}
         {dialog.decision === "reopen" && dialog.row.actionType === "buy" && <p>First check in Partner Center that this order does not already exist. STYRIMP cannot verify purchases.</p>}
         {dialog.decision === "reopen" && <p>This returns the request to Approved. Nothing changes at Microsoft and no email is sent. Check the current {dialog.row.actionType === "buy" ? "offer and price" : "subscription"} before taking further action.</p>}
@@ -423,6 +469,14 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
             <textarea className="ui-textarea" value={note} onChange={event => setNote(event.target.value)} required={needsNote(dialog.row, dialog.decision)} maxLength={500} autoFocus />
             <span className="field-helper-text">Visible to the customer. Up to 500 characters.</span>
           </label>}
+      </RequestDialog>}
+      {seats && <RequestDialog title={seats.remove ? "Remove assigned seats" : "Assigned seats"} submit={seats.remove ? "Remove assigned seats" : "Save assigned seats"}
+        onClose={() => setSeats(null)} onSubmit={() => void saveSeats(seats)} busy={busy.includes(seats.row.id)}
+        disabled={!seats.remove && !readSeatFields(seats.fields, now).reading}>
+        <p>{seats.row.customerName && <>{seats.row.customerName} · </>}<strong>{title(seats.row)}</strong></p>
+        {seats.remove ? <p>The request then shows the assigned seats as not known. The activity log keeps the entry.</p>
+          : <AssignedSeatsFields label="Assigned seats" value={seats.fields} now={now} subscriptionId={seats.row.partnerCenterSubscriptionId}
+            onChange={patch => setSeats(current => current && { ...current, fields: { ...current.fields, ...patch } })} />}
       </RequestDialog>}
     </section>
   </div>

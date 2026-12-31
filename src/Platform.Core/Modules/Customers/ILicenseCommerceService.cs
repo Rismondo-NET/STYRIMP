@@ -30,6 +30,7 @@ public interface ILicenseCommerceService
     Task<RequestPage> PageRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, RequestPosition? after, Guid? requestId, CancellationToken token);
     Task<byte[]> ExportRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, string[] columns, CancellationToken token);
     Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId, AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken, DateTimeOffset? hintReadAt = null, DateTimeOffset? expectedUpdatedAt = null);
+    Task<LicenseCommerceActionSummary> SetAssignedSeatsAsync(Guid customerId, Guid actionId, AuthenticatedUserContext actor, int? seats, DateTimeOffset? readAt, DateTimeOffset? expectedEnteredAt, CancellationToken token);
     Task<LicenseSubscriptionsExportResult> ExportSubscriptionsCsvAsync(AuthenticatedUserContext actor, Guid? customerId, string? status, string? search, string? renewal, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<LicenseCatalogProductSummary>> ListCatalogProductsAsync(string country, string targetView, string? targetSegment = null, string? search = null, int take = 50, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<LicenseCatalogSkuSummary>> ListCatalogSkusAsync(string productId, string country, CancellationToken cancellationToken = default);
@@ -58,6 +59,9 @@ public sealed class CreateLicenseCommerceActionInput
     public string? ProductTitle { get; init; }
     public string? TermDuration { get; init; }
     public string? BillingPlan { get; init; }
+    /// <summary>Seats staff read in the Microsoft 365 admin center, for a seat reduction. Partner console only.</summary>
+    public int? AssignedSeats { get; init; }
+    public DateTimeOffset? AssignedSeatsReadAt { get; init; }
 }
 
 public sealed class LicenseSubscriptionsExportResult

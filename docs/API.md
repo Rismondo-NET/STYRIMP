@@ -1095,6 +1095,7 @@ dates include only visible requests.
 | POST | `/api/v1/admin/customers/{customerId}/{module}/actions` | Partner.Admin |
 | POST | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}/decision` | Exact Partner.Admin. Returns the updated summary |
 | DELETE | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}` | Exact Partner.Admin. Returns `{ id }` |
+| POST | `/api/v1/admin/customers/{customerId}/licenses/actions/{actionId}/assigned-seats` | Exact Partner.Admin. Saves, corrects or removes the assigned seats of an open seat reduction. Returns the updated summary |
 
 The read-only all-customers list returns `{ items, finishedLimit, finishedTruncated }`.
 Each item is the partner request summary with an additional `customerName`.
@@ -1304,6 +1305,50 @@ the oldest outstanding reads first, makes at most 50 detail reads per run
 and stops on 429, respecting `Retry-After`. It records state transitions in
 `licenses.commerce_action.verified` without changing the decision or sending mail.
 Refreshing the read time alone creates no audit event.
+
+**Assigned seats entered by staff**
+
+For a seat reduction, staff can record how many seats are assigned, as they read it in the
+Microsoft 365 admin center. STYRIMP does not read this number. It only warns, and no
+decision depends on it.
+
+Summaries from the `/api/v1/admin/` routes carry optional `seatEvidence` for seat
+reductions, for exact `Partner.Admin` only:
+
+```json
+{
+  "purchasedSeats": 10, "requestedTotal": 6, "belowAssigned": true, "canEdit": true,
+  "assigned": {
+    "seats": 8, "readAt": "2027-01-15T09:00:00+00:00", "enteredAt": "2027-01-15T09:02:11.1234567+00:00",
+    "enteredBy": "Robin Admin", "olderThanSevenDays": false
+  }
+}
+```
+
+A request is a seat reduction when that was recorded with it: a lower total than the
+subscription had then, a negative change or a change at renewal. A later seat count never
+turns another request into a reduction. An older request with a new total and no recorded
+starting count has an unknown direction and carries no `seatEvidence`.
+
+`purchasedSeats` is from the last license sync. It is null for a subscription that is no
+longer listed. It and `requestedTotal` are null when unknown. `assigned` is null without an entry, which means unknown, not zero.
+`belowAssigned` is true only when the requested total is lower than an entry. Customer
+routes never return `seatEvidence` and have no route that writes it. Exports, webhooks
+and the integration API leave it out.
+
+The write body is `{ "assignedSeats": 8, "readAt": "2027-01-15T09:00:00Z",
+"expectedEnteredAt": null }`. `assignedSeats` is a whole number from 0 to 1,000,000 and
+`readAt` may be at most five minutes ahead of the server. Send `assignedSeats` and
+`readAt` as null to remove the entry. `expectedEnteredAt` is `assigned.enteredAt` as you
+last read it, or null when there was none. A different entry, a closed request or
+unreadable history gives 409. Anything that is not a seat reduction, or an invalid
+value, gives 400. The request's `updatedAt` does not change.
+
+The admin `POST …/licenses/actions` also accepts optional `assignedSeats` and
+`assignedSeatsReadAt` for a new seat reduction, with the same limits. A refused value
+records no request. Customer routes answer 403 when either field is sent. Each save and
+removal is audited as `licenses.commerce_action.seats_recorded` or `seats_removed` and is
+visible to partner administrators only.
 
 The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
 Notes are customer-visible and limited to 500 characters. Orders also sends

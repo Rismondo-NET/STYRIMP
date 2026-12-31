@@ -23,6 +23,27 @@ test("drafts are private to the user, tenant and audience, and unowned drafts ar
   assert.equal(saved.size, 0)
 })
 
+test("a seat reading never reaches browser storage and is removed from stored carts", () => {
+  const saved = new Map()
+  const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) }
+  const keys = draftKeys("admin", "tenant", "user")
+  const plain = { id: "item", actionType: "change_quantity", targetSkuId: "sku", requestedQuantity: "6" }
+  const typed = { ...plain, assignedSeats: "8", assignedSeatsDate: "15.01.2027", assignedSeatsTime: "12:00", assignedSeatsInstant: "2027-01-15T11:00:00.000Z" }
+  saveDrafts(storage, keys.owned, [typed])
+  assert.deepEqual(JSON.parse(saved.get(keys.owned)), [plain])
+  assert.equal(typed.assignedSeats, "8", "the cart in memory keeps it")
+  storage.setItem(keys.owned, JSON.stringify([typed]))
+  assert.deepEqual(readDrafts(storage, keys), [plain])
+  assert.deepEqual(JSON.parse(saved.get(keys.owned)), [plain])
+})
+
+test("a cart with a stored reading opens even when the browser refuses to store the cleaned cart", () => {
+  const plain = { id: "item", actionType: "change_quantity", targetSkuId: "sku" }
+  const keys = draftKeys("admin", "tenant", "user")
+  const storage = { getItem: () => JSON.stringify([{ ...plain, assignedSeats: "8" }]), setItem() { throw new Error("full") }, removeItem() {} }
+  assert.deepEqual(readDrafts(storage, keys), [plain])
+})
+
 test("subscription changes follow the current status in both editors", () => {
   assert.deepEqual(subscriptionChanges(" Active "), ["change_quantity", "suspend", "cancel"])
   assert.deepEqual(subscriptionChanges(" Active ", true), ["suspend", "cancel"])

@@ -3,6 +3,7 @@ import { syncDemo } from "../components/preview/azure-costs.ts"
 import * as azureSync from "../lib/azure-sync.ts"
 import * as billing from "../lib/billing.ts"
 import * as requestPrices from "../lib/request-prices.ts"
+import * as assignedSeats from "../lib/assigned-seats.ts"
 import * as source from "../lib/source.ts"
 import * as navigation from "../lib/navigation.ts"
 import * as roles from "../lib/roles.ts"
@@ -49,6 +50,8 @@ const table = component("licenses/RequestsTable", {
   "@/lib/dashboard-data": { awaitsApproval, isApprovedRequest },
   "@/lib/renewal-requests": renewals,
   "@/lib/request-prices": requestPrices,
+  "@/lib/assigned-seats": assignedSeats,
+  "./AssignedSeatsFields": { __esModule: true, default: () => null },
   "@/lib/server-clock": { useServerNow: () => Date.now() },
   "@/lib/busy": { useBusy: () => {} },
   "@/lib/datetime": { formatDateTime },
@@ -214,6 +217,27 @@ test("only partners see the manual check note for an unchecked offer", async () 
   }
 })
 
+test("assigned seats show as not known or entered by staff, and never in the customer view", async () => {
+  const row = { id: "reduce", actionType: "change_quantity", status: "approved", updatedAt: "2026-12-19T08:13:00Z",
+    seatEvidence: { purchasedSeats: 10, requestedTotal: 6, assigned: null, belowAssigned: false, canEdit: true } }
+  const draw = async (audience, seatEvidence) => new Response(await renderToReadableStream(createElement(PagedRequests,
+    { audience, requestId: row.id, actions: [{ ...row, seatEvidence }] }))).text()
+  const unknown = await draw("admin", row.seatEvidence)
+  assert.match(unknown, /Assigned seats not known/)
+  assert.match(unknown, /Enter assigned seats\.\.\./)
+  assert.doesNotMatch(unknown, /Below assigned seats|Remove assigned seats/)
+  const entry = { seats: 8, readAt: "2026-12-01T08:00:00Z", enteredAt: "2026-12-01T08:01:00Z", enteredBy: "Robin Admin", olderThanSevenDays: true }
+  const below = await draw("admin", { ...row.seatEvidence, assigned: entry, belowAssigned: true })
+  assert.match(below, /8 · entered by staff/)
+  assert.match(below, /older than seven days/)
+  assert.match(below, /Below assigned seats/)
+  assert.match(below, /Correct assigned seats\.\.\./)
+  const closed = await draw("admin", { ...row.seatEvidence, assigned: entry, canEdit: false })
+  assert.doesNotMatch(closed, /assigned seats\.\.\./)
+  // The API sends customers nothing. The table would not show it to them either.
+  assert.doesNotMatch(await draw("customer", { ...row.seatEvidence, assigned: entry, belowAssigned: true }), /assigned seats|entered by staff/i)
+})
+
 test("a request link expands only the named row from the scoped list", async () => {
   const row = { actionType: "buy", status: "approved", updatedAt: "2026-12-19T08:13:00Z" }
   const stream = await renderToReadableStream(createElement(PagedRequests, {
@@ -253,6 +277,29 @@ test("a decision counts only while the request is unchanged and the right remain
     { ...row, customerId: "b" }]) assert.equal(table.stillOpen([now], row, "delete"), false)
   assert.equal(table.stillOpen([], row, "delete"), false)
   assert.equal(table.stillOpen([row], row, "complete"), false)
+})
+
+test("an open dialog takes over a reading that was recorded, replaced or removed meanwhile", () => {
+  const evidence = { purchasedSeats: 10, requestedTotal: 6, assigned: null, belowAssigned: false, canEdit: true }
+  const row = { id: "r", customerId: "a", status: "approved", canComplete: true, updatedAt: "2026-12-19T08:13:00Z", seatEvidence: evidence }
+  const entry = { seats: 8, readAt: "2026-12-19T09:00:00Z", enteredAt: "2026-12-19T09:01:00Z" }
+  const recorded = { ...row, seatEvidence: { ...evidence, assigned: entry, belowAssigned: true } }
+  const corrected = { ...recorded, seatEvidence: { ...recorded.seatEvidence, assigned: { ...entry, enteredAt: "2026-12-19T09:05:00Z" } } }
+  for (const [now, before] of [[recorded, row], [corrected, recorded], [row, recorded]]) {
+    // The request itself did not change, so the decision stays open and only shows the new row.
+    assert.ok(table.stillOpen([now], before, "complete"))
+    assert.equal(table.replacedRow([now], before), now)
+  }
+  assert.equal(table.replacedRow([{ ...recorded }], recorded), null)
+})
+
+test("the entry names the subscription and offers the current time without submitting", async () => {
+  const fields = component("licenses/AssignedSeatsFields", { "@/components/ui/button": component("ui/button", ui),
+    "@/lib/assigned-seats": assignedSeats, "./Requests.module.css": { __esModule: true, default: {} } })
+  const html = (await new Response(await renderToReadableStream(createElement(fields.default,
+    { value: {}, now: Date.now(), subscriptionId: "sub-2", onChange: () => {} }))).text()).replaceAll("<!-- -->", "")
+  assert.match(html, /subscription sub-2\. If you only have one number for several subscriptions of this product, leave it empty\./)
+  assert.match(html, /<button[^>]*type="button"[^>]*>Use current time</)
 })
 
 test("completion survives a newer matching read but closes if Orders loses the evidence", () => {
