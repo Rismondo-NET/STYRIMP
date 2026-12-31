@@ -150,6 +150,14 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         db.Add(invoice);
         await db.SaveChangesAsync(token);
         await db.Database.ExecuteSqlRawAsync("INSERT INTO partner_invoice_lines SELECT * FROM invoice_batch", token);
+        // A manual retry can verify a previously failed invoice before the daily reset.
+        // Remove only this number in the database: the daily reset can run during a download, and a list read
+        // before it would bring other failures back. Never restore comparison for an unverified import.
+        if (invoice.Complete)
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE partner_invoice_sync SET failed_invoices = array_remove(failed_invoices, {invoice.InvoiceNumber})
+                WHERE id = {state.Id}
+                """, token);
         state.CoveredMonths = state.CoveredMonths.Where(m => m != invoice.InvoiceDate.AddDays(1 - invoice.InvoiceDate.Day)).ToArray();
         state.LastSuccessAt = DateTimeOffset.UtcNow;
         state.NextAttemptAt = state.LastSuccessAt.Value.AddMinutes(5);
