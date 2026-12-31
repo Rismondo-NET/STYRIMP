@@ -1,10 +1,12 @@
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Hangfire.PostgreSql;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Platform.API.Routes;
 using Platform.API.Services;
 using Platform.API.Services.Certificates;
@@ -134,17 +136,19 @@ public sealed class ConnectionStatusEvidenceTests(DatabaseFactory host) : IClass
         Assert.Equal("Working", (await Read(client, "Background jobs")).Status.State);
     }
 
+    // Hangfire keeps one log provider per process. Load the installer before any test host can set it and be disposed.
+    [ModuleInitializer]
+    internal static void LoadInstaller() => RuntimeHelpers.RunClassConstructor(typeof(PostgreSqlObjectsInstaller).TypeHandle);
+
     private async Task EnableJobs(IServiceProvider services)
     {
-        // Initialize the packaged storage in the disposable test database only. Never start a worker.
-        await host.UseDatabaseAsync(db =>
+        // Install the packaged tables in the disposable test database only. Never start a worker.
+        await host.UseDatabaseAsync(async db =>
         {
-            // Fail at once with the real error instead of retrying for a minute and going on without storage.
-            var options = new PostgreSqlStorageOptions { StartupConnectionMaxRetries = 0, AllowDegradedModeWithoutStorage = false };
-            var factory = new Hangfire.PostgreSql.Factories.NpgsqlConnectionFactory(db.Database.GetConnectionString()!, options, null);
-            var storage = new PostgreSqlStorage(factory, options);
-            using var connection = storage.GetConnection();
-            return Task.FromResult(true);
+            await using var connection = new NpgsqlConnection(db.Database.GetConnectionString());
+            await connection.OpenAsync(Ct);
+            PostgreSqlObjectsInstaller.Install(connection, new PostgreSqlStorageOptions().SchemaName);
+            return true;
         });
         services.GetRequiredService<IConfiguration>()["Hangfire:ServerEnabled"] = "true";
     }
