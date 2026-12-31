@@ -1,4 +1,4 @@
-import type { Usage } from "@/lib/azure-costs"
+import type { Forecast, Usage } from "@/lib/azure-costs"
 import type { SyncStatus } from "@/lib/azure-sync"
 
 const snapshots = ["2026-12-22", "2026-11-30"].map((day, i) => ({
@@ -72,13 +72,22 @@ export function usageDemo(selectedMonth: string | null, admin: boolean, empty: b
   const values = amounts(past).map(value => split(value, selected))
   const sum = (items: number[]) => items.reduce((a, b) => a + b, 0)
   const amount = (cost: number) => ({ total: Math.round(cost * (100 + markupPercent)) / 100, ...(admin ? { cost } : {}) })
+  function forecast(days: number[]): Forecast | undefined {
+    if (past || empty) return undefined
+    if (stale) return { through: null, monthDays: 31, total: null, reason: "stale" }
+    const projected = sum(days.slice(0, 20)) * 31 / 20
+    return { through: "2026-12-20", monthDays: 31, reason: null, ...amount(projected) }
+  }
   const total = sum(values)
   const previous = sum(amounts(true).slice(0, 22).map(value => split(value, selected)))
   return { month: empty ? null : month, months, stale, lastSyncedAt: snapshots[Number(past)].syncedAt, dataThrough: snapshots[Number(past)].dataThrough, currency: "EUR",
-    ...amount(total), previousTotal: past ? null : amount(previous).total, ...(admin ? { markupPercent } : {}),
+    ...amount(total), forecast: forecast(values), previousTotal: past ? null : amount(previous).total, ...(admin ? { markupPercent } : {}),
     days: values.map((value, i) => ({ name: month + "-" + String(i + 1).padStart(2, "0"), ...amount(value) })),
     subscriptionId: subscriptions[selected]?.id,
-    subscriptions: subscriptions.map((item, index) => ({ ...item, ...amount(sum(amounts(past).map(value => split(value, index)))) })),
+    subscriptions: subscriptions.map((item, index) => {
+      const days = amounts(past).map(value => split(value, index))
+      return { ...item, ...amount(sum(days)), forecast: !stale && (selected < 0 || selected === index) ? forecast(days) : undefined }
+    }),
     services: ["Virtual Machines", "Storage", "Azure SQL Database", "Bandwidth"].map((name, i) =>
       ({ name, ...amount([total - 144, 72, 48, 24][i]) })),
   }

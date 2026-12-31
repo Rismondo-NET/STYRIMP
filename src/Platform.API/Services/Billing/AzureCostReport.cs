@@ -1,17 +1,22 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 
 namespace Platform.API.Services.Billing;
 
 internal static class AzureCostReport
 {
-    private sealed record Line(string Name, Guid? Id, decimal? Total);
-    private sealed record PartnerLine(string Name, Guid? Id, decimal? Total, decimal Cost);
+    private sealed record Line(string Name, Guid? Id, decimal? Total,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AzureCostForecast? Forecast = null);
+    private sealed record PartnerLine(string Name, Guid? Id, decimal? Total, decimal Cost,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AzureCostForecast? Forecast = null);
     private sealed record CustomerReport(string? Month, string[] Months, string? Currency, DateOnly? DataThrough, bool? Billed, DateTimeOffset? LastSyncedAt, bool Stale,
         decimal? Total, decimal? PreviousTotal, Line[] Days, Line[] Subscriptions, Line[] Services,
-        Guid? SubscriptionId = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? PortalVisible = null);
+        Guid? SubscriptionId = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PortalVisible = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AzureCostForecast? Forecast = null);
     private sealed record Part(string Name, Guid? Id, decimal Amount);
 
     // Allocate fractional cents by rounding the running sum in stable display order.
@@ -30,7 +35,7 @@ internal static class AzureCostReport
         }).ToArray();
     }
 
-    internal static async Task<IResult> ReadAsync(PlatformDbContext db, Guid customerId, string? month, string? subscriptionId, bool partner, CancellationToken token)
+    internal static async Task<IResult> ReadAsync(PlatformDbContext db, Guid customerId, string? month, string? subscriptionId, bool partner, DateTimeOffset now, CancellationToken token)
     {
         if (month != null && !DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture,
             DateTimeStyles.None, out _)) throw new BillingError("Choose a month in yyyy-MM format.");
@@ -61,8 +66,12 @@ internal static class AzureCostReport
             selectedId = id;
             selected = own.Where(x => x.AzureSubscriptionId == id);
         }
-        var success = await db.Set<Platform.Core.Entities.AzureCostSync>().Select(x => x.LastSuccessAt).SingleAsync(token);
-        var stale = snapshot.KeptEarlierData || success == null || success < DateTimeOffset.UtcNow.AddHours(-48);
+        var sync = await db.Set<AzureCostSync>().Select(x => new
+        {
+            x.Enabled, x.LastSuccessAt,
+            Failed = x.Problem != null || x.FailureCount > 0 || db.Set<AzureCostOperation>().Any(op => !op.Completed && op.Problem != null)
+        }).SingleAsync(token);
+        var stale = snapshot.KeptEarlierData || sync.LastSuccessAt == null || sync.LastSuccessAt < now.AddHours(-48);
         var previous = snapshots.ElementAtOrDefault(index + 1);
         decimal? previousCost = null;
         if (previous != null && previous.Month.AddMonths(1) == snapshot.Month && previous.Currency == snapshot.Currency)
@@ -97,19 +106,26 @@ internal static class AzureCostReport
         var daily = Lines(days.Select(x => new Part(x.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), null, x.Amount)), factor);
         var subs = Lines(subscriptions.Select(x => new Part(
             string.IsNullOrEmpty(x.Name) ? names.GetValueOrDefault(x.Id) ?? x.Id.ToString() : x.Name, x.Id, x.Amount)), factor);
+        var ids = subscriptions.Where(s => selectedId == null || s.Id == selectedId).Select(s => s.Id);
+        var (forecast, forecasts) = await AzureCostForecast.ReadAsync(rows, ids, snapshot, now,
+            sync.Enabled, sync.Failed, stale, partner, factor, token);
         // The selector retains every option. A filtered breakdown has just one independently rounded line.
-        if (selectedId != null)
-            subs = subs.Select(s => s.Id == selectedId
-                ? s with { Cost = Pricing.RoundPrice(sum), Total = Price(sum) } : s).ToArray();
+        for (var i = 0; i < subs.Length; i++)
+        {
+            var id = subscriptions[i].Id;
+            if (selectedId != null && id != selectedId) continue;
+            var line = selectedId == null ? subs[i] : subs[i] with { Cost = Pricing.RoundPrice(sum), Total = Price(sum) };
+            subs[i] = line with { Forecast = forecasts.GetValueOrDefault(id) };
+        }
         var byService = Lines(services, factor);
         if (partner) return Results.Ok(new
         {
             month, months, subscriptionId = selectedId, portalVisible, snapshot.Currency, snapshot.DataThrough, snapshot.Billed, lastSyncedAt = snapshot.SyncedAt, stale, total = Price(sum), previousTotal = Price(previousCost),
             days = daily, subscriptions = subs, services = byService, cost = Pricing.RoundPrice(sum), markupPercent = markup,
-            previousCost = previousCost.HasValue ? Pricing.RoundPrice(previousCost.Value) : (decimal?)null
+            forecast, previousCost = previousCost.HasValue ? Pricing.RoundPrice(previousCost.Value) : (decimal?)null
         });
-        static Line[] Public(PartnerLine[] parts) => parts.Select(x => new Line(x.Name, x.Id, x.Total)).ToArray();
+        static Line[] Public(PartnerLine[] parts) => parts.Select(x => new Line(x.Name, x.Id, x.Total, x.Forecast)).ToArray();
         return Results.Ok(new CustomerReport(month, months, snapshot.Currency, snapshot.DataThrough, snapshot.Billed, snapshot.SyncedAt, stale,
-            Price(sum), Price(previousCost), Public(daily), Public(subs), Public(byService), selectedId));
+            Price(sum), Price(previousCost), Public(daily), Public(subs), Public(byService), selectedId, Forecast: forecast));
     }
 }

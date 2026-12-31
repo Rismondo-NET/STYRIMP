@@ -2320,6 +2320,29 @@ partner Azure, customer license, partner license. Without a markup, prices are n
 breakdown line is the difference between consecutive rounded cumulative amounts in display
 order, so each breakdown adds up to the displayed total.
 
+Both reports support an optional `forecast` for the current unbilled UTC month.
+It follows `subscriptionId` when supplied. Eligible `subscriptions` entries also have
+`forecast` for the selected scope. The object contains `through` (inclusive ISO usage
+date, nullable), `monthDays` (28–31), `total` (nullable customer price), and `reason`
+(null when available). Only partner reports can include `forecast.cost` (Microsoft
+cost). All amounts use the snapshot currency and the report's current pricing.
+An absent or null object means no forecast applies.
+
+A non-null `reason` gives no amount. Report-wide reasons are `off`, `failed` (including
+a period still awaiting recovery), `stale` (also when the snapshot itself is over
+48 hours old), `unpriced` (customer only) and `tooEarly` (under seven eligible days).
+A subscription missing the first day gives `partial`, any later missing day gives
+`gap`. Either blocks the combined forecast while complete subscriptions remain visible.
+
+The sample starts on day one and ends three UTC dates before snapshot publication.
+For each subscription, add the sample sum to the average daily recurring amount
+times the remaining calendar days. Positive daily service totals count as recurring
+unless their labels contain `marketplace`, `purchase`, `reservation`, `savings plan`,
+`one-time` or `one-off` (ignoring case, spaces and hyphens). Other amounts count once.
+The stored totals cannot identify every purchase. Round each forecast independently
+after aggregation.
+See [forecast limits](AZURE-COSTS.md#month-end-forecast).
+
 ## License quotations
 
 For one customer use `/api/v1/admin/customers/{customerId}/quotations` (exact

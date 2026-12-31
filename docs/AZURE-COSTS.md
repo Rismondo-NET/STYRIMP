@@ -150,6 +150,34 @@ STYRIMP matches tenant IDs on every sync and stores aggregated amounts only for 
 customers. Newly added customers appear after the next sync that includes their usage.
 Older periods that Microsoft no longer returns cannot be reconstructed.
 
+## Month-end forecast
+
+For the current billing month, compare **so far** with the **month-end** forecast.
+**Subscriptions** shows each forecast beside that subscription's figures. Select a
+subscription to see its calculation in the summary. Customers see their own price
+only. A partner administrator can still see the Microsoft forecast when a customer
+price is unavailable. The CSV continues to show recorded usage only.
+
+The forecast uses the billing calendar in UTC. The update time is shown in Vienna
+time. For an update on 10 March UTC, the calculation uses 1 through 7 March.
+It leaves out the update day and the preceding two days because usage can arrive
+late. The amount so far includes everything already reported, even on those days.
+
+STYRIMP multiplies the average daily running charges by the number of days in the
+month. Net credits and identifiable purchases in the sample count once. For example,
+seven days at €2 per day and a €5 credit on its own line give a March forecast of
+€57 before any markup. The estimate assumes steady usage. It is less reliable early
+in the month or after a change in usage. The stored daily service totals have no
+charge type. A Marketplace label is treated as a purchase even if it recurs, and
+one-off charges or credits combined with ordinary usage can distort the average.
+
+A forecast needs at least seven days with recorded usage from the first of the month
+and no gaps through the cutoff. Missing days might mean either no usage or late
+reporting. A new subscription or a gap prevents a forecast for the whole customer.
+Other subscriptions with complete records still have their own forecasts. There is
+no forecast while sync is off, after a failed sync, when an earlier snapshot was
+kept, or when the snapshot or last successful sync is over 48 hours old.
+
 ## Customer users
 
 A partner administrator turns on **Azure billing** under the customer’s **Portal access**.
