@@ -25,7 +25,7 @@ function load(path, modules, globals = {}) {
 const stub = (attribute) => ({ __esModule: true, default: () => createElement("div", { [attribute]: true }) })
 const utils = require("../lib/utils.ts")
 const accountMenu = load("../components/AccountMenu.tsx", { "@/components/SignOutButton": stub("data-sign-out"), "@/components/ThemeToggle": stub("data-theme-toggle") })
-const attentionModules = { "@/lib/registration-drafts": require("../lib/registration-drafts.ts"), "./Software": { useSoftwareAlerts: items => items }, "@tanstack/react-query": reactQuery, "@/lib/overview-attention": require("../lib/overview-attention.ts"), "@/lib/silenced-alerts": require("../lib/silenced-alerts.ts") }
+const attentionModules = { "./Software": { useSoftwareAlerts: items => items }, "@tanstack/react-query": reactQuery, "@/lib/overview-attention": require("../lib/overview-attention.ts"), "@/lib/silenced-alerts": require("../lib/silenced-alerts.ts") }
 const attentionPanel = load("../components/AttentionPanel.tsx", {
   "./client-secrets/ClientSecretExpiryWarning": { useSecretWarnings: (_, status) => ({ warnings: status?.credentials ?? [] }) },
   "@/types/client-secrets": require("../types/client-secrets.ts"),
