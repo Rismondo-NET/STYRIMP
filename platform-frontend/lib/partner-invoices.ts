@@ -84,8 +84,8 @@ export const comparisonBadges = { match: "success", difference: "info", cannotCh
 export const syncLabels: Record<SyncState, string> = {
   off: "Off", never: "Waiting for first import", waiting: "Queued", running: "Importing", ok: "Up to date", failed: "Import failed",
 }
-export const verified = "Checked against Microsoft's list"
-export const unverified = "Not verified"
+const verified = "Checked against Microsoft's list"
+const unverified = "Not verified"
 /** A finished import with a stored mismatch is neither "Up to date" nor still waiting for the first import. */
 export const syncLabel = ({ state, mismatches }: Pick<InvoiceSync, "state" | "mismatches">) =>
   mismatches?.length && (state === "ok" || state === "never") ? unverified : syncLabels[state]
@@ -94,6 +94,8 @@ export const extraCopyNote = (counted: string) =>
   `This is a second copy of invoice ${counted}, stored with another spelling of the number. It is not counted.`
 export const invoiceState = ({ complete, copyOf }: Pick<Invoice, "complete" | "copyOf">) =>
   copyOf ? extraCopy : complete ? verified : unverified
+/** Only a verified invoice that is not an extra copy looks like a success. */
+export const invoiceVariant = ({ complete, copyOf }: Pick<Invoice, "complete" | "copyOf">) => complete && !copyOf ? "success" : "neutral"
 /** What an invoice that is not verified says about the amount in Microsoft's list, otherwise null. */
 export const mismatchOf = ({ complete, copyOf, wasVerified = false, listedAmount = null, lineSum, comparedSum, difference = null }: Invoice) => {
   if (complete || copyOf || lineSum == null || !wasVerified && (listedAmount == null || difference == null)) return null

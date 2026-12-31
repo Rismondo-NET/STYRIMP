@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-  apiFilters, changeRows, chargeLabel, chargeOptions, chargeWord, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState,
+  apiFilters, changeRows, chargeLabel, chargeOptions, chargeWord, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState, invoiceVariant,
   lineFilters, nameIndex, price, signed, tabHref, validMonth, validNumber, exactSigned, extraCopyNote, mismatchNote, mismatchOf, syncLabel,
 } from "./partner-invoices.ts"
 
@@ -42,6 +42,9 @@ test("a second spelling of a number is shown as an extra copy, not as a mismatch
   const row = { complete: false, copyOf: "Case-1", currency: "EUR", wasVerified: true, listedAmount: "21", lineSum: "20", difference: "1" }
   assert.equal(invoiceState(row), "Extra copy")
   assert.equal(invoiceState({ ...row, complete: true }), "Extra copy")
+  assert.equal(invoiceVariant({ ...row, complete: true }), "neutral")
+  assert.equal(invoiceVariant(row), "neutral")
+  assert.equal(invoiceVariant({ complete: true }), "success")
   assert.equal(mismatchOf(row), null)
   assert.match(extraCopyNote("Case-1"), /second copy of invoice Case-1.*not counted/)
 })

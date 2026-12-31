@@ -1,16 +1,15 @@
 import { FileX } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
 import { BillingTabs } from "./AzureUsage"
 import BilledCostHistory from "./BilledCostHistory"
 import PartnerInvoiceComparison from "./PartnerInvoiceComparison"
 import PartnerInvoiceLines from "./PartnerInvoiceLines"
-import PartnerInvoiceList, { ResultBadge } from "./PartnerInvoiceList"
+import PartnerInvoiceList, { ResultBadge, StateBadge } from "./PartnerInvoiceList"
 import PartnerInvoiceSetup from "./PartnerInvoiceSetup"
 import UnusualCosts from "./UnusualCosts"
 import { count, date, money } from "@/lib/billing"
 import type { BilledHistory } from "@/lib/billed-history"
 import {
-  apiFilters, changeRows, checkRows, compareAdvice, comparisonCounts, csvPath, exact, exactSigned, extraCopyNote, invoiceHref, invoiceState, keptNote, mismatchOf, storedNote, monthLabel, nameIndex, tabHref,
+  apiFilters, changeRows, checkRows, compareAdvice, comparisonCounts, csvPath, exact, exactSigned, extraCopyNote, invoiceHref, keptNote, mismatchOf, storedNote, monthLabel, nameIndex, tabHref,
   type Invoice, type InvoiceLine, type InvoicePage, type InvoiceSync, type LineFilters, type Reconciliation, type UnusualReport,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -40,7 +39,7 @@ function Heading({ number, invoice, csv }: { number: string; invoice: Invoice | 
     <div>
       <h2>Invoice {number}</h2>
       {invoice && <p>Issued {date(invoice.invoiceDate)} · Total {money(invoice.total, invoice.currency)} · {count(invoice.lineCount)} lines ·{" "}
-        <Badge variant={invoice.complete && !invoice.copyOf ? "success" : "neutral"}>{invoiceState(invoice)}</Badge></p>}
+        <StateBadge invoice={invoice} /></p>}
     </div>
     {csv && <a className="ui-button ui-button-default ui-button-size-default" href={csv} download>Export CSV</a>}
   </div>

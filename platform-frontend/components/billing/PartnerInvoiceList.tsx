@@ -6,7 +6,7 @@ import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import { Badge } from "@/components/ui/badge"
 import { count, date, money, request } from "@/lib/billing"
 import {
-  compareAdvice, comparisonBadges, comparisonCounts, comparisonLabels, csvPath, exact, extraCopyNote, exactSigned, invoiceHref, invoiceState, keptNote, mismatchOf, storedNote, unverified, verified,
+  compareAdvice, comparisonBadges, comparisonCounts, comparisonLabels, csvPath, exact, extraCopyNote, exactSigned, invoiceHref, invoiceState, invoiceVariant, keptNote, mismatchOf, storedNote,
   type Comparison, type Invoice, type Reconciliation,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -37,11 +37,15 @@ function ComparisonSummary({ number, preview }: { number: string; preview?: Reco
 
 type Row = Invoice & { id: string }
 
+export function StateBadge({ invoice }: { invoice: Pick<Invoice, "complete" | "copyOf"> }) {
+  return <Badge variant={invoiceVariant(invoice)}>{invoiceState(invoice)}</Badge>
+}
+
 /** "Not verified" with the difference beside it, so that the list already says how far apart the amounts are. */
 function State({ row }: { row: Row }) {
   const mismatch = mismatchOf(row)
   return <span className={styles.state}>
-    <Badge variant={row.complete && !row.copyOf ? "success" : "neutral"}>{invoiceState(row)}</Badge>
+    <StateBadge invoice={row} />
     {mismatch?.difference != null && <small className={styles.muted}>Difference {exactSigned(mismatch.difference, row.currency)}</small>}
   </span>
 }
@@ -88,7 +92,7 @@ export default function PartnerInvoiceList({ rows, kept, comparisons }: {
       <div><span>Tax</span>{money(row.tax, row.currency)}</div>
       <div><span>Lines</span>{count(row.lineCount)}</div>
       <div><span>Imported</span>{date(row.importedAt, true)}</div>
-      <div><span>State</span><Badge variant={row.complete ? "success" : "neutral"}>{row.complete ? verified : unverified}</Badge></div>
+      <div><span>State</span><StateBadge invoice={row} /></div>
       <Verification row={row} />
       <h3>Comparison with STYRIMP&apos;s figures</h3>
       <ComparisonSummary number={row.invoiceNumber} preview={comparisons?.[row.invoiceNumber]} />
