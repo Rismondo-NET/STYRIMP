@@ -1,3 +1,4 @@
+import { termDayOf } from "@/lib/reducible-seats"
 import { buildDraftFromCatalog, priceKey, selectedTerm, type CatalogTerm, type LicenseCatalog } from "./catalog"
 import type { PreviewPrices } from "./useOfferPrices"
 import { favouriteKey, type FavouriteRef, type FavouriteTransport } from "./favourites"
@@ -581,11 +582,14 @@ export function previewPlan(item: LicenseSubscriptionSummaryItem, actions: Licen
       unavailableReason: active ? null : request ? "Open request · Customer suspended" : "Requests are unavailable for a suspended customer." } }
 }
 
+const previewTerm = (item: LicenseSubscriptionSummaryItem, state: string, quantity?: number) =>
+  ({ state, quantity, termDay: termDayOf(item.termEnd) ?? undefined, attemptedAt: iso(0), expiresAt: iso(48) })
+
 export function previewSeats(item: LicenseSubscriptionSummaryItem) {
   if (item.id === "sub-e3") return {
-    readAt: iso(0), endOfTerm: { state: "extended" }, reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
+    readAt: iso(0), endOfTerm: previewTerm(item, "extended"), reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
   }
-  if (item.id === "sub-business-premium") return { readAt: iso(0), endOfTerm: { state: "change", quantity: 64 }, reported: true, total: 0, windows: [] }
-  if (item.id === "sub-notes") return { readAt: iso(0), endOfTerm: { state: "renew" }, reported: true, total: 0, windows: [] }
+  if (item.id === "sub-business-premium") return { readAt: iso(0), endOfTerm: previewTerm(item, "change", 64), reported: true, total: 0, windows: [] }
+  if (item.id === "sub-notes") return { readAt: iso(0), endOfTerm: previewTerm(item, "renew"), reported: true, total: 0, windows: [] }
   return { reported: true, total: 0, windows: [] }
 }

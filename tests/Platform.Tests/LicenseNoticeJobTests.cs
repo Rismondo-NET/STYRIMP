@@ -240,6 +240,26 @@ public sealed class LicenseNoticeJobTests : IAsyncLifetime
         Assert.DoesNotContain("Last day of term", resumed.Body);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_check_after_the_stored_instruction_makes_it_unknown_in_the_email(bool failed)
+    {
+        await Seed();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var item = await db.LicenseSubscriptions.SingleAsync(Token);
+            var read = DateTimeOffset.UtcNow.AddHours(-2);
+            item.EndOfTerm = new EndOfTermStored(
+                new("change", SubscriptionDates.LocalDate(item.CommitmentEndAt!.Value), 42, read), failed ? read.AddHours(1) : null).ToJson();
+            item.EndOfTermReadAt = read;
+            return await db.SaveChangesAsync(Token);
+        });
+        await Plan();
+        var body = Assert.Single(await Deliver()).Body;
+        Assert.Equal(!failed, body.Contains("Renews with 42 seats"));
+    }
+
     [Fact]
     public async Task Admin_dismisses_one_deadline_for_all_stages_and_can_restore_for_30_days()
     {

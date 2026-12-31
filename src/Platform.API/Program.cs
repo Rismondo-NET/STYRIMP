@@ -218,6 +218,7 @@ builder.Services.Configure<LicenseOptions>(options =>
 builder.Services.AddScoped<SyncScheduledAutopilotPartnerCenterDevicesJob>();
 builder.Services.AddSingleton<InventoryRefresh>();
 builder.Services.AddScoped<LicenseSyncJob>();
+builder.Services.AddScoped<EndOfTermReadJob>();
 builder.Services.AddScoped<FirstCustomerSync>();
 builder.Services.AddScoped<IIdentityAccessService, IdentityAccessService>();
 builder.Services.AddScoped<CustomerAdminService>();
@@ -316,6 +317,9 @@ if (hangfireServerEnabled)
         Cron.Hourly(), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
     recurringJobs.AddOrUpdate<LicenseSyncJob>(LicenseSyncJob.Id,
         job => job.RunAsync(CancellationToken.None), LicenseSyncJob.Schedule,
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    recurringJobs.AddOrUpdate<EndOfTermReadJob>(EndOfTermReadJob.Id,
+        job => job.RunAsync(CancellationToken.None), EndOfTermReadJob.Schedule,
         new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
     recurringJobs.AddOrUpdate<RecoverDeviceOperationsJob>(
         "autopilot-recover-device-operations",

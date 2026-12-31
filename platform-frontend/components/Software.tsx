@@ -1,7 +1,8 @@
 "use client"
 
-import { createContext, useContext, type ReactNode } from "react"
+import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react"
 import { liveAttention, windowChanges, type AttentionItem } from "@/lib/overview-attention"
+import { seenChanges, subscribeSeen } from "@/lib/reducible-seats"
 import { useServerNow } from "@/lib/server-clock"
 import { useQuery } from "@tanstack/react-query"
 import { CircleAlert, CircleCheck, CircleMinus, CircleX } from "lucide-react"
@@ -75,6 +76,8 @@ export function SoftwareOverview({ id, partner, href, fixture, children }: {
 
 export function useSoftwareAlerts(source: AttentionItem[]) {
   const { issue } = useContext(SoftwareContext)
+  // A live read of an end of term on this page changes the alert that names it.
+  useSyncExternalStore(subscribeSeen, seenChanges, () => 0)
   // Return window alerts hold only as long as their deadlines and their sync are current, also while the page stays open.
   const now = useServerNow(source.find(item => item.live)?.live?.facts.readAt, windowChanges(source))
   const items = liveAttention(source, now)

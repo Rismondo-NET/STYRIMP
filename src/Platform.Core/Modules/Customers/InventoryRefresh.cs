@@ -69,6 +69,11 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
             Pause(ex.RetryAfter, true);
             throw;
         }
+        catch (PartnerCenterAuthorizationException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests || ex.RetryAfter != null)
+        {
+            Pause(ex.RetryAfter, ex.StatusCode == HttpStatusCode.TooManyRequests);
+            throw;
+        }
     }
 
     internal static bool IsAutomatic => current.Value != null;

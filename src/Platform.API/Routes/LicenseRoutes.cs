@@ -335,7 +335,10 @@ public static partial class LicenseRoutes
         catch (ReducibleSeatsException ex)
         {
             if (ex.RetryAfter is not null) context.Response.Headers.RetryAfter = ex.RetryAfter;
-            return Results.Json(new { message = ex.Message }, statusCode: ex.StatusCode);
+            // Staff pages date the failed end-of-term attempt by the server. Customers see no end of term.
+            return staff && ex.AttemptedAt is { } attemptedAt
+                ? Results.Json(new { message = ex.Message, attemptedAt }, statusCode: ex.StatusCode)
+                : Results.Json(new { message = ex.Message }, statusCode: ex.StatusCode);
         }
     }
 

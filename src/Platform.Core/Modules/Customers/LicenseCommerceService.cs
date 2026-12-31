@@ -62,16 +62,18 @@ public sealed partial class LicenseCommerceService(
                     plan = new(history?.GetValueOrDefault(item.PartnerCenterSubscriptionId),
                         active ? requests.MaxBy(a => (a.CreatedAt, a.Id))?.Id : null, stale, issue, customer.LicensesLastSyncSuccessAt);
             }
-            return SubscriptionSummary(item, option, plan);
+            return SubscriptionSummary(item, option, plan, staff ? EndOfTermStored.Read(item).View(item, now) : null);
         }).ToArray();
     }
 
-    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item, RenewalOption option, RenewalPlan? plan)
+    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item, RenewalOption option, RenewalPlan? plan,
+        EndOfTermView? endOfTerm)
     {
         var dates = SubscriptionDates.Read(item.RawPayload, item.CommitmentEndAt);
         return new LicenseSubscriptionSummaryItem
         {
             RenewalPlan = plan,
+            EndOfTerm = endOfTerm,
             RenewalRequest = option,
             TermEnd = dates.TermEnd,
             NoEndDate = dates.NoEndDate,

@@ -1,5 +1,6 @@
 import { formatDateTime } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
+import { decidingTerm, seenTermOf, storedTerm, type TermAnswer } from "./reducible-seats.ts"
 
 type InventoryState = "current" | "stale" | "failed" | "unchecked"
 export type LicenseSync = { inventoryState?: InventoryState; licensesSyncEnabled: boolean; licensesLastSyncSuccessAt?: string | null; licensesLastSyncStatus?: string | null
@@ -34,6 +35,8 @@ export type LiveLicenses = {
   partnerAdmin: boolean
   inactive: boolean
   links: { customer: string; subscriptions: string }
+  /** The subscriptions of the ending and renewing alerts, and what was read for them. */
+  due?: Pick<AttentionLicenses, "endingKeys" | "renewingKeys" | "termEnds">
   /** Lists of several customers add the customer to the ids and the alerts. */
   scope?: { idPrefix: string; customer?: string; firstSyncHandled?: boolean }
 }
@@ -68,6 +71,8 @@ type Facts = {
     /** Subscription ID and end day, so a silenced alert returns for the next term. */
     endingKeys?: string[]
     renewingKeys?: string[]
+    /** Stored reads for the keys above. A key without an entry is unknown. Only partner administrators receive it. */
+    termEnds?: (TermAnswer & { key: string; subscriptionId?: string })[] | null
     /** Only partner administrators receive it. */
     returnWindows?: ReturnWindows | null
   } & RequestFacts) | null
@@ -77,6 +82,39 @@ type Facts = {
 
 export type AttentionLicenses = NonNullable<Facts["licenses"]>
 export const overviewDate = formatDateTime
+
+type TermEnd = NonNullable<AttentionLicenses["termEnds"]>[number]
+
+/** One subscription of an alert, by the same rule as its row and drawer: a newer live read of this page counts. */
+function termEnd(entry: TermEnd, now: number, syncedAt?: string | null) {
+  // The key ends with the term day the alert is about.
+  const answer = decidingTerm(entry, seenTermOf(entry.subscriptionId), syncedAt, undefined, entry.key.slice(-10))
+  return { key: entry.key, label: storedTerm(answer, now)?.label ?? "Unknown", checkedAt: answer?.readAt ?? answer?.attemptedAt }
+}
+
+/** What was read for a group of due subscriptions, with the oldest of the read times. A value expires while a page is open. */
+function termEndText(keys: string[], answers: ReturnType<typeof termEnd>[]) {
+  const read = answers.filter(term => term.label !== "Unknown")
+  const counts = new Map<string, number>()
+  for (const term of read) counts.set(term.label, (counts.get(term.label) ?? 0) + 1)
+  const unknown = keys.length - read.length
+  if (unknown) counts.set("Unknown", unknown)
+  const summary = [...counts].map(([label, count]) => keys.length === 1 ? label : `${label} (${count})`).join(", ")
+  const oldest = read.flatMap(term => term.checkedAt ?? []).sort((left, right) => Date.parse(left) - Date.parse(right))[0]
+  return `End of term: ${summary}.${oldest ? ` ${read.length > 1 ? "Oldest check" : "Checked"} ${when(oldest)}.` : ""}`
+}
+
+const dueFilters = ["ending", "renewing"] as const
+
+function dueText(filter: typeof dueFilters[number], { due, sync }: Pick<LiveLicenses, "due"> & { sync?: LiveLicenses["sync"] }, now: number) {
+  const keys = (filter === "ending" ? due?.endingKeys : due?.renewingKeys) ?? []
+  const subject = keys.length === 1 ? "1 subscription is" : `${keys.length} subscriptions are`
+  const answers = due?.termEnds?.filter(term => keys.includes(term.key))
+    .map(term => termEnd(term, now, sync?.licensesLastSyncSuccessAt))
+  const answered = answers && keys.every(key => answers.some(term => term.key === key && term.label !== "Unknown"))
+  const setting = filter === "renewing" ? "on" : answered ? "off" : "off. Check what happens at term end"
+  return `${subject} due within 30 days with auto-renew ${setting}.${answers ? ` ${termEndText(keys, answers)}` : ""}`
+}
 
 const windowCount = (n: number) => `${n} return ${n === 1 ? "window" : "windows"}`
 const when = (until: string) => `${overviewDate(until)} Vienna time`
@@ -202,8 +240,10 @@ export function liveAttention(items: AttentionItem[], now: number): AttentionIte
       if (inventoryState(facts, Date.parse(facts.readAt)) === "current" && inventoryState(facts, now) === "stale") reload = true
       seen.add(key)
     }
-    if (kind === "request" || kind === "inventory")
-      rebuilt.push({ ...item, inventoryNote: inventoryNote(facts, now) })
+    if (kind === "request" || kind === "inventory") {
+      const filter = dueFilters.find(name => item.id.startsWith(`${key}${name}:`))
+      rebuilt.push({ ...item, ...(filter && { text: dueText(filter, facts, now) }), inventoryNote: inventoryNote(facts, now) })
+    }
   }
   // An empty relative URL reloads this exact page, including its scope and filters.
   if (reload) rebuilt.push({ id: "inventory-page-outdated", state: "attention", transient: true, href: "",
@@ -213,9 +253,11 @@ export function liveAttention(items: AttentionItem[], now: number): AttentionIte
 
 export function windowChanges(items: AttentionItem[]) {
   const facts = new Set(items.flatMap(item => item.live ? [item.live.facts] : []))
-  return [...facts].flatMap(({ returnWindows, sync }) => {
+  return [...facts].flatMap(({ returnWindows, sync, due }) => {
     const synced = Date.parse(sync.licensesLastSyncSuccessAt ?? "")
-    return [...(returnWindows?.closing ?? []).map(window => Date.parse(window.until)), synced + inventoryFreshness + 1].filter(Number.isFinite)
+    return [...(returnWindows?.closing ?? []).map(window => Date.parse(window.until)), synced + inventoryFreshness + 1,
+      ...(due?.termEnds ?? []).flatMap(term => [term, seenTermOf(term.subscriptionId)].map(answer => Date.parse(answer?.expiresAt ?? "")))]
+      .filter(Number.isFinite)
   })
 }
 
@@ -280,11 +322,11 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
       issue(`suspended:${suspended}:${[...suspendedIds ?? []].sort().join()}`, `${suspended} ${suspended === 1 ? "subscription is" : "subscriptions are"} suspended${products}.`,
         `${links.subscriptions}&status=suspended`, "Review suspended subscriptions")
     }
-    for (const [filter, keys] of [["ending", licenses.endingKeys], ["renewing", licenses.renewingKeys]] as const) {
+    facts.due = { endingKeys: licenses.endingKeys, renewingKeys: licenses.renewingKeys, termEnds: licenses.termEnds }
+    for (const filter of dueFilters) {
+      const keys = filter === "ending" ? licenses.endingKeys : licenses.renewingKeys
       if (inactive || !keys?.length) continue
-      const subject = keys.length === 1 ? "1 subscription is" : `${keys.length} subscriptions are`
-      const setting = filter === "ending" ? "off. Check what happens at term end" : "on"
-      items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: `${subject} due within 30 days with auto-renew ${setting}.`,
+      items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: dueText(filter, facts, now),
         href: `${links.subscriptions}&renewal=${filter}`, action: "Review subscriptions", state: "attention",
         due: keys.map(key => key.slice(-10)).sort()[0] })
     }

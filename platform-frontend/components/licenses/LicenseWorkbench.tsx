@@ -507,7 +507,8 @@ export default function LicenseWorkbench({
   const answered = page?.returnWindow
   const windowAnswer = useMemo(() => renewal === "window" ? base ? answered : { syncNeeded: false, syncedAt: lastSyncAt } : undefined, [renewal, base, answered, lastSyncAt])
   const previewNow = previewTime === undefined ? undefined : new Date(previewTime).toISOString()
-  const now = useServerNow(pages.serverTime ?? page?.returnWindow?.readAt ?? previewNow,
+  const readAt = pages.serverTime ?? page?.returnWindow?.readAt ?? previewNow
+  const now = useServerNow(readAt,
     [...(base ? page?.items ?? noSubscriptions : subscriptions), ...checked].flatMap(item => [Date.parse(item.cancellationAllowedUntilDate ?? ""), Date.parse(item.lastSeenAt ?? "") + 48 * 3_600_000 + 1])
       .concat(Date.parse(windowAnswer?.syncedAt ?? "") + 48 * 3_600_000 + 1), 60_000)
   const checking = !!base && draftIds.length > 0 && !pages.lookup.data
@@ -828,7 +829,7 @@ export default function LicenseWorkbench({
     return <>
       {renewal === "window" && !windowSync && <p className="license-console-operational-note">Return windows are open until the time shown under Current term, in Vienna time. Prepare a change for a subscription to see how many seats can be returned.</p>}
       <SubscriptionInventory staff={audience === "admin"} reminderCustomer={seatBase ? catalogCustomerId : null} preview={preview} seatBase={seatBase} cartReading={reportFor} previewSeats={previewSeats} orders={links.orders} onPlan={openPlan} userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? windowPages : undefined}
-        status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
+        status={subscriptionFilter} renewal={renewal} now={now} readAt={readAt} search={subscriptionSearch} onSearch={setSubscriptionSearch}
         canRequest={effectiveCanManageActions} empty={stale ?? empty} action={subscriptionAction} requestLabel={requestLabel} />
     </>
   }

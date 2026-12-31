@@ -311,10 +311,11 @@ administrator can check Partner Center and choose **Withdraw** in Orders.
 
 In the partner console, open **Licenses > Subscriptions > Add filter > Term end** and choose
 30, 60 or 90 days. **Columns** lets you arrange the planner. **End of term** shows the
-scheduled action and check time for visible rows. Each check covers up to 50 subscriptions.
-Narrow the search for more. **Not checked** means a reading expired or the check was
-skipped. Choose **Check again** to refresh the visible rows. If Microsoft asks you to
-wait, the button becomes available when the wait ends. Check **Unknown** in Partner Center.
+scheduled action and check time. STYRIMP shows the stored value first and checks the visible
+rows again, up to 50 subscriptions at a time. Narrow the search for more. **Not checked**
+means there is no stored value and the check was skipped or expired. Choose **Check again**
+to refresh the visible rows. If Microsoft asks you to wait, the button becomes available
+when the wait ends. Check **Unknown** in Partner Center.
 
 **Seats last month** shows active seats, including trials, from the last complete sync
 in the previous calendar month. It does not measure usage. **Not recorded** means no
@@ -368,8 +369,19 @@ With auto-renew off you can still request cancellation at renewal. Reducing seat
 renewal requires auto-renew to be on.
 
 Partner administrators can open an active subscription under **Licenses > Subscriptions**
-to check **End of term** and **Returnable seats**. The list shows the current term and
-auto-renew setting. **Unknown** means you need to check in Partner Center.
+to check **End of term** and **Returnable seats**. The list shows the current term, the
+auto-renew setting and, once read, the stored end of term with its time. **Unknown** means
+you need to check in Partner Center.
+
+STYRIMP reads the end of term by itself every hour for license subscriptions that end within
+60 days, for customers with automatic license sync on. It reads up to 50 an hour and each
+subscription at most once a day, so many subscriptions can take several hours. Opening a
+subscription reads it again. The value also appears in the alerts for subscriptions due
+within 30 days. It shows **Unknown** when the last read failed, is older than 48 hours or
+belongs to an earlier term, and once the term's last day is over in Vienna, also on a page
+that stays open. A list can say **Unknown** while an open drawer still shows a value it has
+just read: STYRIMP could not save that value, so it only knows that the saved one is out of
+date. The read changes nothing in Partner Center, and customers do not see it.
 
 For cancellation at renewal, set the end of term to **Cancel** in Partner Center.
 Switching off auto-renew alone can move an eligible subscription to a paid

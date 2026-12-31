@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
@@ -296,6 +297,233 @@ public sealed class EndOfTermReadTests
         // A value dated far ahead must not block every later one.
         var wrong = new EndOfTermStored(good with { ReadAt = Now.AddDays(5) });
         Assert.Equal(new(newer), wrong.Apply(new(read, EndOfTermResult.Read, Now, newer), Now));
+    }
+
+    [Fact]
+    public void A_changed_term_does_not_allow_a_second_attempt_on_the_same_day()
+    {
+        var customer = Customer();
+        // Read this morning for a term that a sync has replaced since. 23:00 UTC is already today in Vienna.
+        var candidate = Candidate(customer, 40);
+        var read = new DateTimeOffset(2027, 1, 14, 23, 0, 0, TimeSpan.Zero);
+        var stored = new EndOfTermStored(new("cancel", Today.AddDays(3), null, read));
+
+        Assert.Empty(Choose(candidate with { Stored = stored }));
+        // The next day it is read again, ahead of the subscriptions whose value still holds.
+        var held = Read(Candidate(customer, 5), Now.AddDays(-7));
+        Assert.Equal(Ids(candidate, held),
+            EndOfTermReadPlan.Choose([held, candidate with { Stored = stored }], Now.AddDays(1)).Select(r => r.SubscriptionId));
+    }
+
+    [Fact]
+    public void A_read_just_before_midnight_is_not_repeated_just_after_it()
+    {
+        var customer = Customer();
+        // 00:15 in Vienna on 16.01.
+        var night = new DateTimeOffset(2027, 1, 15, 23, 15, 0, TimeSpan.Zero);
+        var recent = Read(Candidate(customer), night.AddMinutes(-30));
+        var failed = Candidate(customer) with { Stored = new(FailedAt: night.AddMinutes(-90)) };
+        var older = Read(Candidate(customer), night.AddHours(-3));
+
+        Assert.Equal(older.Subscription.Id, Assert.Single(EndOfTermReadPlan.Choose([recent, failed, older], night)).SubscriptionId);
+    }
+
+    [Fact]
+    public void The_stored_form_keeps_the_value_and_the_last_failure()
+    {
+        var reading = new EndOfTermReading("change", Today.AddDays(5), 4, Now.AddDays(-1));
+        var failedAt = Now.AddHours(-1);
+
+        foreach (var stored in new[] { new EndOfTermStored(reading), new(reading, failedAt), new(FailedAt: failedAt) })
+            Assert.Equal(stored, EndOfTermStored.Parse(stored.ToJson(), stored.Reading?.ReadAt));
+        Assert.Null(new EndOfTermStored().ToJson());
+        // The reading is read by the same parser, with or without a failure beside it.
+        Assert.Equal(reading, EndOfTermReading.Parse(new EndOfTermStored(reading, failedAt).ToJson(), reading.ReadAt));
+        Assert.Equal(new(), EndOfTermStored.Parse("{", Now));
+        Assert.Equal(new(), EndOfTermStored.Parse("""{"failedAt":7}""", null));
+    }
+
+    [Fact]
+    public void An_old_obsolete_or_failed_value_is_unknown_with_its_times()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var reading = new EndOfTermReading("cancel", Today.AddDays(20), null, Now.AddHours(-47));
+
+        Assert.Equal(new("cancel", null, reading.ReadAt, null, reading.ReadAt, reading.ReadAt.AddHours(48), Today.AddDays(20)),
+            new EndOfTermStored(reading).View(item, Now));
+        // A failure before the value says nothing about it.
+        Assert.Equal("cancel", new EndOfTermStored(reading, Now.AddHours(-48)).View(item, Now)!.State);
+        Assert.Equal(new("unknown", null, reading.ReadAt, Now.AddHours(-1), Now.AddHours(-1), null, Today.AddDays(20)),
+            new EndOfTermStored(reading, Now.AddHours(-1)).View(item, Now));
+        Assert.Equal("unknown", new EndOfTermStored(reading).View(item, Now.AddHours(2))!.State);
+        Assert.Equal(new("unknown", null, null, Now, Now, null, Today.AddDays(20)), new EndOfTermStored(FailedAt: Now).View(item, Now));
+        Assert.Null(new EndOfTermStored().View(item, Now));
+
+        item.CommitmentEndAt = End(21);
+        Assert.Equal(new("unknown", null, reading.ReadAt, null, reading.ReadAt, null, Today.AddDays(21)), new EndOfTermStored(reading).View(item, Now));
+        item.Status = "deleted";
+        Assert.Null(new EndOfTermStored(reading).View(item, Now));
+    }
+
+    // The page takes the term from the inventory. A live answer is shown beside it only when it fits that term.
+    [Theory]
+    [InlineData("""{"commitmentEndDate":"2027-01-25","commitmentStartDate":null}""", 10, "unknown")]
+    [InlineData("""{"commitmentEndDate":"2027-01-25","commitmentStartDate":"2027-02-01"}""", 10, "unknown")]
+    [InlineData("{}", 10, "unknown")]
+    [InlineData("""{"commitmentEndDate":"9999-12-31"}""", null, "unknown")]
+    [InlineData(null, null, "cancel")]
+    [InlineData("{}", null, "cancel")]
+    public void A_live_answer_is_shown_without_an_inventory_term_only_when_none_is_named(string? payload, int? storedEnd, string state)
+    {
+        var item = Candidate(Customer(), 10).Subscription;
+        item.RawPayload = payload;
+        item.CommitmentEndAt = storedEnd is { } days ? SubscriptionDates.StoredEnd(payload, End(days)) : SubscriptionDates.StoredEnd(payload);
+        var live = new SubscriptionDetails(null, new("cancel"), null, End(375));
+
+        Assert.Equal(state, new EndOfTermStored().Displayed(item, live, Now, Now).State);
+    }
+
+    // The last day of a term is over at midnight in Vienna, which is 22:00 or 23:00 UTC, also next to a change of the clocks.
+    [Theory]
+    [InlineData("2027-01-15", "2027-01-15T23:00:00Z")]
+    [InlineData("2027-03-27", "2027-03-27T23:00:00Z")]
+    [InlineData("2027-03-28", "2027-03-28T22:00:00Z")]
+    [InlineData("2027-10-30", "2027-10-30T22:00:00Z")]
+    [InlineData("2027-10-31", "2027-10-31T23:00:00Z")]
+    public void A_value_holds_until_48_hours_or_the_end_of_the_last_Vienna_day(string lastDay, string over)
+    {
+        var last = DateOnly.Parse(lastDay, CultureInfo.InvariantCulture);
+        var end = DateTimeOffset.Parse(over, CultureInfo.InvariantCulture);
+        var item = Candidate(Customer()).Subscription;
+        item.CommitmentEndAt = new(last.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+
+        var late = new EndOfTermStored(new EndOfTermReading("cancel", last, null, end.AddHours(-1)));
+        Assert.Equal(end, late.Reading!.ExpiresAt);
+        Assert.NotNull(late.Usable(item, end.AddTicks(-1)));
+        Assert.Null(late.Usable(item, end));
+
+        var early = new EndOfTermStored(new EndOfTermReading("cancel", last, null, end.AddHours(-72)));
+        Assert.Equal(end.AddHours(-24), early.Reading!.ExpiresAt);
+        Assert.NotNull(early.Usable(item, end.AddHours(-24).AddTicks(-1)));
+        Assert.Null(early.Usable(item, end.AddHours(-24)));
+    }
+
+    [Fact]
+    public void An_attempt_that_could_not_be_stored_hides_the_value_until_the_row_catches_up()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var reading = new EndOfTermReading("cancel", Today.AddDays(20), null, Now.AddHours(-3));
+        void Keep(EndOfTermStored stored) => (item.EndOfTerm, item.EndOfTermReadAt) = (stored.ToJson(), stored.Reading?.ReadAt);
+        Keep(new(reading));
+
+        // A value that could not be saved: the older one is out of date, but nothing failed.
+        EndOfTermUnsaved.Note(item.CustomerId, item.Id, Now.AddHours(-2), failed: false);
+        var view = EndOfTermStored.Read(item).View(item, Now)!;
+        Assert.Equal(("unknown", null, Now.AddHours(-2)), (view.State, view.FailedAt, view.AttemptedAt!.Value));
+
+        // A later failure that could not be saved either.
+        EndOfTermUnsaved.Note(item.CustomerId, item.Id, Now.AddHours(-1), failed: true);
+        view = EndOfTermStored.Read(item).View(item, Now)!;
+        Assert.Equal(("unknown", Now.AddHours(-1), Now.AddHours(-1)), (view.State, view.FailedAt!.Value, view.AttemptedAt!.Value));
+
+        // The row has a newer read again, and the entry is gone for good.
+        Keep(new(reading with { ReadAt = Now }));
+        Assert.Equal("cancel", EndOfTermStored.Read(item).View(item, Now)!.State);
+        Keep(new(reading));
+        Assert.Equal("cancel", EndOfTermStored.Read(item).View(item, Now)!.State);
+
+        // An entry is dropped once every value from before it has expired.
+        EndOfTermUnsaved.Note(item.CustomerId, item.Id, Now.AddHours(-2), failed: true);
+        EndOfTermUnsaved.Note(item.CustomerId, Guid.NewGuid(), Now.AddHours(47), failed: true);
+        Assert.Equal("cancel", EndOfTermStored.Read(item).View(item, Now)!.State);
+    }
+
+    [Fact]
+    public void Unknown_wins_on_equal_times_of_a_value_and_a_failure_also_below_a_microsecond()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var at = Now.AddHours(-1);
+        var value = new EndOfTermReading("cancel", Today.AddDays(20), null, at);
+        var live = new SubscriptionDetails(null, new("cancel"), null, End(20));
+
+        Assert.Null(new EndOfTermStored(value, at).Usable(item, Now));
+        Assert.Equal("unknown", new EndOfTermStored(value, at).View(item, Now)!.State);
+        // A cached answer asked within the same microsecond as a stored failure, and the other way round.
+        Assert.Equal("unknown", new EndOfTermStored(FailedAt: at).Displayed(item, live, at.AddTicks(5), Now).State);
+        item.RawPayload = null;
+        item.CommitmentEndAt = null;
+        Assert.Equal("unknown", new EndOfTermStored(FailedAt: at).Displayed(item, live, at, Now).State);
+    }
+
+    [Fact]
+    public void An_answer_without_an_instruction_wins_on_equal_times_in_either_order()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var read = new EndOfTermRead(item.CustomerId, "customer", item.Id, Guid.NewGuid(), Today.AddDays(20));
+        var at = Now.AddHours(-1);
+        var known = new EndOfTermReading("cancel", Today.AddDays(20), null, at);
+        var unknown = known with { Action = "unknown" };
+
+        foreach (var (first, second) in new[] { (known, unknown), (unknown, known) })
+        {
+            var stored = new EndOfTermStored(first);
+            Assert.Equal("unknown", stored.Apply(new(read, EndOfTermResult.Read, at, second), Now).View(item, Now)!.State);
+            Assert.Equal("unknown", stored.Displayed(item, new(null, new(second.Action), null, End(20)), at, Now).State);
+        }
+        // Two known answers of the same time: the stored one stays.
+        Assert.Equal("cancel", new EndOfTermStored(known)
+            .Apply(new(read, EndOfTermResult.Read, at, known with { Action = "renew" }), Now).View(item, Now)!.State);
+    }
+
+    [Fact]
+    public void An_unsaved_failure_at_the_time_of_the_stored_value_is_unknown()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var at = Now.AddHours(-1);
+        var value = new EndOfTermStored(new EndOfTermReading("cancel", Today.AddDays(20), null, at));
+        (item.EndOfTerm, item.EndOfTermReadAt) = (value.ToJson(), at);
+
+        EndOfTermUnsaved.Note(item.CustomerId, item.Id, at, failed: true);
+
+        Assert.Equal("unknown", EndOfTermStored.Read(item).View(item, Now)!.State);
+    }
+
+    [Fact]
+    public void An_unsaved_attempt_by_provider_ID_concerns_only_its_own_customer()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var other = Candidate(Customer(), 20).Subscription;
+        var provider = Guid.NewGuid();
+        item.PartnerCenterSubscriptionId = other.PartnerCenterSubscriptionId = provider.ToString();
+        var value = new EndOfTermStored(new EndOfTermReading("cancel", Today.AddDays(20), null, Now.AddHours(-2)));
+        foreach (var row in new[] { item, other }) (row.EndOfTerm, row.EndOfTermReadAt) = (value.ToJson(), value.Reading!.ReadAt);
+
+        EndOfTermUnsaved.Note(item.CustomerId, provider, Now.AddHours(-1), failed: true);
+
+        Assert.Equal("unknown", EndOfTermStored.Read(item).View(item, Now)!.State);
+        Assert.Equal("cancel", EndOfTermStored.Read(other).View(other, Now)!.State);
+    }
+
+    [Fact]
+    public async Task Each_result_is_handed_over_before_the_next_read()
+    {
+        var clock = new ManualClock();
+        using var stop = new CancellationTokenSource();
+        var steps = new List<string>();
+        var run = await Finish(EndOfTermReadRunner.RunAsync(Plan(clock, 3), (read, token) =>
+        {
+            steps.Add("read");
+            if (steps.Count == 5) stop.Cancel();
+            token.ThrowIfCancellationRequested();
+            return Answer(read);
+        }, clock, stop.Token, _ =>
+        {
+            steps.Add("keep");
+            return Task.CompletedTask;
+        }), clock);
+
+        Assert.True(run.Cancelled);
+        Assert.Equal(["read", "keep", "read", "keep", "read"], steps);
     }
 
     [Fact]

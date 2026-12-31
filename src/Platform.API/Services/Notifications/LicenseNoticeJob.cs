@@ -96,7 +96,7 @@ internal sealed class LicenseNoticeJob(PlatformDbContext db, IAuditService audit
             .Where(s => s.CustomerId == id && s.LastSeenAt == customer.LicensesLastSyncSuccessAt).ToArrayAsync(token);
         var schedules = new List<LicenseNoticeSchedule>();
         foreach (var item in items)
-            if (EndOfTermReading.Parse(item.EndOfTerm, item.EndOfTermReadAt) is { } read && read.IsCurrent(item, now))
+            if (EndOfTermStored.Read(item).Usable(item, now) is { } read)
                 schedules.Add(new(id, item.PartnerCenterSubscriptionId, read.EffectiveDate, read.ReadAt, new(read.Action, read.Quantity)));
         var requests = await db.LicenseCommerceActions.AsNoTracking().Where(a => a.CustomerId == id &&
             (a.Status == "renewal_pending" || a.Status == "renewal_approved" || a.Status == "executed" && a.RenewalDate != null))
