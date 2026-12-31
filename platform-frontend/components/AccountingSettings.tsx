@@ -8,6 +8,7 @@ import { OverlayGuard } from "@/components/ui/overlay-guard"
 import { Button } from "@/components/ui/button"
 import { DiscardDialog } from "@/components/ui/discard-dialog"
 import { useLeaveGuard } from "@/components/ui/useLeaveGuard"
+import { useSaveRun } from "@/components/ui/useSaveRun"
 import { buildConsoleLinks } from "@/lib/navigation"
 
 type Row = { id: string; name: string; tenantId: string; status: string; number: string | null }
@@ -53,7 +54,10 @@ export default function AccountingSettings({ initial, preview = false }: { initi
   const dirty = changed || typed || enabled !== saved?.enabled || allow !== saved?.allowPrivateAddress
   const savedRef = useRef(saved)
   useLayoutEffect(() => { savedRef.current = saved }, [saved])
+  const release = useCallback(() => setRunning(undefined), [])
+  const { start, cancel } = useSaveRun(release)
   const discardEdits = useCallback(() => {
+    cancel()
     const saved = savedRef.current
     setAddress(saved?.address ?? "")
     setEnabled(!!saved?.enabled)
@@ -67,7 +71,7 @@ export default function AccountingSettings({ initial, preview = false }: { initi
     setRemove(false)
     setError("")
     setNotice("")
-  }, [])
+  }, [cancel])
   const unsaved = Boolean(saved) && ((dirty && running !== "save" && running !== "remove") || (linkDraft && running !== "link"))
   const { dialog, rememberField, keep, discard } = useLeaveGuard(unsaved, false, discardEdits)
   const canCheck = !!saved?.enabled && saved.tokenState === "saved" && !dirty
@@ -78,6 +82,7 @@ export default function AccountingSettings({ initial, preview = false }: { initi
     setFeedbackFor(row?.id)
     setError("")
     setNotice("")
+    const signal = start()
     setRunning(action)
     const check = action === "check"
     const deleting = action === "remove"
@@ -91,6 +96,7 @@ export default function AccountingSettings({ initial, preview = false }: { initi
           body: JSON.stringify({ ...input, revision: saved.revision }),
         })
         const result = await response.json()
+        if (signal.aborted) return
         if (!response.ok) {
           setError(result.error?.message || result.message || "Reload the settings and try again.")
           return
@@ -113,8 +119,8 @@ export default function AccountingSettings({ initial, preview = false }: { initi
         tokenState: token ? "saved" : saved.tokenState === "unavailable" ? "unavailable" : deleting || changed ? "missing" : saved.tokenState })
       setRemove(false)
       setNotice(deleting ? "Token removed. Accounting is off." : "Accounting settings saved.")
-    } catch { setError("Could not confirm the change. Reload the page before trying again.") }
-    finally { setRunning(undefined) }
+    } catch { if (!signal.aborted) setError("Could not confirm the change. Reload the page before trying again.") }
+    finally { if (!signal.aborted) setRunning(undefined) }
   }
 
   return <div className="portal-page-stack billing-page" onFocusCapture={event => rememberField(event.target)}>

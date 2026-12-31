@@ -1,13 +1,13 @@
 "use client"
 
 import { staffLogin } from "@/lib/sign-in-return"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import { DiscardDialog } from "@/components/ui/discard-dialog"
 import { useLeaveGuard } from "@/components/ui/useLeaveGuard"
-import { endedMessage } from "@/lib/session-ended"
-import { formDiffers } from "@/lib/unsaved"
+import { useSaveRun } from "@/components/ui/useSaveRun"
+import { formDiffers, rebase } from "@/lib/unsaved"
 import SettingsNav from "@/components/SettingsNav"
 import { customerRedirects, generalChange, generalPath, hostError, hostWarning, type GeneralStatus, type GeneralValues } from "@/lib/general-settings"
 import styles from "./GeneralSettings.module.css"
@@ -43,13 +43,27 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
   const [ended, setEnded] = useState<"accepted" | "unconfirmed">()
   const busy = !ended && Boolean(saving || waiting || status?.pending)
   const disabled = busy || offline || !status?.revision
-  const edited = Object.keys(edits).length > 0
-  const editing = edited || confirm
   const recovering = Boolean(status?.recovering)
   const dirty = Boolean(status && formDiffers({ ...status.values, ...edits }, status.values))
-  const discardEdits = useCallback(() => { setEdits({}); setConfirm(false); setError("") }, [])
+  // What counts as unchanged is no edit: the status is read on, and such a field follows it.
+  const editing = dirty || confirm
+  const savedValues = useRef(initial?.values)
+  const release = useCallback(() => setSaving(false), [])
+  const { start, cancel } = useSaveRun(release)
+  const discardEdits = useCallback(() => { cancel(); setEdits({}); setConfirm(false); setError("") }, [cancel])
   // A save that is still on its way asks nothing. Its input stays until the host confirms it.
   const { dialog, rememberField, keep, discard } = useLeaveGuard(dirty && !saving && !waiting, false, discardEdits)
+
+  function adopt(next: GeneralStatus) {
+    const previous = savedValues.current
+    savedValues.current = next.values
+    setStatus(next)
+    if (previous) setEdits(current => {
+      const typed = rebase({ ...previous, ...current }, previous, next.values)
+      return Object.fromEntries(Object.entries(current).filter(([key]) =>
+        typed[key as keyof GeneralValues] !== next.values[key as keyof GeneralValues]))
+    })
+  }
 
   useEffect(() => {
     if (preview || saving || ended || (editing && !busy && !offline && !recovering)) return
@@ -75,7 +89,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
         const next: GeneralStatus = await response.json()
         if (controller.signal.aborted) return
         setOffline(false)
-        setStatus(next)
+        adopt(next)
         if (waiting && !next.pending) {
           if (waiting.id ? next.lastResult?.requestId === waiting.id : next.revision !== waiting.revision) {
             setWaiting(null)
@@ -130,18 +144,12 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     : offline ? "The console is temporarily unavailable. This page will reconnect automatically."
     : busy ? "Applying settings. Keep this page open while the console restarts."
     : !status.revision ? "The settings service is unavailable. Ask the host administrator to check the installation."
-    : error || (!edited && result ? outcomes[result] : "")
+    : error || (!dirty && result ? outcomes[result] : "")
   const failure = ended || status.recovering || (!offline && !busy && (!status.revision || error || (result && result !== "applied")))
 
-  // Typing the saved value again is no edit.
   function edit<K extends keyof GeneralValues>(key: K, value: GeneralValues[K]) {
-    const saved = status?.values[key] ?? ""
     setError("")
-    setEdits(current => {
-      const next = { ...current, [key]: value }
-      if (value === saved) delete next[key]
-      return next
-    })
+    setEdits(current => ({ ...current, [key]: value }))
   }
 
   async function save() {
@@ -153,6 +161,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
       setEdits({})
       return
     }
+    const signal = start()
     setSaving(true)
     const since = startedAt()
     try {
@@ -161,17 +170,18 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
         body: JSON.stringify(change), signal: AbortSignal.timeout(15000),
       })
       const data = await response.json()
+      if (signal.aborted) return
       if (response.status !== 202 || !data.requestId) {
         setError(data.message || "Settings could not be saved. Reload the page and try again.")
         return
       }
       setWaiting({ id: data.requestId, since, revision: status.revision, values: change.values })
-    } catch (problem) {
-      // The request never reached the console. Waiting would end at the sign-in page and lose the input.
-      if (problem instanceof Error && problem.message === endedMessage) { setError(endedMessage); return }
+    } catch {
+      // An ended sign-in has cancelled the save: the request never reached the console, so nothing is waited for.
+      if (signal.aborted) return
       setOffline(true)
       setWaiting({ since, revision: status.revision, values: change.values })
-    } finally { setSaving(false) }
+    } finally { if (!signal.aborted) setSaving(false) }
   }
 
   return <div className={styles.page} onFocusCapture={event => rememberField(event.target)}>
@@ -223,7 +233,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     </div>
     <div className={styles.actions}>
       <Button disabled={disabled || Boolean(ended) || !dirty || Boolean(invalid)} onClick={() => setConfirm(true)}>Save settings</Button>
-      <Button variant="outline" disabled={busy || !edited} onClick={discardEdits}>Cancel</Button>
+      <Button variant="outline" disabled={busy || !dirty} onClick={discardEdits}>Cancel</Button>
     </div>
     {confirm && <Modal title="Apply general settings" description="The console may be unavailable briefly. This page will reconnect automatically."
       onClose={() => setConfirm(false)} footer={<>

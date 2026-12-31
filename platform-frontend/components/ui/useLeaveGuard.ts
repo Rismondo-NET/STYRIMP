@@ -18,7 +18,8 @@ export function useLeaveGuard(dirty: boolean, busy: boolean, close: () => void) 
   useLayoutEffect(() => {
     if (!dirty && !busy) return
     return watchLeave(proceed => {
-      if (busy || pending.current || !dialog.current) return
+      // One question at a time. A navigation asked for while another one is open goes nowhere.
+      if (busy || pending.current || !dialog.current || document.querySelector('dialog[role="alertdialog"][open]')) return
       pending.current = proceed
       dialog.current.showModal()
     })

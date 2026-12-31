@@ -17,7 +17,7 @@ function fakeConsole() {
     console[level] = (...values) => { logged.push(values.map(String).join(" ")); write(...values) }
   }
   const fake = window.fake = {
-    answer: "ok", reads: 0, posts: [], signedOut: false, release: () => {},
+    answer: "ok", reads: 0, posts: [], signedOut: false, release: () => {}, holdRead: false, heldReads: [],
     general: {
       values: { customerHostname: "customers.example.test", externalHostname: "access.example.test", deviceChanges: false, backgroundJobs: true },
       dnsNames: ["console.example.test", "access.example.test", "customers.example.test"], version: "0.4.19",
@@ -43,6 +43,7 @@ function fakeConsole() {
     if (!init?.method || init.method === "GET") {
       fake.reads++
       if (fake.signedOut) return new Response(null, { status: 401 })
+      if (fake.holdRead) await new Promise(done => fake.heldReads.push(done))
       return json(name === "general" ? fake.general : fake.mail)
     }
     const body = JSON.parse(init.body)
@@ -633,6 +634,166 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
       await wait("!" + field(number))
       assert.ok(!await evaluate(question))
     }]),
+    ...["sign-out", "page hide", "leaving", "an ended sign-in"].map(way => ["no password is sent after " + way + " while the settings are read", async () => {
+      await withPassword()
+      await type(smtp, "draft.example.test")
+      await evaluate(`window.fake.holdRead = true; ${saveButton}.click()`)
+      await wait("window.fake.heldReads.length")
+      if (way === "sign-out") await evaluate('document.querySelector(".portal-signout-button").click()')
+      if (way === "page hide") await evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))')
+      if (way === "leaving") {
+        await command("General")
+        await wait('location.pathname.endsWith("/general") && document.querySelector("h1")?.textContent === "General"')
+      }
+      if (way === "an ended sign-in") {
+        await evaluate('window.dispatchEvent(new Event("styrimp:sign-in-ended"))')
+        await endSession()
+      }
+      await evaluate("window.fake.holdRead = false; window.fake.heldReads.forEach(done => done())")
+      await delay(300)
+      assert.equal((await posts()).length, 0)
+      if (way === "sign-out" || way === "page hide") assert.equal(await value(smtp), "smtp.example.test", "the discarded host stays away")
+      if (way === "an ended sign-in") {
+        assert.deepEqual([await value(smtp), await value(password)], ["draft.example.test", secret])
+        await wait(saveButton + " && !" + saveButton + ".disabled")
+        assert.equal(await free(), false)
+      }
+    }]),
+    ["the password is taken when it is sent", async () => {
+      await withPassword()
+      await evaluate(`window.fake.holdRead = true; ${saveButton}.click()`)
+      await wait("window.fake.heldReads.length")
+      await evaluate(`${field(password)}.value = "synthetic-later"; window.fake.holdRead = false; window.fake.heldReads.forEach(done => done())`)
+      await wait("window.fake.posts.length === 1")
+      assert.equal((await posts())[0].password, "synthetic-later")
+    }],
+    ["a mail save that was left sends no branding and changes nothing", async () => {
+      await live("notifications")
+      const from = 'input[placeholder="notifications@example.test"]'
+      await type(from, "relay@example.test")
+      await type(footer, "Typed footer")
+      await evaluate('window.fake.answer = "held"')
+      await click("Save settings")
+      await wait("window.fake.posts.length === 1")
+      await evaluate('document.querySelector(".portal-signout-button").click()')
+      await evaluate('window.fake.answer = "ok"; window.fake.release()')
+      await delay(300)
+      assert.equal((await posts()).length, 1)
+      // A later read may show what the first request saved. The branding was never sent.
+      assert.equal(await value(footer), "")
+      assert.ok(!await evaluate('document.body.innerText.includes("Notification settings saved.")'))
+    }],
+    ["a logo read after the form was cleared is not applied", async () => {
+      await live("notifications")
+      await evaluate(`(() => {
+        const decode = HTMLImageElement.prototype.decode
+        HTMLImageElement.prototype.decode = async function () {
+          await new Promise(done => { window.releaseLogo = done })
+          await decode.call(this)
+          window.decoded = true
+        }
+        const canvas = document.createElement("canvas")
+        canvas.width = canvas.height = 2
+        const bytes = Uint8Array.from(atob(canvas.toDataURL("image/png").split(",")[1]), c => c.charCodeAt(0))
+        const files = new DataTransfer()
+        files.items.add(new File([bytes], "logo.png", { type: "image/png" }))
+        const input = document.querySelector('input[aria-label="Logo file"]')
+        input.files = files.files
+        input.dispatchEvent(new Event("change", { bubbles: true }))
+      })()`)
+      await wait("window.releaseLogo")
+      await evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))')
+      await evaluate("window.releaseLogo()")
+      await wait("window.decoded")
+      await delay(200)
+      assert.ok(await free())
+      assert.ok(!await evaluate('document.body.innerText.includes("Remove logo")'))
+      await wait('!document.querySelector("fieldset").disabled')
+    }],
+    ["a token save that was left changes nothing", async () => {
+      await live("accounting")
+      await type(address, "https://typed.invalid")
+      await type(token, secret)
+      await evaluate('window.fake.answer = "held"')
+      await click("Save settings")
+      await wait("window.fake.posts.length === 1")
+      await evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))')
+      await evaluate('window.fake.answer = "ok"; window.fake.release()')
+      await delay(300)
+      assert.ok(!await evaluate('document.body.innerText.includes("Accounting settings saved.")'))
+      assert.equal(await value(address), "https://bridge.invalid")
+      assert.ok(await free())
+    }],
+    ["a customer number save that was left changes nothing", async () => {
+      await live("accounting")
+      await wait(row)
+      await evaluate(row + ".click()")
+      await type(number, "0086")
+      await evaluate('window.fake.answer = "held"')
+      await click("Link number")
+      await wait("window.fake.posts.length === 1")
+      await evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))')
+      await evaluate('window.fake.answer = "ok"; window.fake.release()')
+      await delay(300)
+      assert.ok(!await evaluate('document.body.innerText.includes("Customer number linked.")'))
+      assert.ok(!await evaluate('[...document.querySelectorAll("tbody tr")].some(item => item.innerText.includes("0086"))'))
+      await click("Close", 'document.querySelector("dialog[open] footer")')
+    }],
+    ["a general save that was left changes nothing", async () => {
+      await live("general")
+      await type(host, "proxy.example.test")
+      await evaluate('window.fake.answer = "held"')
+      await saveGeneral()
+      await wait("window.fake.posts.length === 1")
+      await evaluate('document.querySelector(".portal-signout-button").click()')
+      await evaluate('window.fake.answer = "refused"; window.fake.release()')
+      await delay(300)
+      assert.ok(!await evaluate('document.body.innerText.includes("The change was refused.")'))
+      assert.equal(await value(host), "access.example.test")
+    }],
+    ["a host written differently is no edit and follows the next read", async () => {
+      await live("general")
+      await type(host, " ACCESS.Example.Test ")
+      assert.ok(await free())
+      await nextRead()
+      assert.equal(await value(host), " ACCESS.Example.Test ", "an unchanged saved value leaves the field alone")
+      await evaluate('window.fake.general = { ...window.fake.general, values: { ...window.fake.general.values, externalHostname: "newer.example.test" } }')
+      await wait(field(host) + '.value === "newer.example.test"')
+      assert.ok(await free())
+    }],
+    ["a retry keeps a newer host over one written differently", async () => {
+      await live("general")
+      await type(host, " ACCESS.Example.Test ")
+      await evaluate(field(toggle) + ".click()")
+      await saveGeneral()
+      await wait("window.fake.posts.length === 1")
+      await evaluate('window.fake.general.values = { ...window.fake.general.values, externalHostname: "newer.example.test" }')
+      await finish("changed")
+      await wait('document.body.innerText.includes("Settings changed before")')
+      assert.equal(await value(host), "newer.example.test")
+      await saveGeneral()
+      await wait("window.fake.posts.length === 2")
+      const [, retry] = await posts()
+      assert.deepEqual([retry.values.externalHostname, retry.values.backgroundJobs], ["newer.example.test", false])
+    }],
+    ["Back adds no second question over the customer number", async () => {
+      await open("Accounting")
+      await wait(row)
+      await evaluate(row + ".click()")
+      await type(number, "0087")
+      await click("Close", 'document.querySelector("dialog[open] footer")')
+      await ask()
+      const here = await evaluate("location.href")
+      await evaluate("history.back()")
+      await delay(300)
+      assert.equal(await evaluate('document.querySelectorAll("dialog[role=alertdialog][open]").length'), 1)
+      assert.equal(await evaluate("location.href"), here)
+      await keep()
+      assert.equal(await value(number), "0087")
+      await click("Close", 'document.querySelector("dialog[open] footer")')
+      await discard()
+      await wait("!" + field(number))
+    }],
   ]
   for (const [name, run] of cases) {
     try {
