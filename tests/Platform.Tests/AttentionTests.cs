@@ -227,7 +227,8 @@ public sealed class AttentionInventoryTests(DatabaseFactory host) : IClassFixtur
             return data.GetProperty("customers").EnumerateArray().ToDictionary(c => c.GetProperty("id").GetGuid(), c => c.GetProperty("licenses"));
         }
         await Read();
-        await Read();
+        // Other tests of this class may have added customers before.
+        var before = (await Read()).Count;
         var baseline = reads.Count;
         var cases = new[] { "current", "stale", "failed", "unchecked", "future", "off", "suspended", "ended", "disabled" };
         var customers = Enumerable.Range(0, 180).Select(index =>
@@ -267,7 +268,7 @@ public sealed class AttentionInventoryTests(DatabaseFactory host) : IClassFixtur
         });
         var rows = await Read();
         Assert.InRange(reads.Count, 1, baseline + 1);
-        Assert.Equal(181, rows.Count);
+        Assert.Equal(before + customers.Length, rows.Count);
         for (var index = 0; index < customers.Length; index++)
         {
             var row = rows[customers[index].Id];
