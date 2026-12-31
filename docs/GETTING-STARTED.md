@@ -175,7 +175,11 @@ On the customer page, open **Sync with Partner Center** and choose **Sync now** 
 
 On **Overview** and in the bell, **All customers** groups alerts by customer. The most urgent visible problem comes first. Choose **Silence alert** to hide a condition for yourself for one day, seven days or until it changes. Open **Silenced** and choose **Show again** to restore it.
 
-License alerts show the inventory date in Vienna time. If the last sync failed, is more than six hours old, has no usable date or automatic sync is off, one **Open license sync** link replaces the subscription and return window alerts. Choose **Sync now**, then reload Overview. A complete sync clears conditions that no longer apply. Suspended customers and customers without Licenses get no sync prompt.
+License alerts show the inventory date in Vienna time. After six hours or a failed sync, the last recorded deadlines, term ends and suspensions stay visible with the date of the last complete sync. If the date is missing or in the future, the inventory is marked as not checked. A return deadline disappears when it passes or the inventory is more than 48 hours old.
+
+Choose **Open license sync**, then **Sync now** and reload Overview. A complete sync clears conditions that no longer apply. Silencing the sync warning leaves the other alerts visible. If a page has been open for a while, choose **Reload page** to check for newer data.
+
+A manual sync counts even with Auto-sync off. Partners can still see saved alerts when a customer cannot use Licenses. If the customer uses only Azure, Overview prompts for the first subscription sync.
 
 Open renewal requests still need a decision in **Orders**. Their dates come from the request. A completed request can still show a difference from an earlier check while STYRIMP checks the new inventory.
 

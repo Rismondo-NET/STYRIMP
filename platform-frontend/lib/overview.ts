@@ -158,8 +158,9 @@ export function buildOverview(input: OverviewInput): Overview {
   const syncOff = sync?.licensesSyncEnabled === false
   const dated = syncedAt && Date.parse(syncedAt) <= (input.readAt ? Date.parse(input.readAt) : Date.now())
   const neverSynced = Boolean(all && !all.length && !dated)
-  // Figures are only in order when the last sync worked and the next one will run.
-  const current = Boolean(syncedAt) && !syncOff && !sync?.syncPaused && !staleSync(sync, input.readAt) && status(sync?.licensesLastSyncStatus) === "success"
+  // A recent manual success is current even if the next automatic read is off.
+  const current = !staleSync(sync, input.readAt) && status(sync?.licensesLastSyncStatus) === "success"
+  const inOrder = current && !syncOff && !sync?.syncPaused
 
   // The API answers no requests for an inactive customer.
   const requestsEnabled = !inactive && (licensesEnabled || Boolean(azureEnabled))
@@ -194,13 +195,15 @@ export function buildOverview(input: OverviewInput): Overview {
   const unavailable = { headline: "Unavailable", proof: "Could not be loaded", state: "error" as const }
   const licensesOff = input.moduleError ? unavailable : off("Licenses", "licenses")
   const unsynced = { headline: "Not synced yet", proof: partner ? "Open Licenses to run the first sync" : "Your partner has not synced licenses yet", state: "neutral" as const, href: links.subscriptions }
-  const inventoryDate = dated && syncedAt ? `${current ? "synced" : "saved"} ${overviewDate(syncedAt)} Vienna time` : "inventory not checked"
+  const inventoryDate = !dated || !syncedAt ? "Inventory not checked."
+    : current ? `Synced ${overviewDate(syncedAt)} Vienna time.` : `Based on data from ${overviewDate(syncedAt)} Vienna time, not confirmed since.`
+  const schedule = sync?.syncPaused ? " Automatic sync is paused." : syncOff ? " Auto-sync is off." : ""
   const topics: Overview["standing"] = [
     { topic: "Licenses", ...(!licensesEnabled || (neverSynced && !input.licensesEnabled) ? licensesOff : !all ? { ...unavailable, href: links.subscriptions } : neverSynced ? unsynced : {
       headline: seated.length && !counted.length ? "Seats unavailable" : `${unknownSeats ? "At least " : ""}${count(seats, "seat")}`, href: links.subscriptions,
-      proof: [`in ${count(seated.length, "active subscription")}`, suspendedSeated ? `${suspendedSeated} suspended` : "", unknownSeats ? `${unknownSeats} without a seat count` : "",
-        partnerAdmin ? inventoryDate : ""].filter(Boolean).join(", "),
-      state: suspendedSeated && current ? "attention" as const : seated.length && !unknownSeats && current ? "ok" as const : "neutral" as const,
+      proof: [`in ${count(seated.length, "active subscription")}`, suspendedSeated ? `${suspendedSeated} suspended` : "", unknownSeats ? `${unknownSeats} without a seat count` : ""].filter(Boolean).join(", ")
+        + (partnerAdmin ? `. ${inventoryDate}${schedule}` : ""),
+      state: suspendedSeated && current ? "attention" as const : seated.length && !unknownSeats && inOrder ? "ok" as const : "neutral" as const,
     }) },
     // Subscriptions below the plan are not read yet, so their number is unknown and never shown as zero.
     { topic: "Azure", ...(!azureEnabled || (neverSynced && !input.azureEnabled) ? input.moduleError ? unavailable : off("Azure", "azure") : !licensesEnabled ? {
@@ -208,7 +211,7 @@ export function buildOverview(input: OverviewInput): Overview {
     } : !all ? { ...unavailable, href: links.subscriptions } : neverSynced ? unsynced : {
       headline: plan ? "Azure Plan active" : planSuspended ? "Azure Plan suspended" : "No Azure Plan", href: links.azure,
       proof: plan || planSuspended ? "View subscriptions" : "None in the last sync",
-      state: planSuspended ? "attention" as const : plan && current ? "ok" as const : "neutral" as const,
+      state: planSuspended ? "attention" as const : plan && inOrder ? "ok" as const : "neutral" as const,
     }) },
     { topic: "Autopilot", ...(!autopilotEnabled ? off("Autopilot", "autopilot") : !devices ? { ...unavailable, href: links.devices } : {
       headline: partialDevices ? `${count(devices.items.length, "device")} loaded` : count(devices.totalCount, "registered device"), href: links.devices,
@@ -234,7 +237,7 @@ export function buildOverview(input: OverviewInput): Overview {
     active.filter(item => matchesRenewal(item, filter, now)).map(termKey)
   const attention = buildAttention({
     status: partner && !views.licenses ? undefined : input.customerStatus, moduleError: input.moduleError,
-    licenses: !licensesEnabled ? null : partnerAdmin && input.alertLicenses !== undefined ? input.alertLicenses : {
+    licenses: !licensesEnabled ? null : partnerAdmin && input.alertLicenses ? input.alertLicenses : {
       ...sync, hasSubscriptions: Boolean(all?.length),
       suspended: all && !input.subscriptions.error ? suspended.length : null,
       endingKeys: dueKeys("ending"), renewingKeys: dueKeys("renewing"), returnWindows: input.returnWindows,

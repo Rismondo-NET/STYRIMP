@@ -48,8 +48,7 @@ public static class ReturnWindows
     public static bool ClosesSoon(DateTimeOffset? until, DateTimeOffset now) => IsOpen(until, now) && until!.Value <= now + Horizon;
 
     /// <summary>
-    /// What Overview says about one customer, or null when there is nothing to say. The customer has to be active, have the
-    /// Licenses module and automatic license sync on, because only then does the sync keep the dates current.
+    /// Only active customers have actionable deadlines. A manual sync supplies the same evidence as an automatic one.
     /// </summary>
     public static ReturnWindowSummary? Summarize(bool eligible, StoredReturnWindows? stored, DateTimeOffset now)
     {
@@ -85,7 +84,7 @@ public static class ReturnWindows
                     THEN jsonb_build_object('cancellationAllowedUntilDate', s.raw_payload->'cancellationAllowedUntilDate')::text END AS "Payload"
             FROM license_subscriptions s JOIN customers c ON c.id = s.customer_id
             WHERE (NOT {customerId.HasValue} OR s.customer_id = {customerId ?? Guid.Empty})
-                AND c.status = 'active' AND c.licenses_sync_enabled AND 'licenses' = ANY(c.allowed_modules)
+                AND c.status = 'active'
                 AND c.licenses_last_sync_success_at IS NOT NULL AND s.last_seen_at = c.licenses_last_sync_success_at
                 AND lower(btrim(s.status, E' \t\n\r')) = 'active'
                 AND left(s.raw_payload->>'cancellationAllowedUntilDate', 10) BETWEEN {first} AND {last}

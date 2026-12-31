@@ -254,16 +254,24 @@ export function partnerSummary(source: CustomerListItem[] | CustomerFigures, dat
     const rows = new Map(data.customers.map(c => [c.id, c]))
     if (rows.size !== customers.length || data.customers.length !== customers.length ||
         customers.some(c => rows.get(c.id)?.status !== c.status)) throw new Error("Customer list changed")
-    const snapshot = storedAttention({ ...data, accessPaused: false }, scope)
+    // This page combines first reads of Devices and Licenses into one prompt below.
+    const snapshot = storedAttention({ ...data, accessPaused: false }, scope, true)
     const orders = active.reduce((sum, c) => {
       const licenses = rows.get(c.id)?.licenses
       if (licenses?.waiting == null || licenses.toOrder == null || !Number.isInteger(licenses.waiting) || !Number.isInteger(licenses.toOrder)) throw new Error("Missing order counts")
       return sum + licenses.waiting + licenses.toOrder
     }, 0)
+    const syncAlerts = new Set(snapshot.items.flatMap(item => item.live?.kind === "sync" ? [item.live.facts.scope?.idPrefix] : []))
     const missing = active.flatMap(c => {
       const row = rows.get(c.id)!
-      return c.allowedModules.includes("autopilot") && !row.devices?.syncedAt && !failed.has(c.id) ? [{ id: c.id + ":unsynced", state: "attention" as const, customer: c.name, transient: true as const,
-        text: "No saved sync for Devices.", href: buildLinks({ ...scope, customerId: c.id }).customer + "#sync", action: "Review sync" }] : []
+      // The overview groups include Azure-only customers, whose scheduled license sync is paused.
+      const areas = [
+        c.allowedModules.includes("autopilot") && !row.devices?.syncedAt && !failed.has(c.id) && "Devices",
+        (c.allowedModules.includes("licenses") || c.allowedModules.includes("azure")) && !row.licenses?.licensesLastSyncSuccessAt
+          && !syncAlerts.has(c.id + ":") && "Licenses",
+      ].filter(Boolean)
+      return areas.length ? [{ id: c.id + ":unsynced", state: "attention" as const, customer: c.name, transient: true as const,
+        text: "No saved sync for " + areas.join(" and ") + ".", href: buildLinks({ ...scope, customerId: c.id }).customer + "#sync", action: "Review sync" }] : []
     })
     return { ...figures, orders, snapshot: { ...snapshot, items: [...paused, ...prioritize([...issues, ...snapshot.items, ...missing], data.readAt)] } }
   } catch {

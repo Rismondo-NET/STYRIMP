@@ -40,11 +40,9 @@ public static class AttentionRoutes
 
     private static IResult JsonMessage(int status, string message) => Results.Json(new { message }, statusCode: status);
 
-    internal static string InventoryState(bool paused, bool automatic, string? status, DateTimeOffset? success, DateTimeOffset readAt)
+    internal static string InventoryState(string? status, DateTimeOffset? success, DateTimeOffset readAt)
     {
-        if (paused) return "paused";
-        if (status?.Trim().ToLowerInvariant() is "failed" or "error") return "failed";
-        if (!automatic) return "off";
+        if (status?.Trim().ToLowerInvariant() is "failed" or "error" or "throttled") return "failed";
         if (success == null || success > readAt) return "unchecked";
         return success < readAt.AddHours(-6) ? "stale" : "current";
     }
@@ -114,8 +112,9 @@ public static class AttentionRoutes
                         HasSubscriptions = subscriptions.Any(s => s.CustomerId == c.Id),
                         // A single collection avoids multiplying rows across the three conditions.
                         Subscriptions = subscriptions.Where(s => s.CustomerId == c.Id && seesLicenses &&
-                            // Undated legacy inventories remain available as stored facts only.
-                            (c.LicensesLastSyncSuccessAt == null || s.LastSeenAt == c.LicensesLastSyncSuccessAt) &&
+                            // An absent or future sync time cannot disprove a recorded suspension or term end.
+                            (c.LicensesLastSyncSuccessAt == null || c.LicensesLastSyncSuccessAt > readAt ||
+                                s.LastSeenAt == c.LicensesLastSyncSuccessAt) &&
                             s.Status != null &&
                             (s.Status.Trim().ToLower() == "suspended" ||
                              (c.Status == "active" && !s.IsAzurePlan && s.AutoRenewEnabled != null && s.Status.Trim().ToLower() == "active" &&
@@ -159,10 +158,6 @@ public static class AttentionRoutes
             var customers = rows.Select(row =>
             {
                 var licenses = row.Licenses;
-                var state = licenses == null ? null : InventoryState(licenses.SyncPaused, licenses.LicensesSyncEnabled,
-                    licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, readAt);
-                var window = windows == null ? null : ReturnWindows.Summarize(licenses is { SyncPaused: false, LicensesSyncEnabled: true },
-                    windows.GetValueOrDefault(row.Id), readAt);
                 var checks = differences?[row.Id].ToArray();
                 var suspendedIds = licenses?.Subscriptions.Where(s => s.Suspended).Select(s => s.Id).ToArray();
                 // The end day is part of the key, so an alert silenced this year returns for the next term.
@@ -177,7 +172,7 @@ public static class AttentionRoutes
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,
                         licenses.HasSubscriptions, licenses.NewestWaitingAt, licenses.NewestApprovedAt,
-                        InventoryState = state,
+                        InventoryState = InventoryState(licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, readAt),
                         DifferingRequestIds = checks?.Select(check => check.Id),
                         OldestDifferenceAt = checks is { Length: > 0 } && checks.All(check => check.CheckedAt != null)
                             ? checks.Min(check => check.CheckedAt) : null,
@@ -189,7 +184,8 @@ public static class AttentionRoutes
                             NewestAt = renewals[row.Id].Max(r => (DateTimeOffset?)r.UpdatedAt),
                             NextDate = renewals[row.Id].Where(r => !r.Review && r.Date > today).Min(r => (DateOnly?)r.Date)
                         },
-                        ReturnWindows = window == null || state == "current" ? window : window with { SyncNeeded = true, Closing = [] },
+                        ReturnWindows = windows == null ? null : ReturnWindows.Summarize(row.Status == "active",
+                            windows.GetValueOrDefault(row.Id), readAt),
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,
                         Suspended = suspendedIds!.Length, suspendedIds,
                         EndingKeys = due!.Where(s => !s.AutoRenew).Select(s => s.Key),

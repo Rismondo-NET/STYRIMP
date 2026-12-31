@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
+using Platform.Core.Modules.Customers;
 
 namespace Platform.Tests;
 
@@ -96,7 +97,9 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         Assert.DoesNotContain("until", stale.GetRawText());
 
         // Rows that the customer's last sync did not store are older data, whatever the sync time says.
-        foreach (var silent in new[] { never, off, noModule, suspended, nothing, behind })
+        foreach (var manual in new[] { off, noModule })
+            Assert.Single(License(attention, manual).GetProperty("returnWindows").GetProperty("closing").EnumerateArray());
+        foreach (var silent in new[] { never, suspended, nothing, behind })
             Assert.Equal(JsonValueKind.Null, License(attention, silent).GetProperty("returnWindows").ValueKind);
 
         // Neither the private payload nor a seat number reaches the answer.
@@ -119,6 +122,33 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         Assert.Equal(JsonValueKind.Null, License(own, customer.Customer.Id).GetProperty("returnWindows").ValueKind);
         Assert.DoesNotContain("closing", own.GetRawText());
         Assert.Empty(host.PartnerCenter.Calls);
+    }
+
+    [Fact]
+    public async Task One_throttled_read_preserves_the_last_complete_deadline()
+    {
+        await using var isolated = new DatabaseFactory();
+        await isolated.InitializeAsync();
+        var owner = await isolated.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = Start);
+        var id = owner.Customer.Id;
+        await isolated.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.Add(Row(id, "deadline", In(TimeSpan.FromHours(2))));
+            return db.SaveChangesAsync(Token);
+        });
+        using var admin = await isolated.AddPartnerAsync();
+        async Task<JsonElement> Read() => License(await admin.GetFromJsonAsync<JsonElement>(
+            $"/api/v1/customers/{id}/attention", Token), id);
+        var before = (await Read()).GetProperty("returnWindows");
+        Assert.Single(before.GetProperty("closing").EnumerateArray());
+        isolated.PartnerCenter.OnSubscriptions[owner.Customer.PartnerCenterId] =
+            () => throw new PartnerCenterApiException("Busy", null, HttpStatusCode.TooManyRequests, "45");
+        using var response = await admin.PostAsync($"/api/v1/admin/customers/{id}/licenses/sync/run", null, Token);
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(45), response.Headers.RetryAfter?.Delta);
+        var after = await Read();
+        Assert.Equal("failed", after.GetProperty("inventoryState").GetString());
+        Assert.Equal(before.GetRawText(), after.GetProperty("returnWindows").GetRawText());
     }
 
     [Fact]

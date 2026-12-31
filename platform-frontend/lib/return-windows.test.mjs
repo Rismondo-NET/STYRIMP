@@ -62,12 +62,12 @@ test("windows that cannot be checked join the sync alert of the customer, which 
   assert.notEqual(withWindows.id, without.id)
 })
 
-test("nothing is said without a window, for paused or inactive customers, or to anyone but a partner administrator", () => {
+test("only partner administrators see stored deadlines for active customers, even when automatic reads stop", () => {
   const one = open(win("s", "2027-01-03T09:00:00Z"))
   assert.deepEqual(windows(read([customer("a", null)])), [])
   assert.deepEqual(windows(read([customer("a", { syncNeeded: false, count: 0, closing: [] })])), [])
-  assert.deepEqual(windows(read([customer("a", one, { syncPaused: true })])), [])
-  assert.deepEqual(windows(read([customer("a", one, { licensesSyncEnabled: false })])), [])
+  assert.equal(windows(read([customer("a", one, { syncPaused: true })])).length, 1)
+  assert.equal(windows(read([customer("a", one, { licensesSyncEnabled: false })])).length, 1)
   assert.deepEqual(windows(read([{ ...customer("a", one), status: "suspended" }])), [])
   for (const scope of [{ variant: "admin", roles: ["Partner.DeviceOperator"] }, { variant: "customer", roles: ["Customer.Admin"], customerId: "a" }])
     assert.deepEqual(windows(read([customer("a", one)], scope)), [])
@@ -106,7 +106,6 @@ test("Overview of one customer lists the same windows, and its bell gets them", 
 })
 
 test("alerts are built again from the snapshot as time passes, with the same function as on load", () => {
-  const stale = { syncNeeded: true, count: 3, closing: [], syncedAt: "2026-12-30T10:00:00Z" }
   const customers = [customer("a", open(win("a", hours(2), "A"), win("b", hours(30), "B"), win("c", hours(48), "C"))),
     customer("b", open(win("d", hours(3), "D"))), customer("c", null, { waiting: 1 }),
     customer("d", open(win("e", hours(1))), { licensesLastSyncStatus: "failed" })]
@@ -114,7 +113,7 @@ test("alerts are built again from the snapshot as time passes, with the same fun
   const items = partnerSummary(rows, { readAt, customers }, admin).snapshot.items
   const at = ms => Date.parse(readAt) + ms
   const ids = list => list.map(item => item.id.split(":").slice(0, 2).join(":"))
-  assert.deepEqual(ids(items).slice(0, 3), ["d:sync", "a:window", "b:window"], "errors first, then the windows by deadline")
+  assert.deepEqual(ids(items).slice(0, 4), ["d:sync", "d:window", "a:window", "b:window"], "errors first, then the windows by deadline")
   // Nothing has passed: the same alerts.
   assert.deepEqual(liveAttention(items, at(0)).map(item => item.id), items.map(item => item.id))
   // Exactly at a deadline the window is closed, and the other windows of the customer stay in one alert.
@@ -127,21 +126,24 @@ test("alerts are built again from the snapshot as time passes, with the same fun
   assert.deepEqual(afterFirst.filter(item => item.live?.kind === "window").map(item => item.customer), ["Customer b", "Customer a"])
   assert.deepEqual(liveAttention(items, at(3 * 3_600_000)).filter(item => item.live?.kind === "window").map(item => item.customer), ["Customer a"])
   assert.equal(liveAttention(items, at(48 * 3_600_000)).some(item => item.live?.kind === "window"), false)
-  // After six hours the windows join the one alert about the sync, which keeps its severity.
+  // The last read was current. A clock tick says nothing about a subsequent sync.
   const limit = Date.parse(synced) + 6 * 3_600_000
-  assert.deepEqual(liveAttention(items, limit).filter(item => item.live?.kind === "window").map(item => item.customer), ["Customer a"], "still current at the limit, the other customer's window has closed")
   const old = liveAttention(items, limit + 1)
-  assert.equal(old.filter(item => item.live?.kind === "window").length, 0)
-  assert.equal(old.filter(item => item.id.startsWith("a:sync:")).length, 1, "one alert about the sync")
-  assert.equal(old.find(item => item.id.startsWith("d:sync:")).state, "error")
-  assert.equal(old.find(item => item.id.startsWith("a:sync:")).state, "attention")
-  assert.match(old.find(item => item.id.startsWith("a:sync:")).text, /Sync needed to check up to 2 return windows\.$/)
-  assert.doesNotMatch(old.find(item => item.id.startsWith("b:sync:old")).text, /return window/, "all its windows have closed, so there is nothing to check")
-  assert.doesNotMatch(old.map(item => item.text).join(" "), /open until|close within/)
-  // A reload at that time gives the same alerts and the same ids.
-  const reloaded = storedAttention({ readAt: new Date(limit + 1).toISOString(), customers: [customer("a", { ...stale, count: 2, syncedAt: synced })] }, admin).items
-  assert.deepEqual(old.filter(item => item.customer === "Customer a").map(item => [item.id, item.state, item.action, item.href]).sort(),
-    reloaded.map(item => [item.id, item.state, item.action, item.href]).sort())
+  assert.equal(windows(old)[0].id, first.id)
+  assert.match(windows(old)[0].inventoryNote, /not confirmed since/)
+  assert.equal(old.filter(item => item.action === "Reload page").length, 1)
+  assert.deepEqual(syncAlerts(old).map(item => item.customer), ["Customer d"])
+  const cutoff = Date.parse(synced) + 48 * 3_600_000
+  assert.equal(windows(liveAttention(items, cutoff)).length, 1)
+  assert.equal(windows(liveAttention(items, cutoff + 1)).length, 0)
+  assert.equal(windows(liveAttention(items, at(48 * 3_600_000))).length, 0)
+  // A new server read can confirm the stale sync and carries the same window identity.
+  const reloaded = storedAttention({ readAt: new Date(limit + 1).toISOString(),
+    customers: [customer("a", open(win("b", hours(30), "B"), win("c", hours(48), "C")))] }, admin).items
+  assert.equal(windows(reloaded)[0].id, first.id)
+  assert.equal(syncAlerts(reloaded).length, 1)
+  assert.doesNotMatch(syncAlerts(reloaded)[0].text, /return window/)
+  assert.equal(reloaded.some(item => item.action === "Reload page"), false)
   // The other alerts are not touched.
   assert.equal(old.find(item => item.id.startsWith("c:requests")).text, items.find(item => item.id.startsWith("c:requests")).text)
 })
@@ -170,10 +172,10 @@ test("a single customer's alerts are rebuilt the same way", () => {
   assert.equal(later.find(item => item.id.startsWith("window:")).id, `window:1:b@${hours(5)}`)
 })
 
-test("the instants at which alerts change by themselves are the deadlines and the end of 6 hours after the sync", () => {
+test("the instants at which alerts change by themselves are the deadlines and the ends of 6 and 48 hours after the sync", () => {
   const items = windows(read([customer("a", open(win("a", hours(2)), win("b", hours(30))))]))
   assert.deepEqual(windowChanges([...items, { id: "x", state: "attention", text: "t", href: "/", action: "a" }]).sort((a, b) => a - b),
-    [Date.parse(hours(2)), Date.parse(hours(30)), Date.parse(synced) + 6 * 3_600_000 + 1].sort((a, b) => a - b))
+    [Date.parse(hours(2)), Date.parse(hours(30)), Date.parse(synced) + 6 * 3_600_000 + 1, Date.parse(synced) + 48 * 3_600_000 + 1].sort((a, b) => a - b))
   assert.deepEqual(windowChanges([{ id: "x", state: "attention", text: "t", href: "/", action: "a" }]), [])
 })
 

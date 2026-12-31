@@ -3,8 +3,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.API.Routes;
 using Platform.Core.Entities;
@@ -145,12 +145,13 @@ public sealed class AttentionInventoryTests(DatabaseFactory host) : IClassFixtur
     {
         foreach (var now in new[] { DateTimeOffset.Parse("2027-03-28T03:00:00Z"), DateTimeOffset.Parse("2027-10-31T03:00:00Z") })
         {
-            string State(DateTimeOffset? at) => AttentionRoutes.InventoryState(false, true, "success", at, now);
+            string State(DateTimeOffset? at) => AttentionRoutes.InventoryState("success", at, now);
             Assert.Equal("current", State(now));
             Assert.Equal("current", State(now.AddHours(-6)));
             Assert.Equal("stale", State(now.AddHours(-6).AddTicks(-1)));
             Assert.Equal("unchecked", State(now.AddTicks(1)));
             Assert.Equal("unchecked", State(null));
+            Assert.Equal("failed", AttentionRoutes.InventoryState("throttled", now, now));
         }
     }
 
@@ -208,7 +209,9 @@ public sealed class AttentionInventoryTests(DatabaseFactory host) : IClassFixtur
                     db.LicenseSubscriptions.Add(new LicenseSubscription
                     {
                         Id = Guid.NewGuid(), CustomerId = customer.Id, PartnerCenterSubscriptionId = status, Status = status,
-                        LastSeenAt = customer.LicensesLastSyncSuccessAt ?? now, AutoRenewEnabled = false,
+                        // Simulate a bad success time recorded after the saved suspension.
+                        LastSeenAt = status == "suspended" && customer.LicensesLastSyncSuccessAt > now ? now : customer.LicensesLastSyncSuccessAt ?? now,
+                        AutoRenewEnabled = false,
                         RawPayload = JsonSerializer.Serialize(new { commitmentEndDateTime = now.AddDays(1),
                             cancellationAllowedUntilDate = now.AddHours(4), currency = status == "active" ? "EUR" : "GBP", privateData = "withheld" })
                     });
@@ -226,14 +229,23 @@ public sealed class AttentionInventoryTests(DatabaseFactory host) : IClassFixtur
         for (var index = 0; index < customers.Length; index++)
         {
             var row = rows[customers[index].Id];
-            var expected = cases[index % cases.Length] switch
+            var kind = cases[index % cases.Length];
+            var expected = kind switch
             {
-                "future" => "unchecked", "suspended" or "ended" or "disabled" => "paused", var state => state
+                "future" or "unchecked" => "unchecked", "stale" or "failed" => kind, _ => "current"
             };
             Assert.Equal(expected, row.GetProperty("inventoryState").GetString());
+            Assert.Equal(kind is "suspended" or "ended" or "disabled", row.GetProperty("syncPaused").GetBoolean());
+            Assert.Single(row.GetProperty("suspendedIds").EnumerateArray());
             var window = row.GetProperty("returnWindows");
-            if (expected == "current") Assert.Single(window.GetProperty("closing").EnumerateArray());
-            else if (expected is "stale" or "failed" || cases[index % cases.Length] == "future")
+            if (kind is "current" or "off" or "stale" or "failed" or "disabled")
+            {
+                Assert.False(window.GetProperty("syncNeeded").GetBoolean());
+                var closing = Assert.Single(window.GetProperty("closing").EnumerateArray());
+                Assert.Equal(now.AddHours(4).ToUnixTimeMilliseconds(), closing.GetProperty("until").GetDateTimeOffset().ToUnixTimeMilliseconds());
+                Assert.Single(row.GetProperty("endingKeys").EnumerateArray());
+            }
+            else if (kind == "future")
             {
                 Assert.True(window.GetProperty("syncNeeded").GetBoolean());
                 Assert.Empty(window.GetProperty("closing").EnumerateArray());
