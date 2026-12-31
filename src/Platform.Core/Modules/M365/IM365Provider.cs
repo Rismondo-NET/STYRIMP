@@ -59,6 +59,12 @@ public sealed record M365UserState(bool? AccountEnabled, string? UsageLocation, 
 public sealed record M365Sku(Guid SkuId, string PartNumber, string? DisplayName, M365SkuStatus Status,
     int? Enabled, int? Warning, int? Suspended, int? Consumed)
 {
+    public M365SkuTarget AppliesTo { get; init; }
+    public IReadOnlyList<string>? SubscriptionIds { get; init; }
+    public int? LockedOut { get; init; }
+    // Only when independently known. A SKU can span subscriptions, including trials.
+    public bool? IsTrial { get; init; }
+
     public string Label => string.IsNullOrWhiteSpace(DisplayName) ? PartNumber : DisplayName;
 }
 
@@ -68,7 +74,7 @@ public sealed record M365LicenseAssignment(Guid SkuId, Guid? AssignedByGroup, st
     public bool Direct => AssignedByGroup is null;
 }
 
-public enum M365FaultKind { Timeout, Throttled, Forbidden, ConsentMissing }
+public enum M365FaultKind { Timeout, Throttled, Forbidden, ConsentMissing, SessionEnded }
 
 public sealed class M365ProviderException(M365FaultKind kind, TimeSpan? retryAfter = null)
     : Exception($"Microsoft 365 read failed: {kind}.")
