@@ -238,9 +238,13 @@ test("the portal keeps suspended products without exposing automatic sync settin
   const off = alerts({ licensesSyncEnabled: false })
   assert.ok(off.some(item => item.id.startsWith("a:suspended:")))
   for (const item of off) assert.doesNotMatch(item.text + item.inventoryNote, /auto.?sync|automatic sync/i)
-  for (const licensesLastSyncStatus of [null, "failed"])
-    assert.deepEqual(alerts({ licensesLastSyncSuccessAt: null, licensesLastSyncStatus, suspended: 0, suspendedIds: [],
-      hasSubscriptions: false, endingKeys: [], renewingKeys: [] }), [])
+  const first = licensesLastSyncStatus => alerts({ licensesLastSyncSuccessAt: null, licensesLastSyncStatus, suspended: 0,
+    suspendedIds: [], hasSubscriptions: false, endingKeys: [], renewingKeys: [] })
+  assert.deepEqual(first(null), [])
+  const [failed, ...rest] = first("failed")
+  assert.equal(rest.length, 0)
+  assert.equal(failed.id, "a:sync:failed:")
+  assert.equal(failed.text, "License inventory not checked. Subscriptions may be missing here.")
 })
 
 test("device operators retain customer status in both the bell and scoped Overview without license details", () => {

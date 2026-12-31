@@ -140,10 +140,11 @@ export function licenseAlerts(facts: LiveLicenses, now: number): AttentionItem[]
   const failed = state === "failed"
   const off = sync.licensesSyncEnabled === false
   const dated = last && Date.parse(last) <= read
-  if (sync.syncPaused || (!partnerAdmin && !last)) return items
+  // A customer cannot act on a sync that never ran. A failed one must not look like an empty inventory.
+  if (sync.syncPaused || (!partnerAdmin && !last && !failed)) return items
   const firstSyncPrompt = !last && scope?.firstSyncHandled
   if (failed || (off ? sync.hasSubscriptions : !firstSyncPrompt && (state !== "current" || returnWindows?.syncNeeded))) {
-    const cause = !partnerAdmin ? " The figures can be out of date."
+    const cause = !partnerAdmin ? dated ? " The figures can be out of date." : " Subscriptions may be missing here."
       : failed ? " The latest attempt failed. Sync licenses to check seats and renewals."
       : off ? " The automatic sync is turned off."
       : !dated ? " Sync licenses to check seats and renewals."
