@@ -301,6 +301,51 @@ against stale edits. A different set under the row lock returns 409 without chan
 partner access, integration reads, device jobs, automatic syncs and subscriptions unchanged.
 People still receive decision emails for commerce requests they submitted. Microsoft 365 change requests send no mail.
 
+## Customer service report
+
+`GET /api/v1/admin/customers/{customerId}/service-report?month=YYYY-MM` requires exact
+`Partner.Admin` and an active customer. Read-only, `Cache-Control: no-store`. One Vienna
+calendar month up to the current month is required (400 for invalid input, 403 for denied
+access or suspension, 404 for an unknown customer, 503 if stored data cannot be read).
+No sync, document storage or mail. The console offers the latest 24 months.
+
+The result contains `customer` (display name), `month`, `asOf` (UTC) and the nullable sections
+below. A section outside the customer’s effective modules is null. Unknown numbers and dates
+are null. All reads use one database snapshot.
+
+- `seats` (licenses) has `beforeAt`, `readAt`, `beforeUnreadable`, `unreadable` and `items`
+  of `name`, `before`, `after`, `change`. As in Compare monthly seats, each row compares a
+  product across the last saved readings of the previous and selected months. Replacing
+  a subscription for the same product does not create an extra change. Missing or unreadable
+  readings leave the corresponding quantity and net change unknown. An unreadable reading
+  sets the matching flag and leaves the other sections available.
+- `licenses` (licenses or costs) has `readAt`, `syncFailed`, `stale`, `showPrices`, `listMonth` and
+  `items` of `name`, `quantity`, `cycle`, `renewal`, `renewalUnknown`, `termEnd`, `noEndDate`,
+  `autoRenew`, `currency`, `sellingPrice`. These are the latest active non-Azure subscriptions.
+  Only future or current term dates with auto-renew on appear in `renewal`. Only `costs`
+  enables current estimated totals per subscription and billing cycle before tax, currency
+  and list month. The store’s `prices` switch alone does not.
+- `requests` lists `createdAt`, `kind`, current `outcome` and nullable `product`, `quantity`,
+  `seatDelta`, `renewalDate` and `completedAt` for saved requests opened that month in enabled
+  areas (`licenses`, `azure`, `change-requests`). The latest decision distinguishes **Could not
+  complete** from **Rejected**. A change marked complete at renewal shows **Scheduled**
+  through the renewal date in Vienna, then **Was scheduled for DD.MM.YYYY**. Neither label
+  confirms that Microsoft applied the change. For immediate changes `completedAt` records
+  completion in STYRIMP. No free-text notes or people are included.
+- `devices` (autopilot) has the latest `readAt`, `count`, `syncFailed`, `stale`, `incomplete` and
+  monthly `changes` of `kind`, `count` and `incomplete`. Each count includes confirmed registrations,
+  moves or removals, including successes within partly failed batches. Unconfirmed or unreadable
+  results set `incomplete` on the affected action and the section. In that case, display a positive
+  count as partial and zero confirmed as **Unknown**. These events cannot establish historical
+  device counts. Both inventories set `stale` for a missing read, a future read or a read older
+  than 48 hours.
+- `azure` (azure-costs) has `readAt`, `dataThrough`, `currency` and estimated `amount` before tax
+  for this customer’s billed usage that month, excluding reservations and savings plans.
+  Without a billed snapshot containing this customer, all four are null. Current provisional
+  exports never supply a billed amount. With a snapshot, `stale` follows the Azure costs page.
+
+The optional **Prepared by** text stays in the browser and is never part of this API.
+
 ## Provider error handling
 
 Every provider failure stores two distinct fields:

@@ -18,6 +18,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Estimated request costs.** The license cart estimates added seats and says when a price is missing. In **Orders**, partner administrators see today's selling price and partner cost in the request details. STYRIMP saves no price with the request.
 - **Azure month-end forecast.** Azure costs show what the current month is likely to reach, for each subscription and in total. The forecast is available from the update on the 10th of the month (UTC). It continues recurring usage, counts one-off charges and credits once and says what it leaves out. Customers see their own price only. See [how it is calculated](docs/AZURE-COSTS.md#month-end-forecast).
 - **Alerts by customer.** Overview and the bell group alerts by customer and show when the license inventory was last confirmed. Return deadlines, term ends and suspensions stay visible after a failed sync. Silencing the sync warning leaves other alerts unchanged. A few warnings silenced before the update can appear once more.
+- **Customer service report.** On a customer's page, partner administrators can preview a monthly report with licenses, seat changes, requests, device work and billed Azure usage, then print it or save it as a PDF. It marks outdated, unfinished and unconfirmed figures and never contains partner costs. STYRIMP does not send it.
 
 ### Changed
 

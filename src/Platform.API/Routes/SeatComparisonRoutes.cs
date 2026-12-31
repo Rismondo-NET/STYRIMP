@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.Customers;
 
@@ -30,21 +31,9 @@ public static partial class LicenseRoutes
         var readings = new SortedDictionary<DateOnly, SeatObservation>();
         foreach (var stored in history)
         {
-            try
-            {
-                if (stored.FormatVersion != 1) throw new JsonException();
-                var rows = JsonSerializer.Deserialize<StoredSeat[]>(stored.Rows) ?? throw new JsonException();
-                var observation = new SeatObservation(customerId, stored.ReadAt, true, rows.Where(r => r?.Departed != true).Select(r =>
-                    r == null ? throw new JsonException() : new SeatSubscription(customerId, r.SubscriptionId,
-                        r.SkuKey, r.Name, r.Quantity, "active", null, false, false)).ToArray());
-                observation.Validate(customerId);
-                if (observation.Month != stored.Month) throw new JsonException();
+            if (ReadSeatObservation(customerId, stored) is { } observation)
                 readings.Add(stored.Month, observation);
-            }
-            catch (Exception ex) when (ex is JsonException or ArgumentException)
-            {
-                logger.LogWarning("A saved seat reading could not be read and was omitted.");
-            }
+            else logger.LogWarning("A saved seat reading could not be read and was omitted.");
         }
         var months = readings.Keys.ToArray();
         if (query.Count == 0)
@@ -74,5 +63,24 @@ public static partial class LicenseRoutes
                 skuKey = admin ? row.SkuKey : null, row.Name, before = Count(row.Before), after = Count(row.After), row.Delta
             })
         });
+    }
+
+    internal static SeatObservation? ReadSeatObservation(Guid customerId, LicenseSeatObservation stored)
+    {
+        try
+        {
+            if (stored.FormatVersion != 1) throw new JsonException();
+            var rows = JsonSerializer.Deserialize<StoredSeat[]>(stored.Rows) ?? throw new JsonException();
+            var observation = new SeatObservation(customerId, stored.ReadAt, true, rows.Where(r => r?.Departed != true).Select(r =>
+                r == null ? throw new JsonException() : new SeatSubscription(customerId, r.SubscriptionId,
+                    r.SkuKey, r.Name, r.Quantity, "active", null, false, false)).ToArray());
+            observation.Validate(customerId);
+            if (observation.Month != stored.Month) throw new JsonException();
+            return observation;
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        {
+            return null;
+        }
     }
 }
