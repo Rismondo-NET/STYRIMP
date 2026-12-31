@@ -5,7 +5,7 @@ import { reportWatch } from "@/lib/azure-sync"
 import { useRouter, useSearchParams } from "next/navigation"
 import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
-import { dailyBars, forecastMethod, forecastReason, reportSubscriptions, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
+import { dailyBars, forecastCoverage, forecastMethod, forecastReason, reportSubscriptions, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
 import { billing, date, money, month, percent } from "@/lib/billing"
 import { BillingTabs, type PortalBilling } from "@/components/billing/AzureUsage"
 import styles from "./Costs.module.css"
@@ -22,15 +22,19 @@ function download(data: Usage, admin: boolean) {
 function Report({ data, admin }: { data: Usage; admin: boolean }) {
   const price = (value?: number | null) => value == null ? "On request" : money(value, data.currency)
   const forecast = data.forecast
-  const reason = forecast && forecastReason(forecast.reason)
-  const method = forecast && forecastMethod(forecast)
+  const reason = forecast && forecastReason(forecast.reason, data.month!)
+  const subscriptions = reportSubscriptions(data)
+  const coverage = forecast && forecastCoverage(forecast, subscriptions.length === 1)
+  const method = forecast && forecast.withoutProjection !== subscriptions.length && forecastMethod(forecast)
   const useCost = admin && data.total == null
   const previous = useCost ? data.previousCost : data.previousTotal
   const values = data.days.map(item => (useCost ? item.cost : item.total) ?? 0)
   const { zero, bars } = dailyBars(values)
   const width = 100 / bars.length
-  function amount(value?: number | null, projected?: number | null) {
-    return <td>{price(value)}{projected != null && <span className={styles.projected}>Month-end {price(projected)}</span>}</td>
+  function amount(label: string, value?: number | null, projected?: number | null) {
+    return <td data-label={label}><span>{price(value)}</span>
+      {projected != null && <span className={styles.projected}>Month-end {price(projected)}</span>}
+    </td>
   }
   function table(title: string, rows: Amount[], daily = false) {
     return <TableWrap className="autopilot-table-wrap">
@@ -38,9 +42,10 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
         <thead><tr><th>{title}</th>{admin && <th>Microsoft cost</th>}<th>{admin ? "Customer price" : "Price"}</th></tr></thead>
         <tbody>{rows.map(item => <tr key={item.id ?? item.name}>
           <td>{daily ? date(item.name) : item.name}{item.id && item.id !== item.name && <code className="table-secondary-text">{item.id}</code>}
-            {item.forecast?.reason && !data.subscriptionId && <span className={styles.projected}>{forecastReason(item.forecast.reason)}</span>}
+            {item.forecast && subscriptions.length > 1 && <span className="table-secondary-text">{forecastCoverage(item.forecast, true)}</span>}
           </td>
-          {admin && amount(item.cost, item.forecast?.cost)}{amount(item.total, item.forecast?.total)}
+          {admin && amount("Microsoft cost", item.cost, item.forecast?.cost)}
+          {amount(admin ? "Customer price" : "Price", item.total, item.forecast?.total)}
         </tr>)}</tbody>
       </table>
     </TableWrap>
@@ -76,6 +81,7 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
       </>}
       {previous != null && <div>Previous month · same days{useCost && " · Microsoft cost"}<strong>{price(previous)}</strong></div>}
       {reason && <div className={styles.forecastNote}>{reason}</div>}
+      {coverage && <div className={styles.forecastNote}>{coverage}</div>}
       {method && <div className={styles.forecastNote}>{method}</div>}
     </div>
     <p className="table-secondary-text">Estimate before tax, not an invoice. Excludes reservations and savings plans.</p>
@@ -92,7 +98,7 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
       <div className={styles.axis}>{data.days.map((d, i) => <span key={d.name}>{i % Math.ceil(bars.length / 8) === 0 ? d.name.slice(-2) : ""}</span>)}</div>
       <details><summary>Daily amounts</summary>{table("Date", data.days, true)}</details>
     </section>}
-    <section><h2>Subscriptions</h2>{table("Subscription", reportSubscriptions(data))}</section>
+    <section><h2>Subscriptions</h2>{table("Subscription", subscriptions)}</section>
     <section><h2>Services</h2>{table("Service", data.services)}</section>
   </>
 }

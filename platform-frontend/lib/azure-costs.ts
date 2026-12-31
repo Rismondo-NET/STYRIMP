@@ -4,7 +4,8 @@ import { ADMIN_PREFIX } from "./navigation.ts"
 
 export type Forecast = {
   through: string | null; monthDays: number; total: number | null; cost?: number
-  reason: "off" | "stale" | "failed" | "unpriced" | "tooEarly" | "partial" | "gap" | null
+  from?: string | null; missingDays?: number; withoutProjection?: number
+  reason: "off" | "stale" | "failed" | "unpriced" | "tooEarly" | null
 }
 export type Amount = { name: string; id?: string | null; total: number | null; cost?: number; forecast?: Forecast }
 export type Usage = {
@@ -19,22 +20,36 @@ const unavailable = {
   failed: "The usage sync failed. Wait for a successful update.",
   stale: "Usage is out of date. Wait for a fresh update.",
   unpriced: "Pricing is unavailable.",
-  tooEarly: "We need seven full days of usage, allowing two more days for late reports.",
-  partial: "A subscription has no usage recorded at the start of the month.",
-  gap: "A subscription is missing one or more days of usage.",
 }
 
-export function forecastReason(reason: Forecast["reason"]) {
+export function forecastReason(reason: Forecast["reason"], month: string) {
+  if (reason === "tooEarly") return `The first forecast is available after the update on ${date(month + "-10")} (UTC).`
   return reason ? "No month-end forecast. " + (unavailable[reason] ?? "Usage is incomplete.") : null
 }
 
-export function forecastMethod({ through, monthDays }: Forecast) {
-  if (!through) return null
-  const days = Number(through.slice(-2))
-  const start = through.slice(0, 8) + "01"
-  return `Average daily usage charges from ${date(start)} to ${date(through)} (${days} UTC days) × ${monthDays} days. ` +
-    "We skip the UTC update day and the two days before it. Net credits and recognised purchases count once. " +
-    "Forecasts assume steady usage and are less reliable early in the month. Unrecognised one-off charges can inflate them."
+export function forecastCoverage({ from, withoutProjection = 0, missingDays = 0 }: Forecast, single: boolean) {
+  const notes = []
+  if (withoutProjection) {
+    notes.push(single ? "This subscription has fewer than seven days of history. Only the amount so far is included."
+      : `The total includes ${withoutProjection} ${withoutProjection === 1 ? "subscription" : "subscriptions"} with fewer than seven days of history at the amount so far, without a projection.`)
+  } else if (single && from && !from.endsWith("-01")) {
+    notes.push(`This subscription’s average starts on ${date(from)}.`)
+  }
+  if (missingDays) {
+    const days = `${missingDays} ${missingDays === 1 ? "day" : "days"}`
+    notes.push(single ? `This subscription has ${days} without recorded usage. Each counts as zero.`
+      : `Across subscriptions, ${days} without recorded usage ${missingDays === 1 ? "counts" : "count"} as zero. Each subscription is counted separately.`)
+  }
+  return notes.join(" ")
+}
+
+export function forecastMethod({ from, through, monthDays, cost, total, reason }: Forecast) {
+  if (reason || !from || !through || (total == null && cost == null)) return null
+  const remaining = monthDays - Number(through.slice(-2))
+  return `Sample from ${date(from)} to ${date(through)} (UTC), starting with each subscription’s first usage. ` +
+    "We skip the update day and the two days before it. A service counts as recurring if it has charges on two or more sample days. " +
+    `We add the daily average for the remaining ${remaining} days, less recurring charges already reported for those days. ` +
+    "Credits and one-off charges count once. Changes in usage or late reports can make the forecast less reliable."
 }
 
 export type CostQuery = { customerId?: string | string[]; tab?: string; month?: string; subscriptionId?: string }

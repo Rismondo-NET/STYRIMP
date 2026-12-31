@@ -40,7 +40,7 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
     lastSyncStatus: query.state === "failed" ? "failed" : query.state === "unsynced" ? null : "success",
     totals: noInventory ? [] : [{ currency: "EUR", billingCycle: "MONTHLY", amount: 270 }, { currency: "EUR", billingCycle: "ANNUAL", amount: 810 }] }
   const me = { displayName: "Robin Example", customer: { name: "Contoso Manufacturing" }, roles: [area === "customer" ? "Customer.BillingReader" : "Partner.Admin"] }
-  const usage = usageDemo(query.month ?? null, area === "admin", empty, query.state === "stale", query.subscriptionId, query.customerId === autopilotCustomers[1].id ? 0 : 10)
+  const usage = usageDemo(query.month ?? null, area === "admin", empty, query.state === "stale", query.subscriptionId, query.customerId === autopilotCustomers[1].id ? 0 : 10, query.state)
   const access = { licenseBilling: true, azureBilling: true, invoices: query.state !== "module-off" }
   if (area === "customer") return <PortalShell preview variant="customer" active="billing" me={me} billingEnabled>
     {query.tab === "customer-invoices" && access.invoices ? <AccountingInvoices access={access} customerId="demo" preview={sampleAccount(query.state)} /> :

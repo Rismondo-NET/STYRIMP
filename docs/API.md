@@ -2321,26 +2321,33 @@ breakdown line is the difference between consecutive rounded cumulative amounts 
 order, so each breakdown adds up to the displayed total.
 
 Both reports support an optional `forecast` for the current unbilled UTC month.
-It follows `subscriptionId` when supplied. Eligible `subscriptions` entries also have
-`forecast` for the selected scope. The object contains `through` (inclusive ISO usage
-date, nullable), `monthDays` (28–31), `total` (nullable customer price), and `reason`
-(null when available). Only partner reports can include `forecast.cost` (Microsoft
-cost). All amounts use the snapshot currency and the report's current pricing.
-An absent or null object means no forecast applies.
+It follows `subscriptionId` when supplied. Subscription rows in scope also have
+`forecast` when the report has an amount. An absent or null object means no forecast
+applies. All amounts use the snapshot currency and the report's current pricing.
 
-A non-null `reason` gives no amount. Report-wide reasons are `off`, `failed` (including
-a period still awaiting recovery), `stale` (also when the snapshot itself is over
-48 hours old), `unpriced` (customer only) and `tooEarly` (under seven eligible days).
-A subscription missing the first day gives `partial`, any later missing day gives
-`gap`. Either blocks the combined forecast while complete subscriptions remain visible.
+| Forecast field | Meaning |
+| --- | --- |
+| `total` | Nullable customer price. Only partner reports can also include `cost` (Microsoft cost). |
+| `reason` | Null with an amount. Otherwise gives the reason the forecast is unavailable. |
+| `from`, `through` | Inclusive ISO dates in UTC, nullable. First usage in the sample (earliest across subscriptions) and the date three days before publication. |
+| `monthDays` | Number of days in the billing month (28–31). |
+| `missingDays` | Calendar days without rows from first usage through the cutoff, summed separately for each subscription. These count as zero in the average. |
+| `withoutProjection` | Number of subscriptions with fewer than seven calendar days from first usage through the cutoff, including those with no sample rows. Their recorded totals are included without extrapolation. |
 
-The sample starts on day one and ends three UTC dates before snapshot publication.
-For each subscription, add the sample sum to the average daily recurring amount
-times the remaining calendar days. Positive daily service totals count as recurring
-unless their labels contain `marketplace`, `purchase`, `reservation`, `savings plan`,
-`one-time` or `one-off` (ignoring case, spaces and hyphens). Other amounts count once.
-The stored totals cannot identify every purchase. Round each forecast independently
-after aggregation.
+Reasons are `tooEarly` (before the update on the 10th), `unpriced` (customer only),
+`stale` (retained snapshot or snapshot over 48 hours old), `off` and `failed` (current
+period awaiting recovery). Customers receive `stale` for `off` and `failed`.
+The report's existing `stale` flag still tracks success across both periods.
+A failed previous period alone does not prevent a current forecast.
+
+Within each subscription, a service with positive daily totals on two or more
+sample days counts as recurring. Divide these positive totals by the calendar
+days from first usage in the month through the cutoff. Multiply by the days left
+in the month after the cutoff, then subtract positive amounts already reported
+for those same services after the cutoff in that month. Add only a positive
+remainder to the full amount so far. This counts net credits and single-day
+purchases once. Combine subscriptions before rounding. Each displayed forecast
+is at least its corresponding amount so far, including any allocated cent.
 See [forecast limits](AZURE-COSTS.md#month-end-forecast).
 
 ## License quotations

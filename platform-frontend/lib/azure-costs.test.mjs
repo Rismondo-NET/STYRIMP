@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { usageDemo } from "../components/preview/azure-costs.ts"
-import { dailyBars, forecastMethod, forecastReason, reportSubscriptions, usageCsv } from "./azure-costs.ts"
+import { dailyBars, forecastCoverage, forecastMethod, forecastReason, reportSubscriptions, usageCsv } from "./azure-costs.ts"
 
 test("the CSV exports just the filtered subscription while the chooser retains both", () => {
   const data = { subscriptionId: "a", month: "2026-11", lastSyncedAt: "2026-11-20", dataThrough: "2026-11-19", currency: "EUR", total: 3,
@@ -31,12 +31,17 @@ test("the current report explains its UTC sample, month length and reliability",
   const report = usageDemo(null, true, false, false)
   const { forecast } = report
   const method = forecastMethod(forecast)
-  assert.match(method, /01\.12\.2026 to 20\.12\.2026 \(20 UTC days\) × 31 days/)
+  assert.match(method, /01\.12\.2026 to 20\.12\.2026 \(UTC\)/)
+  assert.match(method, /remaining 11 days/)
+  assert.match(method, /two or more sample days/)
   assert.match(method, /two days before/)
   assert.match(method, /one-off/)
   assert.equal(forecastReason(forecast.reason), null)
   assert.equal(forecast.cost, report.days.slice(0, 20).reduce((sum, day) => sum + day.cost, 0) * 31 / 20)
-  assert.match(forecastMethod({ through: "2028-02-26", monthDays: 29 }), /26 UTC days\) × 29 days/)
+  const leap = { from: "2028-02-03", through: "2028-02-26", monthDays: 29 }
+  assert.equal(forecastMethod(leap), null)
+  assert.match(forecastMethod({ ...leap, total: 0 }), /remaining 3 days/)
+  assert.match(forecastCoverage(leap, true), /This subscription.*03.02.2028/)
 })
 
 test("subscription forecasts follow the selected scope and never expose partner figures in the portal", () => {
@@ -62,7 +67,31 @@ test("past and empty reports have no projection and missing forecasts say why", 
   assert.equal(forecastMethod(stale.forecast), null)
   assert.ok(stale.subscriptions.every(item => !item.forecast))
   for (const [reason, match] of Object.entries({ stale: /out of date/, failed: /failed/, off: /off/, unpriced: /Pricing/,
-    partial: /start of the month/, gap: /missing/, tooEarly: /seven/ })) {
-    assert.match(forecastReason(reason), match)
+    tooEarly: /10.02.2028/ })) {
+    assert.match(forecastReason(reason, "2028-02"), match)
+  }
+})
+
+test("gaps count as zero and short histories keep their recorded amount in the total", () => {
+  for (const admin of [true, false]) {
+    const preview = (state, id) => usageDemo(null, admin, false, false, id, 10, state)
+    const gap = preview("gap")
+    const id = gap.subscriptions[1].id
+    const filtered = preview("gap", id)
+    assert.equal(filtered.days.length, 20)
+    assert.equal(filtered.forecast.missingDays, 2)
+    assert.equal(filtered.forecast.total, 245.52)
+    assert.match(forecastCoverage(gap.forecast, false), /2 days without recorded usage/)
+    assert.match(forecastCoverage(filtered.forecast, true), /This subscription.*2 days/)
+    assert.ok(gap.forecast.total >= gap.total)
+    const recent = preview("new-subscription")
+    const short = preview("new-subscription", id)
+    assert.equal(short.forecast.withoutProjection, 1)
+    assert.equal(short.forecast.total, short.total)
+    assert.equal(short.days.length, 5)
+    assert.match(forecastCoverage(short.forecast, true), /This subscription.*seven/)
+    assert.match(forecastCoverage(recent.forecast, false), /1 subscription.*without a projection/)
+    assert.equal(recent.forecast.total, recent.subscriptions[0].forecast.total + short.total)
+    if (!admin) assert.doesNotMatch(JSON.stringify([gap, filtered, recent, short]), /cost|margin|markup/i)
   }
 })

@@ -158,25 +158,39 @@ subscription to see its calculation in the summary. Customers see their own pric
 only. A partner administrator can still see the Microsoft forecast when a customer
 price is unavailable. The CSV continues to show recorded usage only.
 
-The forecast uses the billing calendar in UTC. The update time is shown in Vienna
-time. For an update on 10 March UTC, the calculation uses 1 through 7 March.
-It leaves out the update day and the preceding two days because usage can arrive
-late. The amount so far includes everything already reported, even on those days.
+The first forecast is available after the update on the 10th of the month (UTC).
+The page shows update times in Vienna time. An update on 10 March UTC uses usage
+through 7 March for the daily average. It leaves out the update day and the two
+preceding days because usage can arrive late.
 
-STYRIMP multiplies the average daily running charges by the number of days in the
-month. Net credits and identifiable purchases in the sample count once. For example,
-seven days at €2 per day and a €5 credit on its own line give a March forecast of
-€57 before any markup. The estimate assumes steady usage. It is less reliable early
-in the month or after a change in usage. The stored daily service totals have no
-charge type. A Marketplace label is treated as a purchase even if it recurs, and
-one-off charges or credits combined with ordinary usage can distort the average.
+For each subscription, STYRIMP starts with **everything reported so far**, including
+recent purchases and credits. It adds only the expected recurring charges still
+to come. The forecast never falls below the amount already shown.
 
-A forecast needs at least seven days with recorded usage from the first of the month
-and no gaps through the cutoff. Missing days might mean either no usage or late
-reporting. A new subscription or a gap prevents a forecast for the whole customer.
-Other subscriptions with complete records still have their own forecasts. There is
-no forecast while sync is off, after a failed sync, when an earlier snapshot was
-kept, or when the snapshot or last successful sync is over 48 hours old.
+- The average starts on the first recorded usage day of the month. Later days
+  without recorded usage count as zero through the cutoff. The report tells you how
+  many such days there are, counted separately for each subscription.
+- With fewer than seven calendar days from first usage through the cutoff, the
+  subscription contributes only its amount so far. Other subscriptions still get
+  their forecasts.
+- A service with positive charges on at least two days in the sample counts as
+  recurring. A service charged on only one sample day counts as a one-off.
+  Credits also count once. The stored service totals have no purchase type.
+  A second purchase under the same service can look like recurring usage, and a
+  service charged only once so far could recur.
+- STYRIMP multiplies the daily average of recurring charges by the days after
+  the cutoff. It subtracts any of those charges already reported for these days
+  and adds the difference only if positive. For example, €2 per day for the first
+  nine days of March and a separate €5 credit give €13 so far. Using 1 to 7 March,
+  STYRIMP expects €48 for the remaining 24 days. It already has €4 for 8 and
+  9 March, so the forecast is €13 + €44 = €57 before markup.
+
+The forecast assumes steady usage. New services, stopped subscriptions and late
+reports can make it less reliable. A failed previous-month export alone does not
+block a fresh current-month forecast. There is no forecast while sync is off, after
+a failed current-month export, when an earlier snapshot was kept or when the
+current snapshot is over 48 hours old. Customers see a general notice about
+outdated usage when the sync is off or has failed.
 
 ## Customer users
 

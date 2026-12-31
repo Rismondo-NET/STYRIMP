@@ -69,7 +69,7 @@ internal static class AzureCostReport
         var sync = await db.Set<AzureCostSync>().Select(x => new
         {
             x.Enabled, x.LastSuccessAt,
-            Failed = x.Problem != null || x.FailureCount > 0 || db.Set<AzureCostOperation>().Any(op => !op.Completed && op.Problem != null)
+            Failed = db.Set<AzureCostOperation>().Any(op => op.Period == "current" && !op.Completed && op.Problem != null)
         }).SingleAsync(token);
         var stale = snapshot.KeptEarlierData || sync.LastSuccessAt == null || sync.LastSuccessAt < now.AddHours(-48);
         var previous = snapshots.ElementAtOrDefault(index + 1);
@@ -85,8 +85,7 @@ internal static class AzureCostReport
         var days = await rows.GroupBy(x => x.UsageDate).OrderBy(g => g.Key)
             .Select(g => new { Day = g.Key, Amount = g.Sum(x => x.Cost) }).ToListAsync(token);
         if (days.Count == 0 && subscriptionId != null) throw MissingSubscription();
-        var subscriptions = await own.Where(x => x.SnapshotId == snapshot.Id).GroupBy(x => x.AzureSubscriptionId).OrderBy(g => g.Key)
-            .Select(g => new { Id = g.Key, Name = g.Max(x => x.SubscriptionName), Amount = g.Sum(x => x.Cost) }).ToListAsync(token);
+        var subscriptions = await AzureCostForecast.SubscriptionsAsync(own.Where(x => x.SnapshotId == snapshot.Id), snapshot, now, token);
         // Basic exports omit display names. Reuse only this customer's own earlier usage.
         var unnamed = subscriptions.Where(x => string.IsNullOrEmpty(x.Name)).Select(x => x.Id).ToArray();
         Dictionary<Guid, string> names = [];
@@ -106,16 +105,23 @@ internal static class AzureCostReport
         var daily = Lines(days.Select(x => new Part(x.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), null, x.Amount)), factor);
         var subs = Lines(subscriptions.Select(x => new Part(
             string.IsNullOrEmpty(x.Name) ? names.GetValueOrDefault(x.Id) ?? x.Id.ToString() : x.Name, x.Id, x.Amount)), factor);
-        var ids = subscriptions.Where(s => selectedId == null || s.Id == selectedId).Select(s => s.Id);
-        var (forecast, forecasts) = await AzureCostForecast.ReadAsync(rows, ids, snapshot, now,
-            sync.Enabled, sync.Failed, stale, partner, factor, token);
+        var scope = subscriptions.Where(s => selectedId == null || s.Id == selectedId);
+        var (forecast, forecasts) = await AzureCostForecast.ReadAsync(rows, scope, snapshot, now,
+            sync.Enabled, sync.Failed, partner, factor, token);
         // The selector retains every option. A filtered breakdown has just one independently rounded line.
         for (var i = 0; i < subs.Length; i++)
         {
             var id = subscriptions[i].Id;
             if (selectedId != null && id != selectedId) continue;
             var line = selectedId == null ? subs[i] : subs[i] with { Cost = Pricing.RoundPrice(sum), Total = Price(sum) };
-            subs[i] = line with { Forecast = forecasts.GetValueOrDefault(id) };
+            // The allocated line can be one cent higher than its independently rounded projection.
+            if (forecasts.TryGetValue(id, out var projection))
+                line = line with { Forecast = projection with
+                {
+                    Cost = projection.Cost < line.Cost ? line.Cost : projection.Cost,
+                    Total = projection.Total < line.Total ? line.Total : projection.Total
+                } };
+            subs[i] = line;
         }
         var byService = Lines(services, factor);
         if (partner) return Results.Ok(new
