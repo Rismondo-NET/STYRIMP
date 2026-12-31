@@ -255,7 +255,8 @@ public sealed partial class LicenseCommerceService
         RenewalOffer? renewalOffer = null;
         RenewalSnapshot? renewal = null;
         var confirmCancellation = false;
-        var reduction = false;
+        // Stays unknown for a new total on a subscription without a seat count.
+        bool? reduction = null;
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         if (!azure && LicenseRequestPolicy.TargetsExistingSubscription(input.ActionType))
         {
@@ -263,9 +264,12 @@ public sealed partial class LicenseCommerceService
             var subscription = rows.SingleOrDefault(s => s.PartnerCenterSubscriptionId == input.PartnerCenterSubscriptionId);
             LicenseRequestPolicy.EnsureAllowed(mode, input, subscription);
             if (input.ActionType == "change_quantity")
+            {
                 expectedTotal = input.RequestedQuantity ?? (long?)subscription!.Quantity + input.RequestedSeatDelta;
-            reduction = input.ActionType == "change_quantity" &&
-                (input.AtRenewal || input.RequestedSeatDelta < 0 || expectedTotal < subscription!.Quantity);
+                reduction = input.AtRenewal || input.RequestedSeatDelta < 0 ? true
+                    : input.RequestedSeatDelta > 0 ? false
+                    : subscription!.Quantity is { } held ? expectedTotal < held : null;
+            }
             if (!string.IsNullOrWhiteSpace(subscription!.FriendlyName)) subscriptionTitle = subscription.FriendlyName.Trim();
             if (await SubscriptionBlockAsync(customerId, subscription.PartnerCenterSubscriptionId, null, actor.IsPartnerUser, cancellationToken) is { } block)
                 throw new LicenseRequestRejectedException(block);
@@ -284,13 +288,13 @@ public sealed partial class LicenseCommerceService
                     subscription.Quantity ?? 0, input.RenewalDate, renewal, now, false);
             }
         }
-        if (reading && !reduction)
+        if (reading && reduction != true)
             throw new LicenseRequestRejectedException("Assigned seats can be entered for a seat reduction only.");
         var assigned = reading ? new AssignedSeatsEntry(input.AssignedSeats!.Value, input.AssignedSeatsReadAt!.Value.ToUniversalTime(),
             now, actor.UserId, await ActorNameAsync(actor, cancellationToken)) : null;
         var metadata = new RequestMetadata
         {
-            SeatReduction = reduction ? true : null,
+            SeatReduction = reduction,
             AssignedSeats = assigned,
             RequestedChange = change,
             CommerceMode = mode,

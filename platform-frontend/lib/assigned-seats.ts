@@ -14,22 +14,37 @@ export type SeatEvidence = {
   canEdit: boolean
 }
 
-/** What the person typed. All three stay text until they are sent. */
-export type SeatFields = { assignedSeats?: string; assignedSeatsDate?: string; assignedSeatsTime?: string }
+/**
+ * What the person typed, kept as text until it is sent. The instant is the exact time behind a date and time that
+ * were filled in, and counts only while both still show it. A wall-clock time alone is ambiguous on one autumn night.
+ */
+export type SeatFields = { assignedSeats?: string; assignedSeatsDate?: string; assignedSeatsTime?: string; assignedSeatsInstant?: string }
+
+/** A reading is never kept in browser storage. */
+export function withoutSeatFields<T extends SeatFields>(value: T): T {
+  const rest = { ...value }
+  delete rest.assignedSeats
+  delete rest.assignedSeatsDate
+  delete rest.assignedSeatsTime
+  delete rest.assignedSeatsInstant
+  return rest
+}
+
+export function readingTime(instant: string | number): SeatFields {
+  return { assignedSeatsDate: formatDate(instant, ""), assignedSeatsTime: formatHourMinute(instant, ""), assignedSeatsInstant: new Date(instant).toISOString() }
+}
 
 /** The first number typed also fills in when it was read, so the person only changes it if it was earlier. */
 export function seatCountPatch(fields: SeatFields, value: string, now: number): SeatFields {
   const patch: SeatFields = { assignedSeats: value }
-  if (value.trim() && !fields.assignedSeatsDate && !fields.assignedSeatsTime) {
-    patch.assignedSeatsDate = formatDate(now, "")
-    patch.assignedSeatsTime = formatHourMinute(now, "")
-  }
+  if (value.trim() && !fields.assignedSeatsDate && !fields.assignedSeatsTime) Object.assign(patch, readingTime(now))
   return patch
 }
 
 export function seatFields(evidence: SeatEvidence): SeatFields {
   const entry = evidence.assigned
-  return entry ? { assignedSeats: String(entry.seats), assignedSeatsDate: formatDate(entry.readAt, ""), assignedSeatsTime: formatHourMinute(entry.readAt, "") }
+  // The stored instant goes back unchanged unless the person changes the date or time.
+  return entry ? { assignedSeats: String(entry.seats), ...readingTime(entry.readAt), assignedSeatsInstant: entry.readAt }
     : { assignedSeats: "", assignedSeatsDate: "", assignedSeatsTime: "" }
 }
 
@@ -42,7 +57,11 @@ export function readSeatFields(fields: SeatFields, now: number): { reading: { as
   const date = parseDate(fields.assignedSeatsDate ?? "")
   const time = /^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$/.exec(fields.assignedSeatsTime ?? "")
   if (!date || !time) return refuse("Enter when you read the number, as DD.MM.YYYY and HH:MM.")
-  const readAt = viennaTime(date, `${time[1].padStart(2, "0")}:${time[2]}`)
+  const clock = `${time[1].padStart(2, "0")}:${time[2]}`
+  const shows = (instant: string) => parseDate(formatDate(instant, "")) === date && formatHourMinute(instant, "") === clock
+  const kept = fields.assignedSeatsInstant
+  const readAt = kept && shows(kept) ? kept : viennaTime(date, clock)
+  if (!shows(readAt)) return refuse("This time did not exist on that day, because the clocks went forward. Check the time.")
   if (Date.parse(readAt) > now + 5 * 60_000) return refuse("The reading time is in the future. Check the date and time.")
   return { reading: { assignedSeats: Number(text), readAt }, error: null }
 }

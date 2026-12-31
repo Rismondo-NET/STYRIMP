@@ -279,6 +279,29 @@ test("a decision counts only while the request is unchanged and the right remain
   assert.equal(table.stillOpen([row], row, "complete"), false)
 })
 
+test("an open dialog takes over a reading that was recorded, replaced or removed meanwhile", () => {
+  const evidence = { purchasedSeats: 10, requestedTotal: 6, assigned: null, belowAssigned: false, canEdit: true }
+  const row = { id: "r", customerId: "a", status: "approved", canComplete: true, updatedAt: "2026-12-19T08:13:00Z", seatEvidence: evidence }
+  const entry = { seats: 8, readAt: "2026-12-19T09:00:00Z", enteredAt: "2026-12-19T09:01:00Z" }
+  const recorded = { ...row, seatEvidence: { ...evidence, assigned: entry, belowAssigned: true } }
+  const corrected = { ...recorded, seatEvidence: { ...recorded.seatEvidence, assigned: { ...entry, enteredAt: "2026-12-19T09:05:00Z" } } }
+  for (const [now, before] of [[recorded, row], [corrected, recorded], [row, recorded]]) {
+    // The request itself did not change, so the decision stays open and only shows the new row.
+    assert.ok(table.stillOpen([now], before, "complete"))
+    assert.equal(table.replacedRow([now], before), now)
+  }
+  assert.equal(table.replacedRow([{ ...recorded }], recorded), null)
+})
+
+test("the entry names the subscription and offers the current time without submitting", async () => {
+  const fields = component("licenses/AssignedSeatsFields", { "@/components/ui/button": component("ui/button", ui),
+    "@/lib/assigned-seats": assignedSeats, "./Requests.module.css": { __esModule: true, default: {} } })
+  const html = (await new Response(await renderToReadableStream(createElement(fields.default,
+    { value: {}, now: Date.now(), subscriptionId: "sub-2", onChange: () => {} }))).text()).replaceAll("<!-- -->", "")
+  assert.match(html, /subscription sub-2\. If you only have one number for several subscriptions of this product, leave it empty\./)
+  assert.match(html, /<button[^>]*type="button"[^>]*>Use current time</)
+})
+
 test("completion survives a newer matching read but closes if Orders loses the evidence", () => {
   const request = { id: "seats", customerId: "a", status: "approved", canComplete: true, updatedAt: "2026-12-19T08:13:00Z" }
   const visible = { ...request, alreadyVisible: { observed: "14 seats", readAt: "2026-12-19T09:00:00Z" } }

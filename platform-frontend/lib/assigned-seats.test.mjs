@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { assignedUnknown, belowAssignedWarning, isSeatReduction, readSeatFields, seatCountPatch, seatFacts, seatFields } from "./assigned-seats.ts"
+import { assignedUnknown, belowAssignedWarning, isSeatReduction, readingTime, readSeatFields, seatCountPatch, seatFacts, seatFields, withoutSeatFields } from "./assigned-seats.ts"
 import { requestBody } from "./license-requests.ts"
 
 const now = Date.parse("2027-01-15T11:00:00Z")
@@ -28,7 +28,8 @@ test("negative, huge, unfinished and future entries are refused", () => {
 })
 
 test("the first number fills in the time, a typed time stays", () => {
-  assert.deepEqual(seatCountPatch({}, "8", now), { assignedSeats: "8", assignedSeatsDate: "15.01.2027", assignedSeatsTime: "12:00" })
+  assert.deepEqual(seatCountPatch({}, "8", now), { assignedSeats: "8", assignedSeatsDate: "15.01.2027", assignedSeatsTime: "12:00",
+    assignedSeatsInstant: "2027-01-15T11:00:00.000Z" })
   assert.deepEqual(seatCountPatch(typed("8", "01.01.2027", "08:00"), "9", now), { assignedSeats: "9" })
   assert.deepEqual(seatCountPatch({}, "", now), { assignedSeats: "" })
 })
@@ -52,7 +53,40 @@ test("a missing entry is unknown, and an entry is always labelled as entered by 
   assert.equal(shown["Purchased seats"], "0")
   assert.match(shown["Assigned seats read"], /01\.01\.2027, 09:00 · older than seven days/)
   assert.equal(shown["Seat warning"], belowAssignedWarning)
-  assert.deepEqual(seatFields(evidence(entry)), { assignedSeats: "0", assignedSeatsDate: "01.01.2027", assignedSeatsTime: "09:00" })
+  assert.deepEqual(seatFields(evidence(entry)), { assignedSeats: "0", assignedSeatsDate: "01.01.2027", assignedSeatsTime: "09:00",
+    assignedSeatsInstant: "2027-01-01T08:00:00Z" })
+})
+
+test("an unchanged date and time send back the exact stored instant", () => {
+  // 02:30 happens twice in Vienna on 25.10.2026. The first one is 00:30 UTC.
+  const later = Date.parse("2026-10-26T00:00:00Z")
+  const stored = "2026-10-25T00:30:17.25+00:00"
+  const fields = seatFields(evidence({ seats: 8, readAt: stored, enteredAt: stored, enteredBy: "Robin Admin", olderThanSevenDays: false }))
+  assert.equal(fields.assignedSeatsTime, "02:30")
+  assert.equal(readSeatFields({ ...fields, assignedSeats: "9" }, later).reading.readAt, stored)
+  // A changed time is read as typed.
+  assert.equal(readSeatFields({ ...fields, assignedSeatsTime: "04:00" }, later).reading.readAt, "2026-10-25T03:00:00.000Z")
+})
+
+test("a time the clocks skipped is refused", () => {
+  const result = readSeatFields(typed("5", "29.03.2026", "02:30"), now)
+  assert.equal(result.reading, null)
+  assert.match(result.error, /did not exist/)
+  assert.equal(readSeatFields(typed("5", "29.03.2026", "03:00"), now).reading.readAt, "2026-03-29T01:00:00.000Z")
+})
+
+test("the current time replaces an old one only when asked, also in the repeated hour", () => {
+  const old = typed("8", "01.01.2027", "08:00")
+  assert.deepEqual({ ...old, ...seatCountPatch(old, "9", now) }, { ...old, assignedSeats: "9" })
+  const first = Date.parse("2026-10-25T00:30:00Z")
+  const current = { ...old, ...readingTime(first) }
+  assert.equal(current.assignedSeatsDate, "25.10.2026")
+  assert.equal(current.assignedSeatsTime, "02:30")
+  assert.equal(readSeatFields(current, first).reading.readAt, "2026-10-25T00:30:00.000Z")
+})
+
+test("a draft without its reading keeps everything else", () => {
+  assert.deepEqual(withoutSeatFields({ id: "a", ...typed("8"), assignedSeatsInstant: "x" }), { id: "a" })
 })
 
 test("a request carries the reading only when one was entered for a seat change", () => {

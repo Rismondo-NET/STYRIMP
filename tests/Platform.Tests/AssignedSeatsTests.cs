@@ -22,8 +22,9 @@ public sealed class AssignedSeatsTests(DatabaseFactory host) : IClassFixture<Dat
             (client ?? Admin).PostAsJsonAsync(Seats, new { assignedSeats = seats, readAt, expectedEnteredAt = entered }, Token);
     }
 
-    // The request row is written the way an older version stored it: no marker and no reading.
-    private async Task<Scenario> Seed(string status = "pending_approval", int? quantity = 6, int? delta = null)
+    // The request row is written the way an older version stored it: no marker and no reading. `before` is the
+    // seat count recorded with the request; without it an absolute total does not say which way it goes.
+    private async Task<Scenario> Seed(string status = "pending_approval", int? quantity = 6, int? delta = null, int? before = 10)
     {
         var now = DateTimeOffset.UtcNow;
         var owner = await host.AddCustomerAsync(configure: c =>
@@ -45,7 +46,11 @@ public sealed class AssignedSeatsTests(DatabaseFactory host) : IClassFixture<Dat
                 PartnerCenterSubscriptionId = "sub", RequestedQuantity = quantity, RequestedSeatDelta = delta,
                 CreatedByUserId = await db.Users.Where(u => u.CustomerId == test.CustomerId).Select(u => u.Id).SingleAsync(Token),
                 CreatedAt = now.AddDays(-1), UpdatedAt = now.AddDays(-1),
-                Metadata = """{"legacy":"kept","note":"No Microsoft purchase or change was made."}"""
+                Metadata = JsonSerializer.Serialize(new
+                {
+                    legacy = "kept", note = "No Microsoft purchase or change was made.",
+                    requestedChange = before == null ? null : new { before = new { seats = before } }
+                })
             });
             return await db.SaveChangesAsync(Token);
         });
@@ -143,6 +148,58 @@ public sealed class AssignedSeatsTests(DatabaseFactory host) : IClassFixture<Dat
         var done = await Json(await test.Admin.PostAsJsonAsync($"{test.Staff}/{test.Id}/decision", new { decision = "complete" }, Token));
         Assert.False(done.GetProperty("seatEvidence").GetProperty("canEdit").GetBoolean());
         Assert.Equal(7, (await Metadata(test.Id)).GetProperty("assignedSeats").GetProperty("seats").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(12)]
+    [InlineData(6)]
+    public async Task An_older_total_without_a_starting_count_has_no_known_direction(int total)
+    {
+        var test = await Seed(quantity: total, before: null);
+        // Purchased seats above the request must not turn it into a reduction afterwards.
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == test.CustomerId)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.Quantity, 20), Token));
+        var list = await test.Admin.GetFromJsonAsync<JsonElement>(test.Staff, Token);
+        Assert.False(list[0].TryGetProperty("seatEvidence", out _));
+        Assert.Equal(HttpStatusCode.BadRequest, (await test.Put(3, DateTimeOffset.UtcNow)).StatusCode);
+        Assert.Empty(await SeatEvents(test.Id));
+    }
+
+    [Theory]
+    [InlineData(12, null)]
+    [InlineData(null, 2)]
+    public async Task A_recorded_increase_never_becomes_a_reduction(int? total, int? delta)
+    {
+        var test = await Seed("rejected");
+        var id = (await Json(await test.Admin.PostAsJsonAsync(test.Staff, new { actionType = "change_quantity",
+            partnerCenterSubscriptionId = "sub", requestedQuantity = total, requestedSeatDelta = delta }, Token)))
+            .GetProperty("id").GetGuid();
+        Assert.Equal(JsonValueKind.False, (await Metadata(id)).GetProperty("seatReduction").ValueKind);
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == test.CustomerId)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.Quantity, 20), Token));
+        var list = await test.Admin.GetFromJsonAsync<JsonElement>(test.Staff, Token);
+        Assert.False(list.EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == id).TryGetProperty("seatEvidence", out _));
+        var put = await test.Admin.PostAsJsonAsync($"{test.Staff}/{id}/assigned-seats",
+            new { assignedSeats = 3, readAt = DateTimeOffset.UtcNow }, Token);
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        Assert.Empty(await SeatEvents(id));
+    }
+
+    [Theory]
+    [InlineData("not_returned")]
+    [InlineData("deleted")]
+    public async Task A_subscription_that_is_no_longer_listed_leaves_the_purchased_seats_unknown(string status)
+    {
+        var test = await Seed();
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == test.CustomerId)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, status), Token));
+        var listed = await Evidence(test);
+        var saved = (await Json(await test.Put(8, DateTimeOffset.UtcNow))).GetProperty("seatEvidence");
+        foreach (var evidence in new[] { listed, saved })
+        {
+            Assert.Equal(JsonValueKind.Null, evidence.GetProperty("purchasedSeats").ValueKind);
+            Assert.Equal(6, evidence.GetProperty("requestedTotal").GetInt32());
+        }
     }
 
     [Theory]

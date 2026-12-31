@@ -1325,8 +1325,13 @@ reductions, for exact `Partner.Admin` only:
 }
 ```
 
-`purchasedSeats` is from the last license sync. It and `requestedTotal` are null when
-unknown. `assigned` is null without an entry, which means unknown, not zero.
+A request is a seat reduction when that was recorded with it: a lower total than the
+subscription had then, a negative change or a change at renewal. A later seat count never
+turns another request into a reduction. An older request with a new total and no recorded
+starting count has an unknown direction and carries no `seatEvidence`.
+
+`purchasedSeats` is from the last license sync. It is null for a subscription that is no
+longer listed. It and `requestedTotal` are null when unknown. `assigned` is null without an entry, which means unknown, not zero.
 `belowAssigned` is true only when the requested total is lower than an entry. Customer
 routes never return `seatEvidence` and have no route that writes it. Exports, webhooks
 and the integration API leave it out.

@@ -35,14 +35,17 @@ public sealed partial class LicenseCommerceService
         (data.ExpectedTotal ?? action.RequestedQuantity ?? (long?)action.RenewalSeats + action.RequestedSeatDelta) is > 0 and var total
             ? total : null;
 
-    /// <summary>Older rows lack the marker, so the recorded starting point or today's purchased seats decide.</summary>
-    private static bool IsSeatReduction(LicenseCommerceAction action, RequestMetadata data, int? purchased)
+    /// <summary>
+    /// The direction is recorded with new requests. An older row counts only when what it stored proves it,
+    /// because the purchased seats of today may have passed an absolute request since.
+    /// </summary>
+    private static bool IsSeatReduction(LicenseCommerceAction action, RequestMetadata data)
     {
         if (action.ActionType != "change_quantity" || data.Unreadable || data.AzureSubscription) return false;
-        if (data.AssignedSeats != null || data.SeatReduction == true || action.RenewalDate != null ||
-            action.RequestedSeatDelta < 0) return true;
-        if (action.RequestedSeatDelta > 0 || RequestedTotal(action, data) is not { } total) return false;
-        return data.RequestedChange?.Before?.Seats is { } before ? before > total : purchased > total;
+        if (data.SeatReduction is { } recorded) return recorded;
+        if (action.RenewalDate != null || action.RequestedSeatDelta < 0) return true;
+        return action.RequestedSeatDelta == null &&
+            data.RequestedChange?.Before?.Seats > RequestedTotal(action, data);
     }
 
     private async Task<string> ActorNameAsync(AuthenticatedUserContext actor, CancellationToken token) =>
@@ -82,10 +85,7 @@ public sealed partial class LicenseCommerceService
         if (previous?.EnteredAt.UtcTicks / 10 != expectedEnteredAt?.UtcTicks / 10)
             throw new RequestConflictException(action.Status,
                 "Somebody else changed the assigned seats. Check the entry and try again.");
-        var purchased = await dbContext.LicenseSubscriptions.Where(s => s.CustomerId == customerId &&
-                s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId)
-            .Select(s => s.Quantity).FirstOrDefaultAsync(token);
-        if (!IsSeatReduction(action, data, purchased))
+        if (!IsSeatReduction(action, data))
             throw new LicenseRequestRejectedException("Assigned seats can be entered for a seat reduction only.");
 
         var now = (clock ?? TimeProvider.System).GetUtcNow();
@@ -124,16 +124,18 @@ public sealed partial class LicenseCommerceService
         if (changes.Length == 0) return;
         var customers = changes.Select(r => r.Action.CustomerId).Distinct().ToArray();
         var subscriptions = changes.Select(r => r.Action.PartnerCenterSubscriptionId).Distinct().ToArray();
+        // A subscription that is no longer listed keeps its old seat count, which says nothing about today.
         var purchasedSeats = (await dbContext.LicenseSubscriptions.AsNoTracking()
                 .Where(s => customers.Contains(s.CustomerId) && subscriptions.Contains(s.PartnerCenterSubscriptionId))
-                .Select(s => new { s.CustomerId, s.PartnerCenterSubscriptionId, s.Quantity }).ToArrayAsync(token))
+                .Select(s => new { s.CustomerId, s.PartnerCenterSubscriptionId, s.Quantity, s.Status }).ToArrayAsync(token))
+            .Where(s => !LicenseRequestPolicy.IsNoLongerListed(s.Status))
             .ToLookup(s => (s.CustomerId, (string?)s.PartnerCenterSubscriptionId), s => s.Quantity);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         foreach (var (action, summary) in changes)
         {
             var data = RequestMetadata.ForDisplay(action.Metadata);
             var purchased = purchasedSeats[(action.CustomerId, action.PartnerCenterSubscriptionId)].FirstOrDefault();
-            if (!IsSeatReduction(action, data, purchased)) continue;
+            if (!IsSeatReduction(action, data)) continue;
             var total = RequestedTotal(action, data);
             var reading = data.AssignedSeats;
             summary.SeatEvidence = new(purchased, total,

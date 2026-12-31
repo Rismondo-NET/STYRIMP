@@ -14,7 +14,7 @@ import { SeatComparison, type PreviewComparison } from "./SeatComparison"
 import { SubscriptionInventory } from "./SubscriptionInventory"
 import { ProductMark } from "./ProductMark"
 import AssignedSeatsFields from "./AssignedSeatsFields"
-import { assignedUnknown, belowAssignedWarning, isSeatReduction, readSeatFields, type SeatFields } from "@/lib/assigned-seats"
+import { assignedUnknown, belowAssignedWarning, isSeatReduction, readSeatFields, withoutSeatFields, type SeatFields } from "@/lib/assigned-seats"
 import { changeNotice, matchesRenewal, matchesReturnWindow, renewalFilters, returnWindowFilter, returnWindowView, type ViewFilter } from "@/lib/subscription-dates"
 import { useServerNow } from "@/lib/server-clock"
 import { formatDateTime } from "@/lib/datetime"
@@ -302,8 +302,7 @@ function BasketEditor({ draft, item, audience, changes, price, timing, isSubmitt
 
 // Only staff are asked, and only for fewer seats. Anything else leaves the request without a reading.
 function withoutOtherReadings(draft: LicenseBasketDraft, admin: boolean, item?: LicenseSubscriptionSummaryItem): LicenseBasketDraft {
-  return admin && isSeatReduction(draft.actionType, draft.requestedQuantity, item?.quantity) ? draft
-    : { ...draft, assignedSeats: undefined, assignedSeatsDate: undefined, assignedSeatsTime: undefined }
+  return admin && isSeatReduction(draft.actionType, draft.requestedQuantity, item?.quantity) ? draft : withoutSeatFields(draft)
 }
 
 function SeatEntry({ draft, item, now, disabled, onUpdate }: {
@@ -313,7 +312,7 @@ function SeatEntry({ draft, item, now, disabled, onUpdate }: {
   if (!isSeatReduction(draft.actionType, draft.requestedQuantity, item?.quantity)) return null
   const reading = readSeatFields(draft, now).reading
   return <div className="license-console-span-full">
-    <AssignedSeatsFields value={draft} now={now} disabled={disabled} onChange={patch => onUpdate(draft.id, patch)} />
+    <AssignedSeatsFields value={draft} now={now} disabled={disabled} subscriptionId={item?.partnerCenterSubscriptionId} onChange={patch => onUpdate(draft.id, patch)} />
     <p className="license-console-muted-copy" role="status">Purchased seats {formatNumber(item?.quantity)} · Requested total {formatNumber(Number(draft.requestedQuantity))} · {
       reading ? `Assigned seats ${formatNumber(reading.assignedSeats)}, entered by staff` : assignedUnknown}</p>
     {reading && Number(draft.requestedQuantity) < reading.assignedSeats && <p role="alert">{belowAssignedWarning}</p>}

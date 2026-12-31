@@ -180,6 +180,13 @@ export function stillOpen(actions: RequestItem[], read: RequestItem, decision: D
   return Boolean({ approve: row.canDecide && awaitsApproval(row), reopen: row.canReopen, reject: row.canReportIncomplete || row.canDecide, complete: row.canComplete, cancel: row.canCancel, delete: row.canDelete }[decision])
 }
 
+/** The row an open dialog must show instead, when what it displays was replaced without changing the request. */
+export function replacedRow(actions: RequestItem[], read: RequestItem) {
+  const row = actions.find(item => item.id === read.id && item.customerId === read.customerId)
+  const shown = (item: RequestItem) => JSON.stringify([item.alreadyVisible?.readAt, item.seatEvidence?.assigned?.enteredAt, item.seatEvidence?.belowAssigned])
+  return row && shown(row) !== shown(read) ? row : null
+}
+
 const scrollKeys = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "])
 
 export default function RequestsTable({ userId, audience, requestId, allCustomers, onChange, azure, view: chosen, onView, embedded, server, exportTarget, send = fetch }: Props) {
@@ -248,9 +255,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     if (!stillOpen(available, dialog.row, dialog.decision)) {
       setDialog(null)
       setNotice({ message: "This request changed. Nothing was saved. Check its status before trying again.", error: true })
-    } else if (dialog.row.alreadyVisible) {
-      const latest = available.find(item => item.id === dialog.row.id)!
-      if (latest.alreadyVisible?.readAt !== dialog.row.alreadyVisible.readAt) setDialog({ ...dialog, row: latest })
+    } else {
+      const latest = replacedRow(available, dialog.row)
+      if (latest) setDialog({ ...dialog, row: latest })
     }
   }
 
@@ -468,7 +475,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
         disabled={!seats.remove && !readSeatFields(seats.fields, now).reading}>
         <p>{seats.row.customerName && <>{seats.row.customerName} · </>}<strong>{title(seats.row)}</strong></p>
         {seats.remove ? <p>The request then shows the assigned seats as not known. The activity log keeps the entry.</p>
-          : <AssignedSeatsFields label="Assigned seats" value={seats.fields} now={now}
+          : <AssignedSeatsFields label="Assigned seats" value={seats.fields} now={now} subscriptionId={seats.row.partnerCenterSubscriptionId}
             onChange={patch => setSeats(current => current && { ...current, fields: { ...current.fields, ...patch } })} />}
       </RequestDialog>}
     </section>
