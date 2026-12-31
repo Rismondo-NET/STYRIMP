@@ -122,12 +122,12 @@ export default function AttentionPanel({ scope, name, overview, unavailable, pre
         {loading || pending || (!snapshot && !failed) ? <p role="status">Checking for alerts…</p>
           : failed ? <p role="alert">{blocked ? "Alerts could not be loaded. Choose an available customer on Overview." : "Alerts could not be loaded. Check your connection and refresh alerts."}</p>
           : <>
-            {(["error", "attention"] as const).map(state => {
+            {!customerId ? <AttentionRows items={items} named silence={silence} /> : (["error", "attention"] as const).map(state => {
               const rows = items.filter(item => item.state === state)
               if (!rows.length) return null
               return <section key={state}>
                 <h3>{state === "error" ? "Needs action" : "For review"} <span>({rows.length})</span></h3>
-                <AttentionRows items={rows} named={!customerId} silence={silence} />
+                <AttentionRows items={rows} silence={silence} />
               </section>
             })}
             {snapshot?.missingInventory ? <p role="status">Some device inventory has no saved copy. Open Devices to check the inventory.</p>

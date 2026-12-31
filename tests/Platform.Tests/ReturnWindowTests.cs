@@ -89,14 +89,14 @@ public sealed class ReturnWindowTests
     }
 
     [Fact]
-    public void Old_data_never_shows_an_open_window_and_carries_no_date()
+    public void Old_data_keeps_recorded_deadlines_until_they_pass_but_a_future_sync_is_unchecked()
     {
         var now = At("2027-01-02T12:00:00Z");
-        var summary = ReturnWindows.Summarize(true, Stored(now.AddHours(-49), Unread("a"), Unread("b")), now);
+        var summary = ReturnWindows.Summarize(true, Stored(now.AddHours(-49), Window("a", now.AddHours(1)), Window("b", now)), now);
         Assert.NotNull(summary);
-        Assert.True(summary.SyncNeeded);
-        Assert.Equal(2, summary.Count);
-        Assert.Empty(summary.Closing);
+        Assert.False(summary.SyncNeeded);
+        Assert.Equal(1, summary.Count);
+        Assert.Equal(now.AddHours(1), Assert.Single(summary.Closing).Until);
         Assert.Equal(now.AddHours(-49), summary.SyncedAt);
         // A sync from the future is not a sync.
         Assert.True(ReturnWindows.Summarize(true, Stored(now.AddMinutes(1), Unread("a")), now)!.SyncNeeded);

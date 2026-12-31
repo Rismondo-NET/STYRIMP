@@ -254,7 +254,8 @@ export function partnerSummary(source: CustomerListItem[] | CustomerFigures, dat
     const rows = new Map(data.customers.map(c => [c.id, c]))
     if (rows.size !== customers.length || data.customers.length !== customers.length ||
         customers.some(c => rows.get(c.id)?.status !== c.status)) throw new Error("Customer list changed")
-    const snapshot = storedAttention({ ...data, accessPaused: false }, scope)
+    // This page combines first reads of Devices and Licenses into one prompt below.
+    const snapshot = storedAttention({ ...data, accessPaused: false }, scope, true)
     const orders = active.reduce((sum, c) => {
       const licenses = rows.get(c.id)?.licenses
       if (licenses?.waiting == null || licenses.toOrder == null || !Number.isInteger(licenses.waiting) || !Number.isInteger(licenses.toOrder)) throw new Error("Missing order counts")
@@ -262,6 +263,7 @@ export function partnerSummary(source: CustomerListItem[] | CustomerFigures, dat
     }, 0)
     const missing = active.flatMap(c => {
       const row = rows.get(c.id)!
+      // The overview groups include Azure-only customers, whose scheduled license sync is paused.
       const areas = [
         c.allowedModules.includes("autopilot") && !row.devices?.syncedAt && !failed.has(c.id) && "Devices",
         (c.allowedModules.includes("licenses") || c.allowedModules.includes("azure")) && !row.licenses?.licensesLastSyncSuccessAt && "Licenses",
