@@ -24,9 +24,9 @@ export const invoiceList: Invoice[] = [
     return { invoiceNumber: `INV-FIC-${day.slice(0, 4)}${day.slice(5, 7)}A`, currency: "EUR", invoiceDate: day, lineCount: i === 12 ? 120 : 40 + i,
       subtotal: Math.round(total / 1.2 * 100) / 100, tax: Math.round(total / 6 * 100) / 100, total, importedAt: `${day}T04:12:00Z`,
       complete: i !== 13 && i !== 2, matchedAmount: i === 13 || i === 2 ? null : "total" as const,
-      // The newest one does not add up to the listed amount.
       // Verified once, then Microsoft listed another amount: the verified lines are kept.
       ...(i === 2 && { wasVerified: true, listedAmount: `${total + 12}.5`, lineSum: `${total}`, comparedSum: "total" as const, difference: "12.5" }),
+      // The newest one does not add up to the listed amount.
       ...(i === 13 && { listedAmount: `${total}.01`, lineSum: `${total}`, comparedSum: "total" as const, difference: "0.01" }) }
   }),
   { invoiceNumber: "INV-FIC-202611B", currency: "USD", invoiceDate: "2026-11-09", lineCount: 6, subtotal: 410, tax: 0, total: 410,

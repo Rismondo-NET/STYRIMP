@@ -73,7 +73,7 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await wait('!document.querySelector("dialog[open]")')
 
   await visit(base + "&invoice=INV-FIC-202612A")
-  await wait(text("Not verified. Microsoft lists"))
+  await wait(text("Not verified. ") + " && " + text("Microsoft lists"))
   assert.ok(await evaluate(text("Sum of the lines with tax") + " && " + text("Difference: +\u2060€") + " && " + text("first export STYRIMP stored")))
   await fits("mismatch")
   // Verified once: the lines stay and the new listed amount stands beside their sum.
