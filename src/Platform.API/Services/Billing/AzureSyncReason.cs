@@ -44,6 +44,7 @@ internal static class AzureSyncReason
         ["manifest-expired"] = ("manifest", "The file list of the export was unavailable."),
         ["download-refused"] = ("download", "Microsoft storage refused the download or its access expired."),
         ["download-interrupted"] = ("download", "The download from Microsoft storage was interrupted."),
+        ["download-too-slow"] = ("download", "The connection to Microsoft storage was too slow for this export."),
         ["file-size"] = ("download", "A usage file is too large or arrived incomplete."),
         ["file-damaged"] = ("file", "A usage file is damaged."),
         ["file-limit"] = ("file", "The usage files are larger than STYRIMP accepts."),
@@ -111,6 +112,7 @@ internal static class AzureSyncReason
             "manifest-expired" => Wait("Microsoft answered the request for the file list with 404 or 410."),
             "download-refused" => Wait("Microsoft storage answered the download with 403 or 410."),
             "download-interrupted" => Wait("The transfer from Microsoft storage was interrupted or the storage answered with an error."),
+            "download-too-slow" => new("local", true, "The files did not all arrive within the time STYRIMP allows for one export, so nothing from it was stored. Check how fast this server downloads from Microsoft storage and whether a proxy or firewall slows HTTPS down. Then choose Sync now.", "failure-guide"),
             "manifest-tenant" => new("verify", true, "The export names a different partner tenant than the one configured for STYRIMP - Partner Center. Compare the partner tenant ID there with your partner tenant, then choose Sync now.", "app-registrations"),
             "row-currency" => new("verify", true, "The usage lines use a different currency than the partner billing currency in Settings > Region. Compare it with the billing currency of your partner account, then choose Sync now.", "region-settings"),
             _ => code switch

@@ -235,16 +235,20 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
                 return new("disabled", null);
 
             last = customer.LicensesLastSyncSuccessAt;
-            var failed = customer.LicensesLastSyncStatus == "failed" ? customer.LicensesLastSyncAttemptAt : null;
+            // A time ahead of the clock says nothing about the inventory. A few minutes allow for clock drift. Such times are
+            // dropped before the latest one is chosen, so they cannot hide a real success or failure.
+            var ahead = Ahead();
+            var failed = customer.LicensesLastSyncStatus == "failed" && customer.LicensesLastSyncAttemptAt <= ahead
+                ? customer.LicensesLastSyncAttemptAt : null;
             if (devices)
             {
-                var history = await db.AuditEvents.Where(e => e.CustomerId == id &&
+                var history = await db.AuditEvents.Where(e => e.CustomerId == id && e.CreatedAt <= ahead &&
                         (e.Action == "autopilot.partner_center_sync.completed" || e.Action == "autopilot.partner_center_sync.failed"))
                     .GroupBy(e => e.Action).Select(g => new { g.Key, At = g.Max(e => e.CreatedAt) }).ToListAsync(token);
-                var rows = await db.AutopilotPartnerCenterDevices.Where(d => d.CustomerId == id)
+                var rows = await db.AutopilotPartnerCenterDevices.Where(d => d.CustomerId == id && d.SyncedAt <= ahead)
                     .MaxAsync(d => (DateTimeOffset?)d.SyncedAt, token);
                 last = new[] { rows, history.Find(e => e.Key.EndsWith(".completed"))?.At,
-                    deviceSuccess.TryGetValue(id, out var saved) ? saved : (DateTimeOffset?)null }.Max();
+                    deviceSuccess.TryGetValue(id, out var saved) ? saved : (DateTimeOffset?)null }.Where(t => !(t > ahead)).Max();
                 failed = history.Find(e => e.Key.EndsWith(".failed"))?.At;
             }
             if (!(devices ? customer.AutopilotPartnerCenterSyncEnabled : customer.LicensesSyncEnabled))
@@ -252,10 +256,10 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
 
             var now = DateTimeOffset.UtcNow;
             var retry = PauseUntil();
-            if (failures.TryGetValue((id, devices), out var recent) && (failed == null || recent > failed)) failed = recent;
-            if (failed is { } at && (last == null || at > last) && at.AddMinutes(5) > retry) retry = at.AddMinutes(5);
+            if (failures.TryGetValue((id, devices), out var recent) && recent <= ahead && (failed == null || recent > failed)) failed = recent;
+            if (failed is { } at && (last == null || last > ahead || at > last) && at.AddMinutes(5) > retry) retry = at.AddMinutes(5);
             if (retry > now) return new("waiting", last, retry);
-            if (last > now - Limit(devices, reason)) return new("current", last);
+            if (last > now - Limit(devices, reason) && last <= ahead) return new("current", last);
 
             var trigger = scheduled ? "scheduled" : "view";
             if (devices)
@@ -282,6 +286,8 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
         finally { if (!scheduled) slots.Release(); }
     }
 
+    private static DateTimeOffset Ahead() => DateTimeOffset.UtcNow.AddMinutes(5);
+
     private DateTimeOffset PauseUntil() { lock (gate) return pausedUntil; }
 
     /// <summary>When Partner Center asked this process to wait, or null. Only this process knows it.</summary>
@@ -292,7 +298,8 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
     {
         if (trigger == "manual" || changed) return true;
         var since = DateTimeOffset.UtcNow.AddDays(-1);
-        var previous = await db.AuditEvents.Where(e => e.CustomerId == id && e.CreatedAt > since &&
+        var ahead = Ahead();
+        var previous = await db.AuditEvents.Where(e => e.CustomerId == id && e.CreatedAt > since && e.CreatedAt <= ahead &&
                 (e.Action == prefix + ".completed" || e.Action == prefix + ".failed"))
             .OrderByDescending(e => e.CreatedAt).Select(e => e.Action).FirstOrDefaultAsync(token);
         return previous != prefix + (success ? ".completed" : ".failed");
