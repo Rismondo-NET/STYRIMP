@@ -127,6 +127,11 @@ export function registrationRequest(state: string | null): typeof fetch {
   return async (input, init) => {
     const path = new URL(String(input), "http://preview.invalid").pathname
     if (init?.method === "POST" && (path.endsWith("/devices/upload") || path.endsWith("/device-groups"))) {
+      if (state === "held") return new Promise<Response>(resolve => {
+        window.dispatchEvent(new Event("preview-registration-sent"))
+        window.addEventListener("preview-registration-accept", () =>
+          resolve(Response.json({ operationId: "preview-upload", status: "accepted" }, { status: 202 })), { once: true })
+      })
       if (state === "registration-review") {
         submissions++
         if (submissions === 1) return Response.json({ error: { code: "PARTNER_CENTER_NOT_SENT", message: "No change was sent. Check access." } }, { status: 502 })

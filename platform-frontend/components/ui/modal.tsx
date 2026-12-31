@@ -45,6 +45,8 @@ export default function Modal({ title, description, children, headerAction, foot
     const initialField = dialog.querySelector<HTMLElement>('.modal-content select:not([disabled]), .modal-content input:not([type="file"]):not([disabled]), .modal-content textarea:not([disabled])')
     ;(initialField || focusable()[0] || dialog).focus()
     function handleKeyDown(event: KeyboardEvent) {
+      // A native dialog above this one handles its own Escape and Tab.
+      if (event.target instanceof Element && event.target.closest("dialog:modal") && !dialog!.contains(event.target)) return
       if (event.key === "Escape") {
         event.preventDefault()
         event.stopPropagation()

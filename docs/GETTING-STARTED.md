@@ -425,13 +425,16 @@ you cannot rename it later.
   Without headings, paste within a single identification method. The editor ignores Assigned User and shows a notice. **Templates** offers a CSV and a text-formatted
   Excel workbook. Copy cells from the workbook to the grid. CSV files can use commas, semicolons or tabs.
   Use UTF-8 for reliable import. Check leading zeros and exact spelling before submitting.
-- **Expand** gives you more room. Close the dialog and choose **Resume draft** to continue on this page.
-  Switching customer, leaving the page or reloading loses the draft. It is held only in memory.
+- **Expand** gives you more room. STYRIMP saves no draft. If you close the editor, switch customers or follow
+  a link with unsent details, choose **Keep editing** to stay or **Discard details** to leave. Your browser
+  may show its own warning when you go back, reload or close the tab. Signing out clears the form.
+- Stay on the page while registration is sending. If you lose the connection or close the tab, check
+  **Operations** and Partner Center before trying again.
 
 Review the destination and resolve highlighted rows. **Complete** means the required fields are filled.
 Register up to 5,000 devices in one request, with a final CSV of at most 10 MB. After acceptance,
 open **Operations** to check each result. If the outcome is unknown, check both Operations and Partner
-Center before unlocking the draft. Sending the same devices again can duplicate a request.
+Center before unlocking the form. Sending the same devices again can duplicate a request.
 
 ### Find, move and check devices
 
