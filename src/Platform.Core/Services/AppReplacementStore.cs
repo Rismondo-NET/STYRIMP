@@ -106,6 +106,13 @@ public sealed partial class EncryptedClientSecretStore
         catch (ClientSecretException) { return true; }
     }
 
+    // A readable open change. Unlike MspJournalPending, a damaged journal is not a change in progress.
+    public bool AppChangePending(string key)
+    {
+        try { return ReadAppPending(key == ClientSecretKeys.AzureAd) != null; }
+        catch (ClientSecretException) { return false; }
+    }
+
     internal AppSnapshot ReadApps(bool msp = false)
     {
         var snapshot = ReadEncrypted<AppSnapshot>(msp ? MspFile : AppFile, false);

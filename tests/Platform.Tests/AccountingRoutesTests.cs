@@ -236,7 +236,8 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
         var response = await admin.PostAsJsonAsync(Settings + "/check", new { revision = 2 }, Ct);
         Assert.Equal(expected, response.StatusCode);
         Assert.DoesNotContain("sensitive", await response.Content.ReadAsStringAsync(Ct));
-        await AssertCheck("failure", "Needs attention");
+        if (!throttle) await AssertCheck("failure", "Needs attention");
+        else Assert.False(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "accounting.check", Ct)));
         Assert.Equal(["/v1/info"], bridge.Paths);
     }
 
