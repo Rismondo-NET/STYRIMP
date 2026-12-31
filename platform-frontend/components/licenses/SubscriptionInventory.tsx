@@ -1,4 +1,4 @@
-import { currentSeats, laterReading, pauseUntil, seatExpiry, seatPath, seenTerm, shownTerm, subscribePause, subscribeSeen, type SeatReport, type TermAnswer } from "@/lib/reducible-seats"
+import { currentSeats, laterReading, pauseUntil, seatExpiry, seatPath, seenTerm, shownTerm, subscribePause, subscribeSeen, termDayOf, type SeatReport, type TermAnswer } from "@/lib/reducible-seats"
 import { useServerNow } from "@/lib/server-clock"
 import { readSeats, useReducibleSeats } from "./useReducibleSeats"
 import type { useSubscriptionPages } from "./useSubscriptionPages"
@@ -49,22 +49,23 @@ type Props = {
 }
 
 // What may be shown now. It moves on by the server's clock when a value expires, also while the page stays open.
-function useShownTerm(path: string | null, readAt: string | undefined, stored?: TermAnswer, report?: SeatReport | null, syncedAt?: string) {
+function useShownTerm(path: string | null, readAt: string | undefined, stored?: TermAnswer, report?: SeatReport | null, syncedAt?: string,
+  termEnd?: string | null) {
   const seen = useSyncExternalStore(subscribeSeen, () => seenTerm(path), () => seenTerm(path))
   const expiries = [stored, seen, report?.endOfTerm].map(term => Date.parse(term?.expiresAt ?? ""))
   const now = useServerNow(readAt, expiries.filter(Number.isFinite))
-  return shownTerm(now, stored, seen, report, syncedAt)
+  return shownTerm(now, stored, seen, report, syncedAt, termDayOf(termEnd))
 }
 
-type TermSource = { path: string | null; readAt?: string; stored?: TermAnswer; syncedAt?: string }
+type TermSource = { path: string | null; readAt?: string; stored?: TermAnswer; syncedAt?: string; termEnd?: string | null }
 
 function TermDetails({ item, base, preview, readAt }: { item: Item; base: string | null; preview?: Props["previewSeats"]; readAt?: string }) {
   const read = useReducibleSeats(base, [item])
   const report = base ? read(item) : preview?.(item) ?? null
-  return <TermResult report={report} stored={item.endOfTerm} path={base && seatPath(base, item.id)} readAt={readAt} syncedAt={item.lastSeenAt} details preview={!base} />
+  return <TermResult report={report} stored={item.endOfTerm} path={base && seatPath(base, item.id)} readAt={readAt} syncedAt={item.lastSeenAt} termEnd={item.termEnd} details preview={!base} />
 }
 
-function TermResult({ report: source, stored, path, readAt, syncedAt, details, preview }: TermSource & { report?: SeatReport | null; details?: boolean; preview: boolean }) {
+function TermResult({ report: source, stored, path, readAt, syncedAt, termEnd, details, preview }: TermSource & { report?: SeatReport | null; details?: boolean; preview: boolean }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (preview || !source) return
@@ -78,7 +79,7 @@ function TermResult({ report: source, stored, path, readAt, syncedAt, details, p
     return () => clearTimeout(timer)
   }, [source, now, preview])
   const report = !preview && source ? currentSeats(source, now) : source
-  const shown = useShownTerm(path, readAt, stored, source, syncedAt)
+  const shown = useShownTerm(path, readAt, stored, source, syncedAt, termEnd)
   const term = shown ? shown.label : report === undefined ? "Checking end of term…" : report?.notChecked ? "Not checked" : "Unknown"
   const note = shown ? shown.note : report?.readAt ? `Checked ${formatDateTime(report.readAt)}` : ""
   const value = <span role={details ? "status" : undefined} aria-label={details ? "End of term" : undefined}>
@@ -94,8 +95,8 @@ function TermResult({ report: source, stored, path, readAt, syncedAt, details, p
   </> : value
 }
 
-function StoredTermLine({ stored, path, readAt, syncedAt }: TermSource) {
-  const term = useShownTerm(path, readAt, stored, undefined, syncedAt)
+function StoredTermLine({ stored, path, readAt, syncedAt, termEnd }: TermSource) {
+  const term = useShownTerm(path, readAt, stored, undefined, syncedAt, termEnd)
   return term && <small>End of term: {term.label}{term.note && ` · ${term.note}`}</small>
 }
 
@@ -136,6 +137,7 @@ function PlannerTerm({ reader, item, preview, details, cart, path, readAt }: {
     }
   }, [reader, key, item.id, details])
   const result = <TermResult preview={!reader} details={details} stored={item.endOfTerm} path={path} readAt={readAt} syncedAt={item.lastSeenAt}
+    termEnd={item.termEnd}
     report={reader ? laterReading(report, cart) : preview?.(item) ?? null} />
   return details ? result : <span ref={cell}>{result}</span>
 }
@@ -172,7 +174,7 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
     { key: "renewal", label: planner ? "Term end date" : "Current term", width: planner ? 150 : 206, min: 140, max: 420, text: renewalLabel, sort: renewalSort,
       cell: item => planner ? formatDate(item.termEnd) : <>{renewalLabel(item)}
         {matchesSubscriptionStatus(item.status) && <small>{cancellationLabel(item, now)}</small>}
-        {staff && <StoredTermLine stored={item.endOfTerm} path={seatBase && seatPath(seatBase, item.id)} readAt={readAt} syncedAt={item.lastSeenAt} />}
+        {staff && <StoredTermLine stored={item.endOfTerm} path={seatBase && seatPath(seatBase, item.id)} readAt={readAt} syncedAt={item.lastSeenAt} termEnd={item.termEnd} />}
         {item.status?.trim().toLowerCase() === "not_returned" && <small>Last seen {formatDateTime(item.lastSeenAt)}</small>}
       </> },
     { key: "request", label: "Request", width: 182, min: 130, max: 360, text: requestLabel, cell: (item, position) => requestAction(item, undefined, position) ?? "—" },

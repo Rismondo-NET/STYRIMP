@@ -9,6 +9,8 @@ import { renewalDay } from "./renewal-requests.ts"
 export type TermAnswer = {
   state: string
   quantity?: number | null
+  /** The last day of the term the answer belongs to, as yyyy-MM-dd. */
+  termDay?: string
   /** The attempt that decided this answer. */
   attemptedAt?: string
   /** From this instant on a value is unknown. */
@@ -100,18 +102,40 @@ export function noteTerm(path: string, report: SeatReport | null, failedAt: stri
   seenListeners.forEach(notify => notify())
 }
 
-/** The answer that counts for one subscription: of the stored read, what this page read live and the report on screen. */
-export function decidingTerm(stored?: TermAnswer | null, seen?: TermAnswer, syncedAt?: string | null, report?: SeatReport | null) {
+/** The day a row shows as the end of its term, as yyyy-MM-dd in Vienna. Null when it shows none. */
+export function termDayOf(termEnd?: string | null) {
+  const at = Date.parse(termEnd ?? "")
+  return Number.isFinite(at) ? new Date(viennaDayNumber(at) * 86_400_000).toISOString().slice(0, 10) : null
+}
+
+/**
+ * An instruction counts only beside the term it belongs to. One for another day shows that the term was replaced: it is
+ * still the newest attempt, and Unknown is all it says here. One without a day never takes the place of what a row with a
+ * day shows. An Unknown answer, a failed read among them, only takes a claim away and always counts.
+ */
+function forDay(answer: TermAnswer | null | undefined, day?: string | null) {
+  if (!answer || endOfTermLabel(answer) === "Unknown" || (answer.termDay ?? null) === (day ?? null)) return answer
+  return answer.termDay ? { state: "unknown", attemptedAt: answer.attemptedAt } : undefined
+}
+
+/**
+ * The answer that counts for one subscription: of the stored read, what this page read live and the report on screen.
+ * `day` is the term day the row shows.
+ */
+export function decidingTerm(stored?: TermAnswer | null, seen?: TermAnswer, syncedAt?: string | null, report?: SeatReport | null,
+  day?: string | null) {
   // A sync after a live read can have replaced the term. The stored read answers for the new one.
   const kept = seen && !seen.failedAt && Date.parse(syncedAt ?? "") > attempted(seen) ? undefined : seen
-  return newerTerm(newerTerm(stored, kept), report?.renewalInProgress ? undefined : report?.endOfTerm)
+  const live = report?.renewalInProgress ? undefined : report?.endOfTerm
+  return newerTerm(newerTerm(forDay(stored, day), forDay(kept, day)), forDay(live, day))
 }
 
 /** What may be shown now as the end of term of one subscription. Null when nothing says anything. */
-export function shownTerm(now: number, stored?: TermAnswer | null, seen?: TermAnswer, report?: SeatReport | null, syncedAt?: string | null) {
+export function shownTerm(now: number, stored?: TermAnswer | null, seen?: TermAnswer, report?: SeatReport | null, syncedAt?: string | null,
+  day?: string | null) {
   // In a preview nothing is kept. A report that failed there speaks for itself.
   if (!seen && report !== undefined && (!report || report.renewalInProgress)) return storedTerm({ state: "unknown" }, now)
-  return storedTerm(decidingTerm(stored, seen, syncedAt, report), now)
+  return storedTerm(decidingTerm(stored, seen, syncedAt, report, day), now)
 }
 
 type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }

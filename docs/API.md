@@ -1531,16 +1531,21 @@ All three apply the same Azure visibility as the full subscription list.
   `renewalRequest`.
 
   **Stored end of term.** On the partner routes (`/page`, `/lookup` and the full admin list), an active license
-  subscription with a term adds optional `endOfTerm` `{ state, quantity, readAt, failedAt, attemptedAt, expiresAt }`
+  subscription with a term adds optional `endOfTerm` `{ state, quantity, readAt, failedAt, attemptedAt, expiresAt, termDay }`
   once a read was stored or tried. `state` is `renew`, `change` (with `quantity`), `extended`, `cancel` or `unknown`.
   It is `unknown` when the value has expired, belongs to another term or a later read failed or could not be stored.
   `readAt` (UTC) is the last read that gave a value and `failedAt` is present only when the last attempt failed.
   Customer routes never contain it.
 
   **One rule for every end-of-term answer**, in this list, in `reducible-seats` and in `termEnds` of the Attention
-  route. The server computes two instants (UTC), and clients only compare and expire:
+  route. The server computes the term day and two instants (UTC), and clients only compare and expire:
+  - `termDay` (`yyyy-MM-dd`) is the last day of the term the answer belongs to. An instruction is shown only beside a
+    term that ends on that day in Europe/Vienna. A newer answer for another day means the term was replaced, so the row
+    is `unknown` until its inventory is read again. An answer without `termDay` never replaces what a row with a term
+    end shows. An `unknown` answer always counts.
   - `attemptedAt` is the read that decided the answer, successful or failed. Between two answers for one
-    subscription the newer one counts, and `unknown` on a tie. It says nothing about seat figures.
+    subscription the newer one counts, and `unknown` on a tie, on the server too: a value and a failure stored for the
+    same microsecond are a failure. It says nothing about seat figures.
   - `expiresAt` comes with a value. It is `attemptedAt` plus 48 hours or the end of the term's last day in
     Europe/Vienna, whichever is earlier. From that instant on the value is `unknown`, also on an open page.
   The value comes from the same subscription read as `reducible-seats`, which also stores it, as does the check of
@@ -1548,7 +1553,7 @@ All three apply the same Azure visibility as the full subscription list.
   (Europe/Vienna) of active customers with Licenses allowed and automatic license sync on: at most 50 a run and 10 per
   customer while others wait, each at most once per Vienna day and not within two hours of the last attempt, also when
   the term changed since. Each one is checked again directly before its read. A result that could not be saved counts as
-  that day's attempt and hides the older value as `unknown`. The API keeps this in memory only, so after a restart the
+  that day's attempt and hides the older value as `unknown`. The API keeps this in memory only, per customer, so after a restart the
   older value shows again until it expires and the subscription may be asked again. A 429 ends the run. Every reader dates its result by the time it asked, so
   a slow answer does not replace a later one. A stored change of the action, date or seats, and a first failure after a good read, is audited as
   `licenses.end_of_term.checked` for partner administrators.
@@ -1633,7 +1638,7 @@ visible again or the reduction changes. The response `Date` sets the reference t
 
 Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. The auto-renew flag does not establish the end-of-term action; the subscription list shows only what a read of this kind stored. Missing or ambiguous instructions give `unknown`. So does an answer for another term than the inventory names, a term the inventory names but that cannot be read in full, and a cached answer followed by a failed read. Only when the inventory names no term at all is the answer shown as it is. A later stored value replaces a cached answer and has no `effectiveDate`.
 
-That `endOfTerm` also carries optional `attemptedAt`, `expiresAt` and `failedAt` (see the rule under Subscription pages). `attemptedAt` can be later than `readAt`, which stays the time of the seat figures: a cached answer can be followed by a newer successful or failed read. When a read fails with 404, 409 or 502 and counts as an attempt, the error body of the administrator route adds `attemptedAt` beside `message`. A throttled read or sign-in is not an attempt. A failed read appears as Unknown in the drawer.
+That `endOfTerm` also carries optional `termDay`, `attemptedAt`, `expiresAt` and `failedAt` (see the rule under Subscription pages). `termDay` is absent when the inventory names no term. `attemptedAt` can be later than `readAt`, which stays the time of the seat figures: a cached answer can be followed by a newer successful or failed read. When a read fails with 404, 409 or 502 and counts as an attempt, the error body of the administrator route adds `attemptedAt` beside `message`. A throttled read or sign-in is not an attempt. A failed read appears as Unknown in the drawer.
 
 Windows are ordered by deadline. Only unexpired windows count, even on a cache hit. Without details, the provider total applies. Missing or invalid information gives `reported: false`, `total: null` and an empty array. A reported zero means no seats can be returned now. These figures are advisory and never restrict a local request.
 
@@ -2015,7 +2020,7 @@ Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devic
   `newestAt` (last change of these requests) and `nextDate` (earliest date still ahead). It includes requests
   awaiting approval as well as approved ones. These never enter `toOrder`.
 - `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. `ending` means auto-renew off and calls for a check, without predicting cancellation. `renewing` means auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
-- `licenses.termEnds` is null for customer users and other than `Partner.Admin`. For partner administrators it lists `{ key, subscriptionId, state, quantity, readAt, attemptedAt, expiresAt }` for the keys in `endingKeys` and `renewingKeys` whose stored end of term is usable: not expired, for the current term and not followed by a failed or unsaved read. `subscriptionId` is the local subscription row. A key without an entry is unknown. A newer read on the same page replaces the entry by the end-of-term rule under Subscription pages. It does not change any alert ID.
+- `licenses.termEnds` is null for customer users and other than `Partner.Admin`. For partner administrators it lists `{ key, subscriptionId, state, quantity, readAt, attemptedAt, expiresAt, termDay }` for the keys in `endingKeys` and `renewingKeys` whose stored end of term is usable: not expired, for the current term and not followed by a failed or unsaved read. `subscriptionId` is the local subscription row. A key without an entry is unknown. A newer read on the same page replaces the entry by the end-of-term rule under Subscription pages. It does not change any alert ID.
 - `licenses.returnWindows` is optional and only for partner staff with access to licenses whose role is exactly `Partner.Admin` (casing included). Customer users, `Partner.DeviceOperator` and other spellings receive null. It is null too when nothing closes soon, and for an inactive customer. For active customers, partner administrators retain stored deadlines even when the customer lacks permission for Licenses or Auto-sync is off. The object is `{ syncNeeded, count, closing, syncedAt }` for active subscriptions whose stored `cancellationAllowedUntilDate` lies after `readAt` and no later than 48 hours after it. The comparison uses UTC instants. A deadline exactly at `readAt` is closed, one exactly 48 hours ahead is included. `closing` lists `{ id, until, name }` (Partner Center subscription ID, UTC deadline and the subscription's display name, at most 120 characters) with the nearest deadline first. Azure plans and legacy subscriptions appear only when Microsoft stored a date. The windows and the customer's sync time are read in one statement and only rows saved by that sync count, so a sync running in parallel cannot mix old and new data. `syncedAt` is the time of that sync. The 48 hours limit how far ahead the deadline can be. A complete sync of any age supplies `closing` until the deadline passes, even after a later attempt failed. For an unconfirmed deadline, the console shows the inventory time and directs staff to sync before acting. The Subscriptions filter and export still require a sync within 48 hours. For a sync in the future, only the calendar day is checked for possible deadlines. Then `syncNeeded` is true, `closing` is empty and `count` is an upper bound. No open window is claimed. The date says until when Microsoft allows a cancellation or seat reduction, never how many seats can be returned. The keys `id` and `until` distinguish a changed set from a silenced alert. The console merges `syncNeeded` into the customer's existing sync alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
 - `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.

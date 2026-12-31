@@ -468,9 +468,87 @@ public sealed class EndOfTermJobTests(DatabaseFactory host) : IClassFixture<Data
         foreach (var shown in new[] { drawer, list, alert })
             Assert.Equal(midnight, shown.GetProperty("expiresAt").GetDateTimeOffset());
         Assert.Equal(item.Id, alert.GetProperty("subscriptionId").GetGuid());
+        foreach (var shown in new[] { drawer, list, alert })
+            Assert.Equal(End(1).ToString("yyyy-MM-dd"), shown.GetProperty("termDay").GetString());
         foreach (var shown in new[] { list, alert })
             Assert.Equal(drawer.GetProperty("attemptedAt").GetDateTimeOffset().ToUnixTimeMilliseconds(),
                 shown.GetProperty("attemptedAt").GetDateTimeOffset().ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
+    public async Task A_drawer_answer_after_a_sync_replaced_the_term_names_the_new_term_day()
+    {
+        var owner = await Customer();
+        var item = await Subscription(owner, s => s.CommitmentEndAt = End(3));
+        var staff = await host.AddPartnerAsync();
+        // The sync runs while the page with the old term is still open.
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == item.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CommitmentEndAt, End(368)).SetProperty(s => s.LastSeenAt, DateTimeOffset.UtcNow)));
+        Answer(item, () => new(null, new("renew"), null, End(368)));
+
+        var term = (await staff.GetFromJsonAsync<JsonElement>(Seats(item), Token)).GetProperty("endOfTerm");
+
+        Assert.Equal(("renew", End(368).ToString("yyyy-MM-dd")),
+            (term.GetProperty("state").GetString(), term.GetProperty("termDay").GetString()));
+    }
+
+    // A success and a failure at the same stored time: storage keeps microseconds, so the two cannot be told apart.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task At_the_same_stored_time_the_list_and_the_drawer_show_unknown(bool failureFirst)
+    {
+        var owner = await Customer();
+        var item = await Subscription(owner);
+        var last = DateOnly.FromDateTime(End().UtcDateTime);
+        Answer(item, () => new(null, new("cancel"), null, End()));
+        var staff = await host.AddPartnerAsync();
+        var list = $"/api/v1/admin/customers/{owner.Id}/licenses/subscriptions";
+        async Task<string?> Listed() => (await staff.GetFromJsonAsync<JsonElement>(list, Token))[0]
+            .GetProperty("endOfTerm").GetProperty("state").GetString();
+        var drawer = await staff.GetFromJsonAsync<JsonElement>(Seats(item), Token);
+        Assert.Equal("cancel", drawer.GetProperty("endOfTerm").GetProperty("state").GetString());
+        var at = drawer.GetProperty("readAt").GetDateTimeOffset();
+        if (failureFirst)
+        {
+            at = Past(0);
+            await Store(item, null, at);
+            await Store(item, new("cancel", last, null, at), at);
+        }
+        else await Store(item, null, at);
+
+        Assert.Equal("unknown", await Listed());
+        var cached = await staff.GetFromJsonAsync<JsonElement>(Seats(item), Token);
+        Assert.Equal("unknown", cached.GetProperty("endOfTerm").GetProperty("state").GetString());
+        Assert.Single(Calls(owner));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task At_the_same_time_the_job_leaves_unknown(bool jobFails)
+    {
+        var owner = await Customer();
+        var item = await Subscription(owner);
+        var last = DateOnly.FromDateTime(End().UtcDateTime);
+        // Between two microseconds, as a clock gives it.
+        var at = Past(0).AddTicks(7);
+        Answer(item, () =>
+        {
+            // Another reader finishes with the opposite result, dated the same instant.
+            Store(item, jobFails ? new("renew", last, null, at) : null, at).GetAwaiter().GetResult();
+            if (jobFails) throw new PartnerCenterApiException("private", "private", HttpStatusCode.Conflict);
+            return new(null, new("renew"), null, End());
+        });
+        await using (var scope = host.Factory.Services.CreateAsyncScope())
+            await ActivatorUtilities.CreateInstance<EndOfTermReadJob>(scope.ServiceProvider, new At(at)).RunAsync(Token);
+
+        Assert.Single(Calls(owner));
+        var stored = EndOfTermStored.Read(await Row(item));
+        Assert.True(stored.Failed);
+        var staff = await host.AddPartnerAsync();
+        var list = await staff.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{owner.Id}/licenses/subscriptions", Token);
+        Assert.Equal("unknown", list[0].GetProperty("endOfTerm").GetProperty("state").GetString());
     }
 
     [Fact]
@@ -540,6 +618,11 @@ public sealed class EndOfTermJobTests(DatabaseFactory host) : IClassFixture<Data
         var method = typeof(EndOfTermReadJob).GetMethod(nameof(EndOfTermReadJob.RunAsync))!;
         Assert.Single(method.GetCustomAttributes(typeof(DisableConcurrentExecutionAttribute), false));
         Assert.Equal(0, ((AutomaticRetryAttribute)method.GetCustomAttributes(typeof(AutomaticRetryAttribute), false).Single()).Attempts);
+    }
+
+    private sealed class At(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private sealed record Item(Guid Id, Guid ProviderId, Guid CustomerId, string PartnerCenterId);

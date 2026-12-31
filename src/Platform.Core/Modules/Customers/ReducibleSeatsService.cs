@@ -46,7 +46,7 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
         if (!cache.TryGetValue(key, out Snapshot? read) || read is null)
         {
             // An answer is as old as its question. A slow one must not count as newer than what was read while it was on its way.
-            var attemptedAt = DateTimeOffset.UtcNow;
+            var attemptedAt = EndOfTermReading.Microseconds(DateTimeOffset.UtcNow);
             try
             {
                 var details = await partnerCenter.Value.GetSubscriptionDetailsAsync(row.PartnerCenterId, providerId, token);

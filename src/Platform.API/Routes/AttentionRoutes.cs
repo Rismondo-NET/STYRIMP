@@ -190,14 +190,15 @@ public static class AttentionRoutes
                         // What was read for the due subscriptions. A key without an entry is unknown. Partner administrators only.
                         TermEnds = !admin || !partner ? null : due!.Select(s => (s.Key, s.Row.RowId, Read: Term(new()
                             {
-                                Id = s.Row.RowId, PartnerCenterSubscriptionId = s.Row.Id, Status = "active", RawPayload = s.Row.RawPayload,
+                                Id = s.Row.RowId, CustomerId = row.Id, PartnerCenterSubscriptionId = s.Row.Id, Status = "active",
+                                RawPayload = s.Row.RawPayload,
                                 CommitmentEndAt = s.Row.CommitmentEndAt, EndOfTerm = s.Row.EndOfTerm, EndOfTermReadAt = s.Row.EndOfTermReadAt
                             }, readAt)))
                             .Where(s => s.Read != null && s.Read.Action != "unknown")
                             .Select(s => new
                             {
                                 s.Key, SubscriptionId = s.RowId, State = s.Read!.Action, s.Read.Quantity, s.Read.ReadAt,
-                                AttemptedAt = s.Read.ReadAt, s.Read.ExpiresAt
+                                AttemptedAt = s.Read.ReadAt, s.Read.ExpiresAt, TermDay = s.Read.EffectiveDate
                             }),
                         ReturnWindows = windows == null ? null : ReturnWindows.Summarize(row.Status == "active",
                             windows.GetValueOrDefault(row.Id), readAt),

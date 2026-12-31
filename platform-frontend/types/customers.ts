@@ -102,7 +102,7 @@ export type LicenseSubscriptionSummaryItem = {
   isAzurePlan: boolean
   isUsageBased?: boolean
   /** The stored read of what happens at the end of the term. Partner administrators only. */
-  endOfTerm?: { state: string; quantity?: number; readAt?: string; failedAt?: string; attemptedAt?: string; expiresAt?: string }
+  endOfTerm?: { state: string; quantity?: number; readAt?: string; failedAt?: string; attemptedAt?: string; expiresAt?: string; termDay?: string }
   /** Whether a request can be placed for the next renewal. The reason is a plain sentence for when it cannot. */
   renewalPlan?: { syncedAt?: string | null; seatsLastMonth: number | null; openRequestId: string | null; stale: boolean; unavailableReason: string | null }
   renewalRequest?: { possible: boolean; cancellationPossible?: boolean; date: string | null; reason: string | null }

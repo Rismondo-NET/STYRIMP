@@ -349,18 +349,18 @@ public sealed class EndOfTermReadTests
         var item = Candidate(Customer(), 20).Subscription;
         var reading = new EndOfTermReading("cancel", Today.AddDays(20), null, Now.AddHours(-47));
 
-        Assert.Equal(new("cancel", null, reading.ReadAt, null, reading.ReadAt, reading.ReadAt.AddHours(48)),
+        Assert.Equal(new("cancel", null, reading.ReadAt, null, reading.ReadAt, reading.ReadAt.AddHours(48), Today.AddDays(20)),
             new EndOfTermStored(reading).View(item, Now));
         // A failure before the value says nothing about it.
         Assert.Equal("cancel", new EndOfTermStored(reading, Now.AddHours(-48)).View(item, Now)!.State);
-        Assert.Equal(new("unknown", null, reading.ReadAt, Now.AddHours(-1), Now.AddHours(-1)),
+        Assert.Equal(new("unknown", null, reading.ReadAt, Now.AddHours(-1), Now.AddHours(-1), null, Today.AddDays(20)),
             new EndOfTermStored(reading, Now.AddHours(-1)).View(item, Now));
         Assert.Equal("unknown", new EndOfTermStored(reading).View(item, Now.AddHours(2))!.State);
-        Assert.Equal(new("unknown", null, null, Now, Now), new EndOfTermStored(FailedAt: Now).View(item, Now));
+        Assert.Equal(new("unknown", null, null, Now, Now, null, Today.AddDays(20)), new EndOfTermStored(FailedAt: Now).View(item, Now));
         Assert.Null(new EndOfTermStored().View(item, Now));
 
         item.CommitmentEndAt = End(21);
-        Assert.Equal(new("unknown", null, reading.ReadAt, null, reading.ReadAt), new EndOfTermStored(reading).View(item, Now));
+        Assert.Equal(new("unknown", null, reading.ReadAt, null, reading.ReadAt, null, Today.AddDays(21)), new EndOfTermStored(reading).View(item, Now));
         item.Status = "deleted";
         Assert.Null(new EndOfTermStored(reading).View(item, Now));
     }
@@ -417,12 +417,12 @@ public sealed class EndOfTermReadTests
         Keep(new(reading));
 
         // A value that could not be saved: the older one is out of date, but nothing failed.
-        EndOfTermUnsaved.Note(item.Id, Now.AddHours(-2), failed: false);
+        EndOfTermUnsaved.Note(item.CustomerId, item.Id, Now.AddHours(-2), failed: false);
         var view = EndOfTermStored.Read(item).View(item, Now)!;
         Assert.Equal(("unknown", null, Now.AddHours(-2)), (view.State, view.FailedAt, view.AttemptedAt!.Value));
 
         // A later failure that could not be saved either.
-        EndOfTermUnsaved.Note(item.Id, Now.AddHours(-1), failed: true);
+        EndOfTermUnsaved.Note(item.CustomerId, item.Id, Now.AddHours(-1), failed: true);
         view = EndOfTermStored.Read(item).View(item, Now)!;
         Assert.Equal(("unknown", Now.AddHours(-1), Now.AddHours(-1)), (view.State, view.FailedAt!.Value, view.AttemptedAt!.Value));
 
@@ -433,9 +433,55 @@ public sealed class EndOfTermReadTests
         Assert.Equal("cancel", EndOfTermStored.Read(item).View(item, Now)!.State);
 
         // An entry is dropped once every value from before it has expired.
-        EndOfTermUnsaved.Note(item.Id, Now.AddHours(-2), failed: true);
-        EndOfTermUnsaved.Note(Guid.NewGuid(), Now.AddHours(47), failed: true);
+        EndOfTermUnsaved.Note(item.CustomerId, item.Id, Now.AddHours(-2), failed: true);
+        EndOfTermUnsaved.Note(item.CustomerId, Guid.NewGuid(), Now.AddHours(47), failed: true);
         Assert.Equal("cancel", EndOfTermStored.Read(item).View(item, Now)!.State);
+    }
+
+    [Fact]
+    public void Unknown_wins_on_equal_times_of_a_value_and_a_failure_also_below_a_microsecond()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var at = Now.AddHours(-1);
+        var value = new EndOfTermReading("cancel", Today.AddDays(20), null, at);
+        var live = new SubscriptionDetails(null, new("cancel"), null, End(20));
+
+        Assert.Null(new EndOfTermStored(value, at).Usable(item, Now));
+        Assert.Equal("unknown", new EndOfTermStored(value, at).View(item, Now)!.State);
+        // A cached answer asked within the same microsecond as a stored failure, and the other way round.
+        Assert.Equal("unknown", new EndOfTermStored(FailedAt: at).Displayed(item, live, at.AddTicks(5), Now).State);
+        item.RawPayload = null;
+        item.CommitmentEndAt = null;
+        Assert.Equal("unknown", new EndOfTermStored(FailedAt: at).Displayed(item, live, at, Now).State);
+    }
+
+    [Fact]
+    public void An_unsaved_failure_at_the_time_of_the_stored_value_is_unknown()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var at = Now.AddHours(-1);
+        var value = new EndOfTermStored(new EndOfTermReading("cancel", Today.AddDays(20), null, at));
+        (item.EndOfTerm, item.EndOfTermReadAt) = (value.ToJson(), at);
+
+        EndOfTermUnsaved.Note(item.CustomerId, item.Id, at, failed: true);
+
+        Assert.Equal("unknown", EndOfTermStored.Read(item).View(item, Now)!.State);
+    }
+
+    [Fact]
+    public void An_unsaved_attempt_by_provider_ID_concerns_only_its_own_customer()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var other = Candidate(Customer(), 20).Subscription;
+        var provider = Guid.NewGuid();
+        item.PartnerCenterSubscriptionId = other.PartnerCenterSubscriptionId = provider.ToString();
+        var value = new EndOfTermStored(new EndOfTermReading("cancel", Today.AddDays(20), null, Now.AddHours(-2)));
+        foreach (var row in new[] { item, other }) (row.EndOfTerm, row.EndOfTermReadAt) = (value.ToJson(), value.Reading!.ReadAt);
+
+        EndOfTermUnsaved.Note(item.CustomerId, provider, Now.AddHours(-1), failed: true);
+
+        Assert.Equal("unknown", EndOfTermStored.Read(item).View(item, Now)!.State);
+        Assert.Equal("cancel", EndOfTermStored.Read(other).View(other, Now)!.State);
     }
 
     [Fact]

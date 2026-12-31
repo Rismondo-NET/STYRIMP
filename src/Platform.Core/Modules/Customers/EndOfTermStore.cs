@@ -9,23 +9,28 @@ namespace Platform.Core.Modules.Customers;
 
 /// <summary>
 /// Attempts whose result this process could not store. What is stored is older than such an attempt, so pages show Unknown
-/// and the hourly job does not ask again that day. Kept in memory only: a restart forgets it.
+/// and the hourly job does not ask again that day. Kept in memory only, per customer: a restart forgets it.
 /// </summary>
 public static class EndOfTermUnsaved
 {
-    // Keyed by the subscription row, or by the provider's ID where the row was never found.
-    private static readonly ConcurrentDictionary<Guid, (DateTimeOffset At, bool Failed)> Attempts = new();
+    // The second ID is the subscription row, or the provider's ID where the row was never found.
+    private static readonly ConcurrentDictionary<(Guid Customer, Guid Subscription), (DateTimeOffset At, bool Failed)> Attempts = new();
 
-    public static void Note(Guid id, DateTimeOffset at, bool failed)
+    public static void Note(Guid customerId, Guid subscriptionId, DateTimeOffset at, bool failed)
     {
+        at = EndOfTermReading.Microseconds(at);
         // Every value from before an attempt has expired 48 hours after it, so such an entry says nothing any more.
         foreach (var old in Attempts.Where(a => a.Value.At < at - EndOfTermStored.MaxAge)) Attempts.TryRemove(old);
-        Attempts.AddOrUpdate(id, (at, failed), (_, known) => known.At > at ? known : (at, failed));
+        // At the same time a failure stays.
+        Attempts.AddOrUpdate((customerId, subscriptionId), (at, failed),
+            (_, known) => known.At > at || (known.At == at && known.Failed) ? known : (at, failed));
     }
 
-    internal static void Stored(Guid id, DateTimeOffset upTo)
+    internal static void Stored(Guid customerId, Guid subscriptionId, DateTimeOffset upTo)
     {
-        if (Attempts.TryGetValue(id, out var known) && known.At <= upTo) Attempts.TryRemove(new(id, known));
+        var key = (customerId, subscriptionId);
+        if (Attempts.TryGetValue(key, out var known) && (known.At < upTo || (known.At == upTo && !known.Failed)))
+            Attempts.TryRemove(new(key, known));
     }
 
     internal static EndOfTermStored AddTo(LicenseSubscription item, EndOfTermStored stored)
@@ -34,11 +39,13 @@ public static class EndOfTermUnsaved
         if (Guid.TryParse(item.PartnerCenterSubscriptionId, out var provider)) Add(provider);
         return stored;
 
-        void Add(Guid id)
+        void Add(Guid subscriptionId)
         {
-            if (!Attempts.TryGetValue(id, out var attempt)) return;
-            // The row has caught up, so the entry is obsolete.
-            if (stored.Reading?.ReadAt >= attempt.At || stored.FailedAt >= attempt.At) Attempts.TryRemove(new(id, attempt));
+            var key = (item.CustomerId, subscriptionId);
+            if (!Attempts.TryGetValue(key, out var attempt)) return;
+            // The row has caught up, so the entry is obsolete. A value at the time of an unsaved failure is not newer.
+            if (stored.FailedAt >= attempt.At || stored.Reading?.ReadAt > attempt.At ||
+                (!attempt.Failed && stored.Reading?.ReadAt == attempt.At)) Attempts.TryRemove(new(key, attempt));
             else stored = attempt.Failed ? stored with { FailedAt = attempt.At }
                 : stored with { UnsavedAt = stored.UnsavedAt > attempt.At ? stored.UnsavedAt : attempt.At };
         }
@@ -66,8 +73,7 @@ public static class EndOfTermStore
         Func<DateOnly, EndOfTermReading?>? answer, DateTimeOffset readAt, DateTimeOffset now, CancellationToken token)
     {
         // PostgreSQL keeps microseconds. A finer time would differ from the stored one when read back.
-        readAt = readAt.ToUniversalTime();
-        readAt = readAt.AddTicks(-(readAt.Ticks % 10));
+        readAt = EndOfTermReading.Microseconds(readAt);
         var stored = false;
         try
         {
@@ -75,8 +81,8 @@ public static class EndOfTermStore
         }
         finally
         {
-            if (stored) EndOfTermUnsaved.Stored(subscriptionId, readAt);
-            else EndOfTermUnsaved.Note(subscriptionId, readAt, failed: answer == null);
+            if (stored) EndOfTermUnsaved.Stored(customerId, subscriptionId, readAt);
+            else EndOfTermUnsaved.Note(customerId, subscriptionId, readAt, failed: answer == null);
         }
     }
 

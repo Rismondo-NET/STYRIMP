@@ -202,7 +202,7 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
         catch (Exception ex) when (ex is DbException or DbUpdateException or InvalidOperationException)
         {
             // By the provider's ID, because the row may not have been found.
-            EndOfTermUnsaved.Note(providerId, readAt, failed: details == null);
+            EndOfTermUnsaved.Note(customerId, providerId, readAt, failed: details == null);
             db.ChangeTracker.Clear();
             logger?.LogWarning("An end of term could not be stored ({Type}).", ex.GetType().Name);
         }

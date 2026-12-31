@@ -139,7 +139,7 @@ test("the alert follows what the page read, and ends at the same instant", async
   const items = storedAttention({ readAt: now(), customers: [{ id: "a", name: "Test", status: "active", devices: null, licenses: {
     licensesSyncEnabled: true, licensesLastSyncSuccessAt: now(), licensesLastSyncStatus: "success", suspended: 0, suspendedIds: [],
     hasSubscriptions: true, waiting: 0, toOrder: 0, endingKeys: [key], renewingKeys: [],
-    termEnds: [{ ...stored, key, subscriptionId: id }] } }] }, { variant: "admin", roles: ["Partner.Admin"] }).items
+    termEnds: [{ ...stored, termDay: "2027-01-25", key, subscriptionId: id }] } }] }, { variant: "admin", roles: ["Partner.Admin"] }).items
   const alert = () => liveAttention(items, Date.now()).find(item => item.id.split(":")[1] === "ending").text
   assert.match(alert(), /End of term: Cancels at term end\./)
   assert.ok(windowChanges(items).includes(Date.parse(stored.expiresAt)), "no look at the end of the value")
@@ -148,6 +148,50 @@ test("the alert follows what the page read, and ends at the same instant", async
   assert.match(alert(), /Check what happens at term end\. End of term: Unknown\.$/)
 
   t.mock.timers.tick(60_000)
-  await live(t, id, 200, seatsBody(id, answer("renew", now())))
+  await live(t, id, 200, seatsBody(id, answer("renew", now(), { termDay: "2027-01-25" })))
   assert.match(alert(), /End of term: Renews\./)
+})
+
+/** The alert of one subscription whose term ends on 15.01.2027, with the cancellation that was stored for it. */
+function alertFor(id) {
+  const items = storedAttention({ readAt: now(), customers: [{ id: "a", name: "Test", status: "active", devices: null, licenses: {
+    licensesSyncEnabled: true, licensesLastSyncSuccessAt: read, licensesLastSyncStatus: "success", suspended: 0, suspendedIds: [],
+    hasSubscriptions: true, waiting: 0, toOrder: 0, endingKeys: ["m:2027-01-15"], renewingKeys: [],
+    termEnds: [{ ...stored, termDay: "2027-01-15", key: "m:2027-01-15", subscriptionId: id }] } }] },
+    { variant: "admin", roles: ["Partner.Admin"] }).items
+  return () => liveAttention(items, Date.now()).find(item => item.id.split(":")[1] === "ending").text
+}
+const january = { termEnd: "2027-01-15T00:00:00Z", stored: { ...stored, termDay: "2027-01-15" } }
+
+test("an answer for a term that replaced the shown one is Unknown beside it, until the inventory refreshes", async t => {
+  const id = "replaced"
+  t.mock.timers.enable({ apis: ["Date"], now: start })
+  const alert = alertFor(id)
+  await live(t, id, 200, seatsBody(id, answer("renew", now(), { termDay: "2028-01-15" })))
+  for (const view of Object.values(views(inventory(), id, undefined, january))) {
+    assert.match(view, /Unknown/)
+    assert.doesNotMatch(view, /Renews|Cancels at term end/)
+  }
+  assert.match(alert(), /End of term: Unknown\.$/)
+
+  // The page read its inventory again and shows the new term.
+  const refreshed = { termEnd: "2028-01-15T00:00:00Z", syncedAt: read, stored: answer("unknown", read, { readAt: read, termDay: "2028-01-15" }) }
+  for (const view of Object.values(views(inventory(), id, undefined, refreshed))) assert.match(view, /Renews/)
+})
+
+test("an answer without a term day never takes the place of what a row with a day shows", async t => {
+  const id = "dayless"
+  t.mock.timers.enable({ apis: ["Date"], now: start })
+  const alert = alertFor(id)
+  const report = await live(t, id, 200, seatsBody(id, answer("renew", now())))
+  for (const view of Object.values(views(inventory(), id, report, january))) assert.match(view, /Cancels at term end/)
+  assert.match(alert(), /End of term: Cancels at term end\./)
+  // A row that names no term can show it.
+  assert.match(views(inventory(), id, report, { stored: undefined }).drawer, /Renews/)
+
+  // A failed read names no day either, and still takes the claim away.
+  t.mock.timers.tick(60_000)
+  await live(t, id, 409, { message: "No.", attemptedAt: now() })
+  for (const view of Object.values(views(inventory(), id, undefined, january))) assert.doesNotMatch(view, /Cancels at term end|Renews/)
+  assert.match(alert(), /End of term: Unknown\.$/)
 })

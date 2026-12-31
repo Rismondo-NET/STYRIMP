@@ -87,8 +87,9 @@ type TermEnd = NonNullable<AttentionLicenses["termEnds"]>[number]
 
 /** One subscription of an alert, by the same rule as its row and drawer: a newer live read of this page counts. */
 function termEnd(entry: TermEnd, now: number, syncedAt?: string | null) {
-  const answer = decidingTerm(entry, seenTermOf(entry.subscriptionId), syncedAt)!
-  return { key: entry.key, label: storedTerm(answer, now)!.label, checkedAt: answer.readAt ?? answer.attemptedAt }
+  // The key ends with the term day the alert is about.
+  const answer = decidingTerm(entry, seenTermOf(entry.subscriptionId), syncedAt, undefined, entry.key.slice(-10))
+  return { key: entry.key, label: storedTerm(answer, now)?.label ?? "Unknown", checkedAt: answer?.readAt ?? answer?.attemptedAt }
 }
 
 /** What was read for a group of due subscriptions, with the oldest of the read times. A value expires while a page is open. */
