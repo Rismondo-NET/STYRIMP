@@ -42,7 +42,10 @@ public sealed class AzureInventoryService(PlatformDbContext db, IMemoryCache cac
 
         var inventoryReadAt = customer.LicensesLastSyncSuccessAt;
         // Automatic sync can be off while someone syncs by hand, so the age decides.
-        var inventoryStale = customer.LicensesLastSyncStatus == "failed" || inventoryReadAt < DateTimeOffset.UtcNow.AddHours(-48);
+        // A time ahead of the clock verifies nothing. A few minutes allow for clock drift.
+        var now = DateTimeOffset.UtcNow;
+        var inventoryStale = customer.LicensesLastSyncStatus == "failed" || inventoryReadAt < now.AddHours(-48) ||
+            inventoryReadAt > now.AddMinutes(5);
         if (inventoryReadAt is null)
             return new(inventoryReadAt, inventoryStale, null);
 

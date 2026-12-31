@@ -26,6 +26,10 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     internal const string NavigationLink = "@odata.navigationLink";
     internal Func<Task> CheckEnabled { get; set; } = () => Task.CompletedTask;
     internal TimeSpan BodyTimeout { get; init; } = TimeSpan.FromMinutes(1);
+    /// <summary>A stalled file ends after this long.</summary>
+    internal TimeSpan FileTimeout { get; init; } = TimeSpan.FromMinutes(3);
+    /// <summary>All files of one export together. Without it 128 slow files could each use their own limit.</summary>
+    internal TimeSpan DownloadTimeout { get; init; } = TimeSpan.FromMinutes(15);
     private readonly IntegrationGraphToken credential = new(http, config, secrets, cache);
 
     private Task<JsonElement> Json(HttpResponseMessage response, CancellationToken token) =>
@@ -182,12 +186,15 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         var tenant = IntegrationGraphToken.TenantId(config) ?? throw new SyncProblem("signin");
         var (names, host, sas) = await Read("manifest-answer", () => Task.FromResult(Files(manifest, tenant)));
         long total = 0;
+        // Nothing is published until every file has arrived, so ending early never stores a part of a month.
+        using var whole = CancellationTokenSource.CreateLinkedTokenSource(token);
+        whole.CancelAfter(DownloadTimeout);
         foreach (var name in names)
         {
             var url = new Uri(host!.AbsoluteUri.TrimEnd('/') + "/" + name + "?" + sas);
             if (url.Authority != host.Authority) throw Invalid("manifest-address");
             await CheckEnabled();
-            using var response = await Transfer(() => http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token), token);
+            using var response = await Transfer(() => http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, whole.Token), token);
             if (response.StatusCode != HttpStatusCode.OK)
                 throw (int)response.StatusCode is 403 or 410
                     ? new SyncProblem("expired", IntegrationGraphToken.Retry(response), reason: "download-refused")
@@ -206,8 +213,8 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             var part = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), options);
             parts.Add(part);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromMinutes(3));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(whole.Token);
+            timeout.CancelAfter(FileTimeout);
             await using var stream = await Transfer(() => response.Content.ReadAsStreamAsync(timeout.Token), token);
             var buffer = new byte[65536];
             while (true)
@@ -215,7 +222,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
                 var n = await Transfer(() => stream.ReadAsync(buffer, timeout.Token).AsTask(), token);
                 if (n == 0) break;
                 if (part.Position + n > length) throw Invalid("file-size");
-                await part.WriteAsync(buffer.AsMemory(0, n), timeout.Token);
+                await part.WriteAsync(buffer.AsMemory(0, n), token);
             }
             if (part.Length < 18 || stated != null && part.Length != length) throw Invalid("file-size");
             total += part.Length;

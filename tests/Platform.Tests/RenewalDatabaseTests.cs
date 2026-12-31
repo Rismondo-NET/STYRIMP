@@ -411,7 +411,9 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
     [InlineData("module")]
     [InlineData("sync")]
     [InlineData("suspension")]
-    public async Task Ineligible_customers_get_no_new_reminders(string skip)
+    // A customer hides a service only in its own portal. The staff still have to handle the open renewal.
+    [InlineData("hidden", true)]
+    public async Task Only_eligible_customers_get_new_reminders(string skip, bool expected = false)
     {
         var date = Today.AddDays(9);
         var user = await Seed(date);
@@ -423,10 +425,11 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             if (skip == "module") customer.AllowedModules = ["azure"];
             if (skip == "sync") customer.LicensesSyncEnabled = false;
             if (skip == "suspension") customer.Status = "suspended";
+            if (skip == "hidden") customer.DisabledModules = ["licenses"];
             return await db.SaveChangesAsync(Token);
         });
         await RunAsync(new Clock(DateTimeOffset.UtcNow.AddDays(3)));
-        Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(n => n.RequestId == key && n.Reminder != null, Token)));
+        Assert.Equal(expected, await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(n => n.RequestId == key && n.Reminder != null, Token)));
     }
 
     [Fact]

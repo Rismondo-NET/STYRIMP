@@ -1599,7 +1599,7 @@ Example response with fictional identifiers
 }
 ```
 
-- Before a successful sync, `inventoryReadAt` and `plans` are null. An empty `plans` array means the last successful inventory contains no current plan. `inventoryStale` is true when the last sync failed or the last successful read is more than 48 hours old. Turning Auto-sync off does not make the inventory stale by itself.
+- Before a successful sync, `inventoryReadAt` and `plans` are null. An empty `plans` array means the last successful inventory contains no current plan. `inventoryStale` is true when the last sync failed or the last successful read is more than 48 hours old or dated more than five minutes in the future. Turning Auto-sync off does not make the inventory stale by itself.
 - A plan's `friendlyName` and `status` may be null. Its `id` is the parent Partner Center subscription ID. Each child's `id` is the Azure subscription ID. Microsoft describes the [entitlement status as a string](https://learn.microsoft.com/en-us/rest/api/partner-center/azure-spending/get-a-list-of-azure-entitlements-for-a-subscription) without a fixed list of values.
 - `readAt` is the UTC time the complete subscription list was read. Only successful lists are cached in API memory for two minutes, keyed by local customer, Partner Center customer, plan and inventory timestamp. Access checks still run on every request. An empty `subscriptions` array means Partner Center confirmed an empty plan.
 - Errors use a plain-language `message`. Access denied returns 403, missing customer or plan 404, throttling 429 with `Retry-After` when supplied, and provider or incomplete-response failures 502. An invalid item, inconsistent count, wrong parent, duplicate ID or unusable next page fails the read.

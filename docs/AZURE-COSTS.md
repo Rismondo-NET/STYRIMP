@@ -98,6 +98,10 @@ and each row shows when it was updated.
 **While a sync is queued or running,** the last stored failures stay visible, each with its own time
 and version, until the new result replaces them. The page explains when a pending Microsoft invoice has to finish first.
 
+**Download limits.** Each file of an export may take three minutes and all its files together 15
+minutes. A slower download ends as interrupted, stores nothing of that month and is tried again.
+Microsoft invoice files have the same limits.
+
 **Timing information.** The API logs one timing summary per usage run. It gives elapsed
 milliseconds for requests, polling waits inside the worker, downloads, publication and
 the whole run, plus file counts and compressed bytes for completed downloads. Publication

@@ -64,10 +64,14 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         });
 
     private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null,
-        long file = 96 << 20, long all = 512 << 20) =>
+        long file = 96 << 20, long all = 512 << 20,
+        TimeSpan? fileTime = null, TimeSpan? allTime = null) =>
         new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache)
-        { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1), MaxFile = file, MaxTotal = all };
+        {
+            BodyTimeout = timeout ?? TimeSpan.FromMinutes(1), MaxFile = file, MaxTotal = all,
+            FileTimeout = fileTime ?? TimeSpan.FromMinutes(3), DownloadTimeout = allTime ?? TimeSpan.FromMinutes(15)
+        };
 
     private Task Run(Fake fake, TimeSpan pause = default) => host.UseDatabaseAsync(async db =>
     {
@@ -415,6 +419,58 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         var client = Client(http, fake, cache, TimeSpan.FromMilliseconds(50));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             client.Step("current", "EUR", "test", Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
+    }
+
+    // Waits without looking at the token, then answers. Stands for bytes that arrive after the limit has passed.
+    private sealed class Slow(byte[] body, TimeSpan delay) : MemoryStream(body)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (Position == 0) await Task.Delay(delay, CancellationToken.None);
+            // Like a connection, the next read notices that the limit has passed.
+            else token.ThrowIfCancellationRequested();
+            return Read(buffer.Span);
+        }
+    }
+
+    private static HttpResponseMessage SlowFile(byte[] body, TimeSpan delay)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Slow(body, delay)) };
+        response.Content.Headers.ContentLength = body.Length;
+        return response;
+    }
+
+    [Theory]
+    // Each file alone is well within its own limit. Only the limit for all files together ends the read.
+    [InlineData(180, 30_000, 300)]
+    // The limit of one file passes while bytes still arrive. The reason stays the same.
+    [InlineData(300, 100, 30_000)]
+    public async Task A_slow_download_ends_with_its_reason(int delay, int file, int all)
+    {
+        var body = Zip(Row(Guid.NewGuid().ToString(), 2, "1"));
+        using var fake = new Fake(_ => Task.FromResult(SlowFile(body, TimeSpan.FromMilliseconds(delay))));
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var client = Client(http, fake, cache, fileTime: TimeSpan.FromMilliseconds(file), allTime: TimeSpan.FromMilliseconds(all));
+        var parts = new List<FileStream>();
+        try
+        {
+            var error = await Assert.ThrowsAsync<SyncProblem>(() => client.Download(Manifest(), parts, Token));
+            Assert.Equal("temporary", error.Code);
+            Assert.Equal("download-interrupted", error.Reason);
+        }
+        finally { foreach (var part in parts) await part.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task A_throttled_file_keeps_the_waiting_time()
+    {
+        using var fake = new Fake(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            { Headers = { RetryAfter = new(TimeSpan.FromMinutes(20)) } }));
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var error = await Assert.ThrowsAsync<SyncProblem>(() => Client(http, fake, cache).Download(Manifest(), [], Token));
+        Assert.Equal(TimeSpan.FromMinutes(20), error.Retry);
     }
 
     [Fact]
