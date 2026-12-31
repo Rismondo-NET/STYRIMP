@@ -20,6 +20,9 @@ const start = (readAt?: string | null): Clock => {
   return { readAt, ahead, now: now + ahead }
 }
 
+/** The server's time as far as this page knows it, or the browser's. */
+export const serverNow = () => Date.now() + (Number.isFinite(known) ? known : 0)
+
 /** An HTTP date has whole seconds. The second counts as over, so a deadline ends early rather than late. */
 export const headerTime = (value: string | null | undefined) => Date.parse(value ?? "") + 999
 

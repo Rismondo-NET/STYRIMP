@@ -1,4 +1,5 @@
-import { currentSeats, endOfTermLabel, laterReading, pauseUntil, seatExpiry, standInTerm, storedTerm, subscribePause, type SeatReport, type StoredTerm } from "@/lib/reducible-seats"
+import { currentSeats, laterReading, pauseUntil, seatExpiry, seatPath, seenTerm, shownTerm, storedTermAge, subscribePause, subscribeSeen, type SeatReport, type StoredTerm } from "@/lib/reducible-seats"
+import { useServerNow } from "@/lib/server-clock"
 import { readSeats, useReducibleSeats } from "./useReducibleSeats"
 import type { useSubscriptionPages } from "./useSubscriptionPages"
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
@@ -35,6 +36,8 @@ type Props = {
   status: SubscriptionFilter
   renewal: ViewFilter | ""
   now: number
+  /** The server's time when the page's data was read. */
+  readAt?: string
   search: string
   onSearch: (value: string) => void
   canRequest: boolean
@@ -45,13 +48,23 @@ type Props = {
   requestLabel: (item: Item) => string | null
 }
 
-function TermDetails({ item, base, preview }: { item: Item; base: string | null; preview?: Props["previewSeats"] }) {
-  const read = useReducibleSeats(base, [item])
-  const report = base ? read(item) : preview?.(item) ?? null
-  return <TermResult report={report} stored={item.endOfTerm} details preview={!base} />
+// What may be shown now. It moves on by the server's clock when a read gets too old, also while the page stays open.
+function useShownTerm(path: string | null, readAt: string | undefined, stored?: StoredTerm, report?: SeatReport | null, syncedAt?: string) {
+  const seen = useSyncExternalStore(subscribeSeen, () => seenTerm(path), () => seenTerm(path))
+  const ages = [stored, seen, report].map(term => Date.parse(term?.readAt ?? "") + storedTermAge + 1)
+  const now = useServerNow(readAt, ages.filter(Number.isFinite))
+  return shownTerm(now, stored, seen, report, syncedAt)
 }
 
-function TermResult({ report: source, stored, details, preview }: { report?: SeatReport | null; stored?: StoredTerm; details?: boolean; preview: boolean }) {
+type TermSource = { path: string | null; readAt?: string; stored?: StoredTerm; syncedAt?: string }
+
+function TermDetails({ item, base, preview, readAt }: { item: Item; base: string | null; preview?: Props["previewSeats"]; readAt?: string }) {
+  const read = useReducibleSeats(base, [item])
+  const report = base ? read(item) : preview?.(item) ?? null
+  return <TermResult report={report} stored={item.endOfTerm} path={base && seatPath(base, item.id)} readAt={readAt} syncedAt={item.lastSeenAt} details preview={!base} />
+}
+
+function TermResult({ report: source, stored, path, readAt, syncedAt, details, preview }: TermSource & { report?: SeatReport | null; details?: boolean; preview: boolean }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (preview || !source) return
@@ -65,16 +78,14 @@ function TermResult({ report: source, stored, details, preview }: { report?: Sea
     return () => clearTimeout(timer)
   }, [source, now, preview])
   const report = !preview && source ? currentSeats(source, now) : source
-  // A failed live read stays unknown. The stored value stands in only while nothing newer was asked or answered.
-  const earlier = report === undefined || report?.notChecked ? standInTerm(source, stored, now) : null
-  const term = earlier ? earlier.label : report?.notChecked ? "Not checked" : endOfTermLabel(report?.endOfTerm)
-  const state = earlier ? earlier.state : report?.endOfTerm?.state
-  const note = earlier ? earlier.note : report?.readAt ? `Checked ${formatDateTime(report.readAt)}` : ""
+  const shown = useShownTerm(path, readAt, stored, source, syncedAt)
+  const term = shown ? shown.label : report === undefined ? "Checking end of term…" : report?.notChecked ? "Not checked" : "Unknown"
+  const note = shown ? shown.note : report?.readAt ? `Checked ${formatDateTime(report.readAt)}` : ""
   const value = <span role={details ? "status" : undefined} aria-label={details ? "End of term" : undefined}>
-    {report === undefined && !earlier ? "Checking end of term…" : term}
+    {term}
     {report?.renewalInProgress ? <small>Renewal is in progress. Check again tomorrow.</small>
-      : details && (earlier || report !== undefined) && term === "Unknown" && <small>Check the end of term in Partner Center.</small>}
-    {state === "extended" && <small>Paid monthly</small>}
+      : details && (shown || report !== undefined) && term === "Unknown" && <small>Check the end of term in Partner Center.</small>}
+    {shown?.state === "extended" && <small>Paid monthly</small>}
     {note && <small>{note}</small>}
   </span>
   return details ? <>
@@ -83,9 +94,9 @@ function TermResult({ report: source, stored, details, preview }: { report?: Sea
   </> : value
 }
 
-function StoredTermLine({ stored, now }: { stored: StoredTerm; now: number }) {
-  const term = storedTerm(stored, now)!
-  return <small>End of term: {term.label}{term.note && ` · ${term.note}`}</small>
+function StoredTermLine({ stored, path, readAt, syncedAt }: TermSource) {
+  const term = useShownTerm(path, readAt, stored, undefined, syncedAt)
+  return term && <small>End of term: {term.label}{term.note && ` · ${term.note}`}</small>
 }
 
 function CheckAgain({ retry }: { retry: () => void }) {
@@ -96,8 +107,8 @@ function CheckAgain({ retry }: { retry: () => void }) {
   </>
 }
 
-function PlannerTerm({ reader, item, preview, details, cart }: {
-  cart?: SeatReport | null
+function PlannerTerm({ reader, item, preview, details, cart, path, readAt }: {
+  cart?: SeatReport | null; path: string | null; readAt?: string
   reader: RenewalReader | null; item: Item; preview?: Props["previewSeats"]; details?: boolean
 }) {
   const cell = useRef<HTMLSpanElement>(null)
@@ -124,20 +135,22 @@ function PlannerTerm({ reader, item, preview, details, cart }: {
       stop?.()
     }
   }, [reader, key, item.id, details])
-  const result = <TermResult preview={!reader} details={details} stored={item.endOfTerm} report={reader ? laterReading(report, cart) : preview?.(item) ?? null} />
+  const result = <TermResult preview={!reader} details={details} stored={item.endOfTerm} path={path} readAt={readAt} syncedAt={item.lastSeenAt}
+    report={reader ? laterReading(report, cart) : preview?.(item) ?? null} />
   return details ? result : <span ref={cell}>{result}</span>
 }
 
 const plannerLayout = { keys: ["name", "renewal", "endOfTerm", "quantity", "previous", "open"], widths: {}, height: 64 }
 
-export function SubscriptionInventory({ staff, seatBase, cartReading, previewSeats, pages, userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel, orders, onPlan }: Props) {
+export function SubscriptionInventory({ staff, seatBase, cartReading, previewSeats, pages, userId, matching, rows, status, renewal, now, readAt, search, onSearch, canRequest, empty, action, requestLabel, orders, onPlan }: Props) {
   const planner = isPlanner(staff, renewal)
   const [attempt, setAttempt] = useState(0)
   const sync = rows[0]?.renewalPlan?.syncedAt ?? rows[0]?.lastSeenAt
   const scope = JSON.stringify([seatBase, status, renewal, search, pages?.order.sort, sync, attempt])
   const view = useMemo(() => ({ scope, reader: planner && seatBase ? new RenewalReader((id, signal) =>
-    readSeats(`${seatBase}/${encodeURIComponent(id)}/reducible-seats`, id, signal)) : null }), [planner, seatBase, scope])
-  const term = (item: Item, details = false) => <PlannerTerm key={view.scope + item.id + item.lastSeenAt} reader={view.reader} item={item} cart={cartReading(item)} preview={previewSeats} details={details} />
+    readSeats(seatPath(seatBase, id), id, signal)) : null }), [planner, seatBase, scope])
+  const term = (item: Item, details = false) => <PlannerTerm key={view.scope + item.id + item.lastSeenAt} reader={view.reader} item={item} cart={cartReading(item)} preview={previewSeats} details={details}
+    path={seatBase && seatPath(seatBase, item.id)} readAt={readAt} />
   const previous = (item: Item) => item.renewalPlan?.seatsLastMonth?.toLocaleString("de-AT") ?? "Not recorded"
   const name = (item: Item) => item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId
   const subject = rowSubjects(rows, name)
@@ -159,7 +172,7 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
     { key: "renewal", label: planner ? "Term end date" : "Current term", width: planner ? 150 : 206, min: 140, max: 420, text: renewalLabel, sort: renewalSort,
       cell: item => planner ? formatDate(item.termEnd) : <>{renewalLabel(item)}
         {matchesSubscriptionStatus(item.status) && <small>{cancellationLabel(item, now)}</small>}
-        {staff && item.endOfTerm && <StoredTermLine stored={item.endOfTerm} now={now} />}
+        {staff && <StoredTermLine stored={item.endOfTerm} path={seatBase && seatPath(seatBase, item.id)} readAt={readAt} syncedAt={item.lastSeenAt} />}
         {item.status?.trim().toLowerCase() === "not_returned" && <small>Last seen {formatDateTime(item.lastSeenAt)}</small>}
       </> },
     { key: "request", label: "Request", width: 182, min: 130, max: 360, text: requestLabel, cell: (item, position) => requestAction(item, undefined, position) ?? "—" },
@@ -203,7 +216,7 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
       }}
       details={item => <>
         {staff && matchesSubscriptionStatus(item.status) && !isAzurePlanSubscription(item) &&
-          (planner ? term(item, true) : <TermDetails key={item.id} item={item} base={seatBase} preview={previewSeats} />)}
+          (planner ? term(item, true) : <TermDetails key={item.id} item={item} base={seatBase} preview={previewSeats} readAt={readAt} />)}
         {columns.slice(1).filter(column => !["request", "endOfTerm", "open"].includes(column.key)).map(column => {
           const value = column.text(item)
           return <div key={column.key}><span>{column.label}</span>{value || "—"}

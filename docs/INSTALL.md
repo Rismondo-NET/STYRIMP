@@ -1169,7 +1169,9 @@ sudo cat "$ROOT/.updater/operation/stamp"
 * Before `commit`, a failed trial stops the candidate, verifies the recorded dump
   and restores the database if migrations could have started. It starts and checks
   the previous release. Uploaded files and credentials were never changed by the
-  trial. A failed build or busy platform leaves the running version alone.
+  trial. A failed build or busy platform leaves the running version alone. The trial
+  runs without background jobs, so a rollback leaves the previous release no job
+  that only the newer one has, such as the hourly end-of-term read.
 * At `commit`, `start`, `refresh` or `complete`, continue forward. **Never restore a
   pre-update database automatically after this point.** Normal traffic or workers
   may have made changes. The same applies once rollback reached `restart`, when

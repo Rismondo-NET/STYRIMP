@@ -49,11 +49,16 @@ public static class EndOfTermReadPlan
             var days = term.LastDay.DayNumber - today.DayNumber;
             if (days is < 0 or > WindowDays) continue;
 
-            var read = candidate.Stored?.Reading is { } value && value.IsCurrent(item, now) ? value.ReadAt : (DateTimeOffset?)null;
+            var kept = candidate.Stored?.Reading;
             var failed = candidate.Stored?.FailedAt is { } at && at <= limit ? at : (DateTimeOffset?)null;
-            // A failed read takes a turn too, so subscriptions that never answer cannot hold every place.
+            // When it was last asked, whatever became of the value: a term that changed since does not allow a second attempt.
+            var asked = new[] { failed, kept?.ReadAt <= limit ? kept.ReadAt : (DateTimeOffset?)null }.Max();
+            if (asked is { } last && (SubscriptionDates.LocalDate(last) >= today || last > now - Recent)) continue;
+
+            // A value that no longer holds counts as never read. A failed read takes a turn too, so subscriptions that never
+            // answer cannot hold every place.
+            var read = kept != null && kept.IsCurrent(item, now) ? kept.ReadAt : (DateTimeOffset?)null;
             var turn = failed == null || read > failed ? read : failed;
-            if (turn is { } last && (SubscriptionDates.LocalDate(last) >= today || last > now - Recent)) continue;
 
             due.Add((new(candidate.Customer.Id, candidate.Customer.PartnerCenterId, item.Id, providerId, term.LastDay), turn));
         }

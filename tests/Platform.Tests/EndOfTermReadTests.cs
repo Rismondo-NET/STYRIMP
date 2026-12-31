@@ -299,6 +299,22 @@ public sealed class EndOfTermReadTests
     }
 
     [Fact]
+    public void A_changed_term_does_not_allow_a_second_attempt_on_the_same_day()
+    {
+        var customer = Customer();
+        // Read this morning for a term that a sync has replaced since. 23:00 UTC is already today in Vienna.
+        var candidate = Candidate(customer, 40);
+        var read = new DateTimeOffset(2027, 1, 14, 23, 0, 0, TimeSpan.Zero);
+        var stored = new EndOfTermStored(new("cancel", Today.AddDays(3), null, read));
+
+        Assert.Empty(Choose(candidate with { Stored = stored }));
+        // The next day it is read again, ahead of the subscriptions whose value still holds.
+        var held = Read(Candidate(customer, 5), Now.AddDays(-7));
+        Assert.Equal(Ids(candidate, held),
+            EndOfTermReadPlan.Choose([held, candidate with { Stored = stored }], Now.AddDays(1)).Select(r => r.SubscriptionId));
+    }
+
+    [Fact]
     public void A_read_just_before_midnight_is_not_repeated_just_after_it()
     {
         var customer = Customer();

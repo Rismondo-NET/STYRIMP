@@ -29,7 +29,7 @@ export function endOfTermLabel(term?: SeatReport["endOfTerm"]) {
 
 export type StoredTerm = { state: string; quantity?: number | null; readAt?: string; failedAt?: string }
 
-const storedTermAge = 48 * 3_600_000
+export const storedTermAge = 48 * 3_600_000
 
 /**
  * What a stored read says. The server reports an old, obsolete or failed read as unknown. A page that stays open ages the
@@ -46,13 +46,41 @@ export function storedTerm(stored: StoredTerm | null | undefined, now: number) {
   }
 }
 
+export const seatPath = (base: string, id: string) => `${base}/${encodeURIComponent(id)}/reducible-seats`
+
+// What this page read live, per subscription, for as long as it is loaded. The list, the planner and the drawer share it.
+const seenTerms = new Map<string, StoredTerm>()
+const seenListeners = new Set<() => void>()
+export const seenTerm = (path: string | null) => path ? seenTerms.get(path) : undefined
+export function subscribeSeen(notify: () => void) {
+  seenListeners.add(notify)
+  return () => { seenListeners.delete(notify) }
+}
+
+const termTime = (term?: StoredTerm | null) => Date.parse(term?.failedAt ?? term?.readAt ?? "")
+
+/** Keeps the end of term of one live read. A failed attempt counts like a value, so nothing older comes back after it. */
+export function noteTerm(path: string, report: SeatReport | null, attemptedAt: number) {
+  const term = !report || report.renewalInProgress ? { state: "unknown", failedAt: new Date(attemptedAt).toISOString() }
+    : report.endOfTerm && report.readAt ? { ...report.endOfTerm, readAt: report.readAt } : null
+  if (!term || termTime(seenTerms.get(path)) > termTime(term)) return
+  seenTerms.set(path, term)
+  seenListeners.forEach(notify => notify())
+}
+
 /**
- * The stored read to show while there is no live reading. An expired live reading of this page replaces an older stored one.
+ * What may be shown now as the end of term of one subscription. The newest of the stored read, what this page read live and
+ * the report on screen counts, a failed attempt like a value. Null when none of them says anything.
  */
-export function standInTerm(report: SeatReport | null | undefined, stored: StoredTerm | null | undefined, now: number) {
-  const seen = report?.readAt && report.endOfTerm && !report.renewalInProgress ? { ...report.endOfTerm, readAt: report.readAt } : null
-  const newer = seen && !(Date.parse(stored?.failedAt ?? stored?.readAt ?? "") >= Date.parse(seen.readAt))
-  return storedTerm(newer ? seen : stored, now)
+export function shownTerm(now: number, stored?: StoredTerm | null, seen?: StoredTerm, report?: SeatReport | null, syncedAt?: string | null) {
+  // In a preview nothing is kept. A report that failed there speaks for itself.
+  if (!seen && report !== undefined && (!report || report.renewalInProgress)) return storedTerm({ state: "unknown" }, now)
+  const shown = report?.readAt && report.endOfTerm && !report.renewalInProgress ? { ...report.endOfTerm, readAt: report.readAt } : undefined
+  // A sync after a live read can have replaced the term. The stored read answers for the new one.
+  const kept = seen && !seen.failedAt && Date.parse(syncedAt ?? "") > termTime(seen) ? undefined : seen
+  let newest = stored ?? undefined
+  for (const term of [kept, shown]) if (term && !(termTime(newest) >= termTime(term))) newest = term
+  return storedTerm(newest, now)
 }
 
 type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }

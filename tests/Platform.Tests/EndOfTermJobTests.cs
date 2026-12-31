@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.API.Services;
 using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
 
 namespace Platform.Tests;
 
@@ -302,6 +303,129 @@ public sealed class EndOfTermJobTests(DatabaseFactory host) : IClassFixture<Data
         Assert.True(EndOfTermStored.Read(await Row(item)).Failed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_slow_drawer_read_does_not_replace_what_was_read_while_it_waited(bool fails)
+    {
+        var owner = await Customer();
+        var item = await Subscription(owner);
+        var last = DateOnly.FromDateTime(End().UtcDateTime);
+        var newer = DateTimeOffset.MinValue;
+        // While the drawer's answer is on its way, a later read of the automatic job finishes and is stored.
+        Answer(item, () =>
+        {
+            Thread.Sleep(20);
+            newer = Past(0);
+            Store(item, new("renew", last, null, newer), newer).GetAwaiter().GetResult();
+            Thread.Sleep(20);
+            if (fails) throw new PartnerCenterApiException("private", "private", HttpStatusCode.Conflict);
+            return new(null, new("cancel"), null, End());
+        });
+        var staff = await host.AddPartnerAsync();
+
+        await staff.GetAsync(Seats(item), Token);
+
+        var stored = EndOfTermStored.Read(await Row(item));
+        Assert.Equal("renew", stored.Reading!.Action);
+        Assert.Equal(newer, stored.Reading.ReadAt);
+        Assert.False(stored.Failed);
+    }
+
+    [Fact]
+    public async Task The_drawer_shows_no_answer_for_another_term()
+    {
+        var owner = await Customer();
+        var item = await Subscription(owner);
+        Answer(item, () => new(null, new("cancel"), null, End(385)));
+        var staff = await host.AddPartnerAsync();
+
+        var shown = await staff.GetFromJsonAsync<ReducibleSeats>(Seats(item), Token);
+
+        Assert.Equal("unknown", shown!.EndOfTerm!.State);
+    }
+
+    [Fact]
+    public async Task A_cached_drawer_answer_gives_way_to_what_was_read_later()
+    {
+        var owner = await Customer();
+        var item = await Subscription(owner);
+        var last = DateOnly.FromDateTime(End().UtcDateTime);
+        Answer(item, () => new(null, new("cancel"), null, End()));
+        var staff = await host.AddPartnerAsync();
+        async Task<string> Shown() => (await staff.GetFromJsonAsync<ReducibleSeats>(Seats(item), Token))!.EndOfTerm!.State;
+        Assert.Equal("cancel", await Shown());
+
+        await Task.Delay(20, Token);
+        await Store(item, new("renew", last, null, Past(0)), Past(0));
+        Assert.Equal("renew", await Shown());
+        await Task.Delay(20, Token);
+        await Store(item, null, Past(0));
+
+        Assert.Equal("unknown", await Shown());
+        Assert.Single(Calls(owner));
+    }
+
+    [Fact]
+    public async Task A_subscription_that_changed_after_the_plan_was_made_is_not_read()
+    {
+        var owner = await Customer();
+        var other = await Customer();
+        var first = await Subscription(owner, s => s.CommitmentEndAt = End(5));
+        var read = await Subscription(owner, s => s.CommitmentEndAt = End(6));
+        var moved = await Subscription(owner, s => s.CommitmentEndAt = End(7));
+        var switchedOff = await Subscription(other, s => s.CommitmentEndAt = End(8));
+        Answer(first, () =>
+        {
+            // Another reader, a sync and an administrator act while the run is under way.
+            Store(read, new("cancel", DateOnly.FromDateTime(End(6).UtcDateTime), null, Past(0)), Past(0)).GetAwaiter().GetResult();
+            host.UseDatabaseAsync(async db =>
+            {
+                await db.LicenseSubscriptions.Where(s => s.Id == moved.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(s => s.CommitmentEndAt, End(200)));
+                return await db.Customers.Where(c => c.Id == other.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(c => c.LicensesSyncEnabled, false));
+            }).GetAwaiter().GetResult();
+            return new(null, new("renew"), null, End(5));
+        });
+
+        await Run();
+
+        Assert.Equal([first.ProviderId], Calls(owner, other));
+    }
+
+    [Fact]
+    public async Task An_answer_for_a_term_that_changed_during_the_read_is_not_stored_as_a_value()
+    {
+        var owner = await Customer();
+        var item = await Subscription(owner, s => s.CommitmentEndAt = End(5));
+        Answer(item, () =>
+        {
+            host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == item.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.CommitmentEndAt, End(40)))).GetAwaiter().GetResult();
+            return new(null, new("cancel"), null, End(5));
+        });
+
+        await Run();
+
+        var stored = EndOfTermStored.Read(await Row(item));
+        Assert.Null(stored.Reading);
+        Assert.True(stored.Failed);
+    }
+
+    [Fact]
+    public async Task A_result_that_cannot_be_saved_is_not_asked_for_again_that_day()
+    {
+        var owner = await Customer();
+        await Subscription(owner);
+        await host.RejectAuditEventsAsync(owner.Id);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run());
+        await Run();
+
+        Assert.Single(Calls(owner));
+    }
+
     [Fact]
     public void The_job_runs_at_its_own_minute_without_overlap_or_retry()
     {
@@ -312,6 +436,17 @@ public sealed class EndOfTermJobTests(DatabaseFactory host) : IClassFixture<Data
     }
 
     private sealed record Item(Guid Id, Guid ProviderId, Guid CustomerId, string PartnerCenterId);
+
+    private static string Seats(Item item) =>
+        $"/api/v1/admin/customers/{item.CustomerId}/licenses/subscriptions/{item.Id}/reducible-seats";
+
+    // Stores one finished read, as every reader does.
+    private Task<bool> Store(Item item, EndOfTermReading? reading, DateTimeOffset readAt) => host.UseDatabaseAsync(async db =>
+    {
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        return await EndOfTermStore.SaveAsync(db, scope.ServiceProvider.GetRequiredService<IAuditService>(), item.CustomerId,
+            item.Id, _ => reading, readAt, DateTimeOffset.UtcNow, CancellationToken.None);
+    });
 
     private static DateTimeOffset Past(double hours)
     {

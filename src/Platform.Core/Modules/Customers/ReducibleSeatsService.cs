@@ -42,10 +42,12 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
         var key = ("seats", customerId, subscriptionId, row.PartnerCenterId, providerId, row.LastSeenAt);
         if (!cache.TryGetValue(key, out Snapshot? read) || read is null)
         {
+            // An answer is as old as its question. A slow one must not count as newer than what was read while it was on its way.
+            var attemptedAt = DateTimeOffset.UtcNow;
             try
             {
                 var details = await partnerCenter.Value.GetSubscriptionDetailsAsync(row.PartnerCenterId, providerId, token);
-                read = cache.Set(key, new Snapshot(DateTimeOffset.UtcNow, details), TimeSpan.FromMinutes(2));
+                read = cache.Set(key, new Snapshot(attemptedAt, details), attemptedAt.AddMinutes(2));
                 await KeepEndOfTermAsync(customerId, subscriptionId, details, read.ReadAt, token);
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
@@ -54,12 +56,12 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {
-                await KeepEndOfTermAsync(customerId, subscriptionId, null, DateTimeOffset.UtcNow, token);
+                await KeepEndOfTermAsync(customerId, subscriptionId, null, attemptedAt, token);
                 throw new ReducibleSeatsException(404, "Partner Center could not find this subscription. Ask your partner to sync the license inventory.");
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
             {
-                await KeepEndOfTermAsync(customerId, subscriptionId, null, DateTimeOffset.UtcNow, token);
+                await KeepEndOfTermAsync(customerId, subscriptionId, null, attemptedAt, token);
                 throw new ReducibleSeatsException(409, "Renewal is in progress. Check again tomorrow.", ex.RetryAfter);
             }
             catch (Exception ex) when (ex is InvalidOperationException || PartnerCenterFailure.Is(ex, token))
@@ -67,7 +69,7 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
                 // A throttled sign-in is not an attempt to read this subscription.
                 if (ex is not (PartnerCenterAuthorizationException { StatusCode: HttpStatusCode.TooManyRequests } or
                     PartnerCenterAuthorizationException { RetryAfter: not null }))
-                    await KeepEndOfTermAsync(customerId, subscriptionId, null, DateTimeOffset.UtcNow, token);
+                    await KeepEndOfTermAsync(customerId, subscriptionId, null, attemptedAt, token);
                 throw new ReducibleSeatsException(502, "Seat availability could not be read from Partner Center. Try again in a few minutes.");
             }
         }
@@ -77,7 +79,16 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
         var data = read.Details.Seats;
         var windows = data?.Windows.Where(w => w.Until > now).OrderBy(w => w.Until).ToArray() ?? [];
         var total = data?.Windows.Count > 0 ? windows.Sum(w => w.Quantity) : data?.Total;
-        return new(subscriptionId, read.ReadAt, data != null, total, windows, staff ? read.Details.EndOfTerm : null);
+        return new(subscriptionId, read.ReadAt, data != null, total, windows,
+            staff ? await DisplayedAsync(customerId, subscriptionId, read, now, token) : null);
+    }
+
+    private async Task<EndOfTerm> DisplayedAsync(Guid customerId, Guid subscriptionId, Snapshot read, DateTimeOffset now,
+        CancellationToken token)
+    {
+        var item = await db.LicenseSubscriptions.AsNoTracking()
+            .SingleOrDefaultAsync(s => s.Id == subscriptionId && s.CustomerId == customerId, token);
+        return item == null ? EndOfTerm.Unknown : EndOfTermStored.Read(item).Displayed(item, read.Details, read.ReadAt, now);
     }
 
     // Customer reads keep the stored value fresh too. Customers never see it.

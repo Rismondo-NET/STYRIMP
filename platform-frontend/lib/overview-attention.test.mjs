@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { attentionGroups, liveAttention, storedAttention } from "./overview-attention.ts"
+import { attentionGroups, liveAttention, storedAttention, windowChanges } from "./overview-attention.ts"
 import { buildOverview } from "./overview.ts"
 import { partnerSummary } from "./partner-overview.ts"
 import { buildLinks } from "./navigation.ts"
@@ -287,4 +287,16 @@ test("due subscriptions name what was read, its age and what is still unknown", 
   assert.match(due({ renewingKeys: [keys[1]], endingKeys: [], termEnds: [] }).renewing.text, /auto-renew on\. End of term: Unknown\.$/)
   // Without the field, for customers, nothing is added.
   assert.doesNotMatch(due({ endingKeys: keys }).ending.text, /End of term/)
+})
+
+test("an open page stops naming what was read once it is older than 48 hours", () => {
+  const key = "m:2027-04-04"
+  const items = read(row("a", { suspended: 0, suspendedIds: [], renewingKeys: [], endingKeys: [key],
+    termEnds: [{ key, state: "cancel", readAt: "2027-03-27T06:00:00Z" }] }))
+  const age = Date.parse("2027-03-29T06:00:00Z") + 1
+  assert.ok(windowChanges(items).includes(age), "no look at the end of the 48 hours")
+  const ending = now => liveAttention(items, now).find(item => item.id.split(":")[1] === "ending")
+  assert.match(ending(age - 1).text, /with auto-renew off\. End of term: Cancels at term end\./)
+  assert.match(ending(age).text, /auto-renew off\. Check what happens at term end\. End of term: Unknown\.$/)
+  assert.equal(ending(age).id, ending(age - 1).id)
 })

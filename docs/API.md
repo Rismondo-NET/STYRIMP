@@ -1538,16 +1538,20 @@ All three apply the same Azure visibility as the full subscription list.
   The value comes from the same subscription read as `reducible-seats`, which also stores it, as does the check of
   completed requests. An hourly job (minute 15 UTC) reads it for active license subscriptions that end within 60 days
   (Europe/Vienna) of active customers with Licenses allowed and automatic license sync on: at most 50 a run and 10 per
-  customer while others wait, each at most once per Vienna day and not within two hours of the last attempt. A 429 ends
-  the run. A stored change of the action, date or seats, and a first failure after a good read, is audited as
+  customer while others wait, each at most once per Vienna day and not within two hours of the last attempt, also when
+  the term changed since. Each one is checked again directly before its read. A result that could not be saved counts as
+  that day's attempt until the API restarts. A 429 ends the run. Every reader dates its result by the time it asked, so
+  a slow answer does not replace a later one. A stored change of the action, date or seats, and a first failure after a good read, is audited as
   `licenses.end_of_term.checked` for partner administrators.
 
   The list makes no provider calls. Visible planner rows use the cached
   admin `reducible-seats` read below, up to 50 attempts per run, two at a time. Readings
   expire two minutes after `readAt`. A new sync or **Check again** starts a fresh run.
   A 429 stops the run. Its `Retry-After` applies across planner views, the drawer and the
-  cart. While a row is being read, or its reading was skipped or expired, the console shows the stored
-  value with its read time, and **Not checked** when there is none. Failed checks show **Unknown**.
+  cart. While a row is being read, or its reading was skipped or expired, the console shows the newest value
+  it has with its read time, and **Not checked** when there is none. A failed check shows **Unknown** in the planner, the
+  drawer and the list until a newer read succeeds. A value turns **Unknown** 48 hours after its read by the server's
+  time, also on an open page.
   `renewal=window` is the return window filter for the partner route only; the customer route answers 400.
   It requires the exact role `Partner.Admin` (spelled exactly, casing included); any other role answers 403.
   It lists every active subscription, Azure plans and legacy subscriptions included, whose stored
@@ -1612,14 +1616,14 @@ at the displayed times and cannot establish billed charges.
 - `GET /api/v1/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires customer scope and the licenses module.
 - `GET /api/v1/admin/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires Partner.Admin.
 
-Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. The server caches a successful subscription read for two minutes per customer, subscription and inventory snapshot. The sync job never makes this call. A new read, also a failed one other than a throttle, updates the stored end of term (see Subscription pages).
+Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. `readAt` is the time Partner Center was asked. The server caches a successful subscription read for two minutes from then, per customer, subscription and inventory snapshot. The sync job never makes this call. A new read, also a failed one other than a throttle, updates the stored end of term (see Subscription pages).
 
 The cart and ordinary subscription drawer refresh once at expiry while the tab is visible.
 After that, an expired reading shows **Not checked** until the tab regains focus, becomes
 visible again or the reduction changes. The response `Date` sets the reference time for
 `readAt` and return windows. A 409 notice expires two minutes after receipt.
 
-Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. The auto-renew flag does not establish the end-of-term action; the subscription list shows only what a read of this kind stored. Missing or ambiguous instructions give `unknown`. A failed read appears as Unknown in the drawer.
+Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. The auto-renew flag does not establish the end-of-term action; the subscription list shows only what a read of this kind stored. Missing or ambiguous instructions give `unknown`. So does an answer for another term than the inventory names, and a cached answer followed by a failed read. A later stored value replaces a cached answer and has no `effectiveDate`. A failed read appears as Unknown in the drawer.
 
 Windows are ordered by deadline. Only unexpired windows count, even on a cache hit. Without details, the provider total applies. Missing or invalid information gives `reported: false`, `total: null` and an empty array. A reported zero means no seats can be returned now. These figures are advisory and never restrict a local request.
 

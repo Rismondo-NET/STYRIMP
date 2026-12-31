@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { endOfTermLabel, notChecked, SeatReader, reductionSize, retryAfterMs, seatNotice, standInTerm, storedTerm } from "./reducible-seats.ts"
+import { endOfTermLabel, notChecked, SeatReader, reductionSize, retryAfterMs, seatNotice, shownTerm, storedTerm } from "./reducible-seats.ts"
 
 const now = Date.parse("2027-01-01T10:00:00Z")
 const renewal = "2027-03-14"
@@ -227,11 +227,15 @@ test("a stored read is shown with its time and is unknown when old or failed", (
   assert.equal(storedTerm(undefined, at), null)
 })
 
-test("an expired live reading replaces only an older stored read", () => {
+test("the newest of the stored and the live reading is shown, a failed attempt like a value", () => {
   const at = Date.parse("2027-01-10T12:00:00Z")
   const live = { readAt: "2027-01-10T11:00:00Z", endOfTerm: { state: "renew" }, reported: false, total: null, windows: [] }
-  assert.equal(standInTerm(live, { state: "cancel", readAt: "2027-01-10T08:00:00Z" }, at).label, "Renews")
-  assert.equal(standInTerm(live, { state: "cancel", readAt: "2027-01-10T11:30:00Z" }, at).label, "Cancels at term end")
-  assert.equal(standInTerm(live, { state: "unknown", failedAt: "2027-01-10T11:30:00Z" }, at).label, "Unknown")
-  assert.equal(standInTerm(notChecked, undefined, at), null)
+  const older = { state: "cancel", readAt: "2027-01-10T08:00:00Z" }
+  const failed = { state: "unknown", failedAt: "2027-01-10T11:30:00Z" }
+  assert.equal(shownTerm(at, older, undefined, live).label, "Renews")
+  assert.equal(shownTerm(at, { state: "cancel", readAt: "2027-01-10T11:30:00Z" }, undefined, live).label, "Cancels at term end")
+  assert.equal(shownTerm(at, failed, undefined, live).label, "Unknown")
+  assert.equal(shownTerm(at, older, failed, live).label, "Unknown")
+  assert.equal(shownTerm(at, older, failed, notChecked).label, "Unknown")
+  assert.equal(shownTerm(at, undefined, undefined, notChecked), null)
 })

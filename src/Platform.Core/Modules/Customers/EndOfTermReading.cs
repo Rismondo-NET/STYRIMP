@@ -149,6 +149,20 @@ public sealed record EndOfTermStored(EndOfTermReading? Reading = null, DateTimeO
         Reading is { } value && value.IsCurrent(item, now) && value.ReadAt >= now - MaxAge &&
         !(Failed && FailedAt <= now + EndOfTermReading.ClockDrift) ? value : null;
 
+    /// <summary>
+    /// What may be shown now for one answer from Partner Center, also a cached one. It counts like a stored read: it has to
+    /// belong to the term in the inventory, and a later failure or a later value wins. Without a term in the inventory there
+    /// is nothing to compare the answer with.
+    /// </summary>
+    public EndOfTerm Displayed(LicenseSubscription item, SubscriptionDetails details, DateTimeOffset readAt, DateTimeOffset now)
+    {
+        if (EndOfTermReading.Term(item) is not { } term) return details.EndOfTerm;
+        var live = EndOfTermReading.From(details, term.LastDay, readAt);
+        var usable = With(live, readAt, now).Usable(item, now);
+        if (usable == null) return EndOfTerm.Unknown;
+        return usable == live ? details.EndOfTerm : new(usable.Action, usable.Quantity);
+    }
+
     /// <summary>For staff pages. Null when there is no active license term or nothing was ever tried.</summary>
     public EndOfTermView? View(LicenseSubscription item, DateTimeOffset now)
     {
@@ -165,12 +179,13 @@ public sealed record EndOfTermStored(EndOfTermReading? Reading = null, DateTimeO
     /// Takes over the result of one read. A failed read never removes or replaces a value. A value replaces only an
     /// older one, so a late result cannot undo a newer one.
     /// </summary>
-    public EndOfTermStored Apply(EndOfTermOutcome outcome, DateTimeOffset now)
+    public EndOfTermStored Apply(EndOfTermOutcome outcome, DateTimeOffset now) => With(outcome.Reading, outcome.AttemptedAt, now);
+
+    private EndOfTermStored With(EndOfTermReading? fresh, DateTimeOffset attemptedAt, DateTimeOffset now)
     {
         var limit = now + EndOfTermReading.ClockDrift;
         var failed = FailedAt <= limit ? FailedAt : null;
-        if (outcome.Reading is not { } fresh)
-            return this with { FailedAt = failed > outcome.AttemptedAt ? failed : outcome.AttemptedAt };
+        if (fresh == null) return this with { FailedAt = failed > attemptedAt ? failed : attemptedAt };
         if (Reading is { } kept && kept.ReadAt <= limit && kept.ReadAt >= fresh.ReadAt) return this;
         return new(fresh, failed > fresh.ReadAt ? failed : null);
     }
