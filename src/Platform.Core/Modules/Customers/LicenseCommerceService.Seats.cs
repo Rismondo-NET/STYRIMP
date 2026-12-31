@@ -52,7 +52,11 @@ public sealed partial class LicenseCommerceService
             product.Contains(':') || sku.Contains(':') ? null : $"{product}:{sku}";
     }
 
-    public sealed record ChangeProduct(string ProductId, string ProductTitle, long OwnedSeats, DateTimeOffset SyncedAt);
+    public sealed record ChangeProduct(string ProductId, string ProductTitle, long OwnedSeats, DateTimeOffset SyncedAt)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool MixedSyncTimes { get; init; }
+    }
 
     public static async Task<ChangeProduct[]> ChangeProductsAsync(Platform.Core.Infrastructure.PlatformDbContext db,
         Guid customerId, CancellationToken token)
@@ -66,7 +70,8 @@ public sealed partial class LicenseCommerceService
             .Where(g => g.Key.Length <= 256 && g.All(s => s.Quantity >= 0) && g.Any(s => s.Quantity > 0) &&
                 g.Any(s => !string.IsNullOrWhiteSpace(s.FriendlyName)))
             .Select(g => new ChangeProduct(g.Key, g.Select(s => s.FriendlyName).Order().First(n => !string.IsNullOrWhiteSpace(n))!,
-                g.Sum(s => (long)s.Quantity!.Value), g.Min(s => s.LastSeenAt)))
+                g.Sum(s => (long)s.Quantity!.Value), g.Min(s => s.LastSeenAt))
+                { MixedSyncTimes = g.Min(s => s.LastSeenAt) != g.Max(s => s.LastSeenAt) })
             .OrderBy(p => p.ProductTitle).ThenBy(p => p.ProductId).ToArray();
 
         static string CanonicalKey(string product, string sku) => product.ToUpperInvariant() + ":" +

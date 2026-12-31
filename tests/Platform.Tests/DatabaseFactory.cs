@@ -73,6 +73,8 @@ public sealed class DatabaseFactory : IAsyncLifetime
             services.RemoveAll<IDbContextOptionsConfiguration<PlatformDbContext>>();
             services.AddDbContext<PlatformDbContext>(options => options.UseNpgsql(connectionString));
             services.AddSingleton<ILoggerProvider>(new QueueLoggerProvider(Logs));
+            // It records backups on its own every 15 seconds, so slow runs saw audit events no test had caused.
+            services.Remove(services.Single(s => s.ImplementationType == typeof(Platform.API.Services.SettingsObserver)));
             services.RemoveAll<IPartnerCenterAdapter>();
             services.AddSingleton((IPartnerCenterAdapter)(object)PartnerCenter);
             services.AddAuthentication(HeaderAuthentication.SchemeName)

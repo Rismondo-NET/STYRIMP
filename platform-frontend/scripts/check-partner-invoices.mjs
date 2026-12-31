@@ -54,6 +54,10 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await visit(base)
   await wait('document.querySelector("tbody button[aria-haspopup=dialog]")')
   assert.ok(await evaluate(text("Checked against Microsoft's list") + " && " + text("Not verified")))
+  // Lines that do not add up: not a failure and not up to date, with the exact difference and what to do.
+  assert.ok(await evaluate(text("not verified, difference +\u2060€") + " && " + text("Compare them with Partner Center. STYRIMP checks again automatically.")))
+  assert.equal(await evaluate('document.querySelectorAll(".notice-banner-warning, .notice-banner-error").length'), 0)
+  assert.equal(await evaluate(text("Up to date")), false)
   assert.equal(await evaluate('[...document.querySelectorAll("table th")].some(th => th.innerText === "Comparison")'), false)
   assert.equal(await evaluate('[...document.querySelectorAll("table th")].some(th => th.innerText === "Amount" && th.querySelector("button"))'), false)
   await evaluate('document.head.appendChild(document.createElement("style")).textContent = "nextjs-portal { display: none } * { transition: none !important }"')
@@ -67,6 +71,18 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   assert.match(await evaluate('document.querySelector("dialog[open] footer a[download]").getAttribute("href")'), /^\/api\/v1\/admin\/billing\/partner-invoices\/INV-FIC-202612A\/csv$/)
   await key("Escape", 27)
   await wait('!document.querySelector("dialog[open]")')
+
+  await visit(base + "&invoice=INV-FIC-202612A")
+  await wait(text("Not verified. ") + " && " + text("Microsoft lists"))
+  assert.ok(await evaluate(text("Sum of the lines with tax") + " && " + text("Difference: +\u2060€") + " && " + text("first export STYRIMP stored")))
+  await fits("mismatch")
+  // Verified once: the lines stay and the new listed amount stands beside their sum.
+  await visit(base + "&invoice=INV-FIC-202601A")
+  await wait(text("Microsoft's list changed after these lines were verified"))
+  assert.ok(await evaluate(text("Verified sum of the lines with tax") + " && " + text("Microsoft now lists")))
+  await fits("kept lines")
+  await visit(base)
+  await wait('document.querySelector("tbody button[aria-haspopup=dialog]")')
 
   // Import one invoice stands directly left of Check now.
   assert.deepEqual(await evaluate('(() => { const all = [...document.querySelectorAll("button")]; const i = all.findIndex(b => b.innerText === "Import one invoice"); return [all[i + 1]?.innerText, all[i].nextElementSibling === all[i + 1]] })()'), ["Check now", true])

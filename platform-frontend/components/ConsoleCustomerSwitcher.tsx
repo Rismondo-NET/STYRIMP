@@ -3,6 +3,7 @@
 import { useTransition } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import CustomerSwitcher from "@/components/CustomerSwitcher"
+import { requestLeave } from "@/lib/leave"
 import { useAnyBusy } from "@/lib/busy"
 import { everyCustomer } from "@/lib/customer-selection"
 import { switchedAddress, type SwitcherCustomer } from "@/lib/customer-switcher"
@@ -14,7 +15,9 @@ export default function ConsoleCustomerSwitcher({ customers, customerId, allCust
   const params = useSearchParams()
   const busy = useAnyBusy()
   const [pending, startTransition] = useTransition()
-  const open = (id: string) => startTransition(() => router.push(switchedAddress(pathname, params, id), { scroll: false }))
+  const open = (id: string) => requestLeave(() => {
+    startTransition(() => router.push(switchedAddress(pathname, params, id), { scroll: false }))
+  })
   // Billed cost shows one customer, the rest of these tabs show all of them.
   const billedCost = params.get("tab") === "invoices" && params.get("view") === "history"
   if (billing && params.get("tab") === "recurring-sales") return <>Billing · All customers with licenses</>

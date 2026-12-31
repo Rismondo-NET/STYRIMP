@@ -20,6 +20,9 @@ public sealed class NotificationSettings
     [Column("smtp_username")] public string Username { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore, Column("smtp_password_encrypted")] public string? PasswordEncrypted { get; set; }
     [Column("smtp_password_changed_at")] public DateTimeOffset? PasswordChangedAt { get; set; }
+    [Column("renewal_lead_days")] public int RenewalLeadDays { get; set; } = 30;
+    [Column("renewal_reminders")] public bool RenewalReminders { get; set; }
+    [Column("return_window_reminders")] public bool ReturnWindowReminders { get; set; }
     [Column("last_test_at")] public DateTimeOffset? LastTestAt { get; set; }
 }
 

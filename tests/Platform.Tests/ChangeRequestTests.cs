@@ -439,6 +439,8 @@ public sealed class ChangeRequestMigrationTests : IAsyncLifetime
                 Assert.Contains("Close all open change requests", error.MessageText);
             }
             await Refused();
+            // The refused downgrade already removed the later migrations. The model below needs them.
+            await db.Database.MigrateAsync(Token);
             person.MayRequestChanges = false;
             var row = new ChangeRequest
             {

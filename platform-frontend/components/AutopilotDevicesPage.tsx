@@ -184,9 +184,6 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
   })
   const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null)
   const registration = useRef<Launcher>(null)
-  const [savedDraft, setSavedDraft] = useState({ owner: "", label: "" })
-  const owner = selectedCustomerId + ":" + me.userId
-  const draft = savedDraft.owner === owner ? savedDraft.label : ""
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false)
   const [moveDevices, setMoveDevices] = useState<AutopilotDevice[] | null>(null)
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false)
@@ -555,9 +552,9 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
         <div className="autopilot-page-actions">
           {workspaceView === "devices" && (partial || isRefreshing ? <Button variant="outline" disabled>Export CSV</Button> : <DeviceExport inventory={inventory} />)}
           {workspaceView === "operations" ? <Button variant="outline" onClick={() => setOperationRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh results</Button> : <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isLoading || isRefreshing || !selectedCustomerId || wait.waiting}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : wait.waiting ? wait.label : "Refresh devices"}</Button>}
-          {workspaceView !== "operations" && canUseOperations && (draft || capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
-            <Button onClick={() => registration.current?.open()} disabled={!draft && !canStartUpload}>
-              <PlusCircle aria-hidden="true" />{draft ? "Resume draft · " + draft : "Register devices"}
+          {workspaceView !== "operations" && canUseOperations && (capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
+            <Button onClick={() => registration.current?.open()} disabled={!canStartUpload}>
+              <PlusCircle aria-hidden="true" />Register devices
             </Button> : null}
         </div>
       </header>
@@ -613,14 +610,14 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
         {devicesError ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesError}</p></div> : null}
       </div>}
 
-      {canUseOperations && <Registration key={owner} ref={registration} customer={customerName ?? me.customer?.name}
+      {canUseOperations && <Registration key={me.userId} ref={registration} customer={customerName ?? me.customer?.name}
         groups={sortedDeviceGroups} enabled={canStartUpload} loading={isLoading || isRefreshing} create={Boolean(capabilities?.canCreateDeviceGroup)}
         upload={Boolean(capabilities?.canUploadToExistingDeviceGroup)} request={requestData} base={buildBasePath(mode, selectedCustomerId)}
         uncertain={() => {
           setRefreshRequired(true)
           setActionNotice({ tone: "error", title: "Registration not confirmed", message: unknownWrite })
         }}
-        operations={id => showOperation(id, false)} refresh={refreshCurrentCustomer} resume={label => setSavedDraft({ owner, label })} />}
+        operations={id => showOperation(id, false)} refresh={refreshCurrentCustomer} />}
 
       {moveDevices && canWriteDevices && capabilities?.canMoveDevicesBetweenGroups ? (
         <MoveDevicesDialog key={selectedCustomerId} basePath={buildBasePath(mode, selectedCustomerId)}

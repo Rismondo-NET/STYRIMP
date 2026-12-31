@@ -1,4 +1,4 @@
-import { kinds, kindKeys, type ChangeKind, type ChangeRequest, type ChangeStatus } from "@/lib/change-requests"
+import { adminAction, isOpen, suspendedRequest, kinds, kindKeys, type ChangeKind, type ChangeRequest, type ChangeStatus } from "@/lib/change-requests"
 import { checklistFor } from "./change-request-checks"
 
 const people = ["ava.richter", "ben.keller", "carla.moser", "dan.huber", "eva.gruber", "felix.bauer"]
@@ -43,7 +43,7 @@ function build(index: number, kind: ChangeKind, status: ChangeStatus, customer =
 /** Fictional requests and the answers of the API. Nothing leaves the browser. */
 export function changeRequestsPreview(state: string | null, audience: "admin" | "customer"): (path: string, init?: RequestInit) => Promise<Response> {
   const start: [ChangeKind, ChangeStatus, number?][] = [
-    ["assign_license", "pending"], ["create_user", "pending"], ["add_group_member", "approved"], ["create_shared_mailbox", "approved"],
+    ["assign_license", state === "preview-suspended" ? "approved" : "pending"], ["create_user", "pending"], ["add_group_member", "approved"], ["create_shared_mailbox", "approved"],
     ["disable_user", "pending", 1], ["remove_license", "completed"], ["add_mailbox_member", "rejected"], ["create_distribution_group", "pending", 1],
     ["enable_user", "cancelled"], ["remove_group_owner", "completed", 1], ["add_group_owner", "approved", 1], ["remove_mailbox_member", "pending"],
   ]
@@ -68,6 +68,22 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
     }
     if (state === "error" && method === "GET") return reply(503)
     if (method === "GET" && url.pathname.endsWith("/products")) return Response.json(state === "no-products" ? [] : products)
+    if (method === "GET" && url.pathname.endsWith("/preview")) {
+      const row = rows.find(item => adminAction(item, "preview") === url.pathname)
+      if (audience !== "admin" || !row || !isOpen(row)) return reply(403)
+      if (state === "preview-suspended") {
+        await new Promise(resolve => setTimeout(resolve, 800))
+        return reply(403, suspendedRequest)
+      }
+      if (state === "preview-error") return reply(503)
+      if (row.kind === "disable_user" && state === "preview-missing-address")
+        return Response.json({ matchesAuthor: true, administrator: "oneOfMany", administratorAddressMissing: true })
+      if (row.kind === "disable_user") return Response.json({ matchesAuthor: false, administrator: "last" })
+      if (row.kind !== "assign_license") return reply(400)
+      const product = products.find(item => item.productId === row.productId)
+      return Response.json(!product || state === "no-products" ? { inventory: "missing", purchasedSeats: null, syncedAt: null } :
+        { inventory: "current", purchasedSeats: product.ownedSeats, syncedAt: product.syncedAt })
+    }
     if (method === "GET") {
       const customer = audience === "customer" ? "cust-1" : url.searchParams.get("customerId")
       const search = url.searchParams.get("search")?.toLowerCase() ?? ""

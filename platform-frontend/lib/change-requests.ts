@@ -1,3 +1,5 @@
+import { formatDateTime } from "./datetime.ts"
+
 /** Change requests of customer people. The API contract is the section "Change requests" in docs/API.md. */
 export type ChangeKind =
   | "assign_license" | "remove_license" | "create_user" | "disable_user" | "enable_user"
@@ -43,7 +45,7 @@ type Field = {
   fresh?: boolean
   hint?: string
 }
-type Kind = { label: string; group: GroupKey; fields: Field[]; task: (row: ChangeRequest) => string; centre: "users" | "mailboxes" | "groups" }
+type Kind = { impact?: string; label: string; group: GroupKey; fields: Field[]; task: (row: ChangeRequest) => string }
 export type GroupKey = "licenses" | "people" | "mailboxes" | "groups"
 
 const person: Field = { key: "subjectAddress", label: "Email address of the person" }
@@ -53,35 +55,39 @@ const license: Field = { key: "productId", label: "License" }
 const name = (row: ChangeRequest) => row.subjectName || row.subjectAddress
 
 export const kinds: Record<ChangeKind, Kind> = {
-  assign_license: { label: "Give a person a license", group: "licenses", centre: "users", fields: [person, license],
+  assign_license: { label: "Give a person a license", group: "licenses", fields: [person, license],
+    impact: "The person would gain access to the services included in this license.",
     task: row => `Assign ${row.productTitle ?? "the license"} to ${row.subjectAddress}.` },
-  remove_license: { label: "Take a license from a person", group: "licenses", centre: "users", fields: [person, license],
+  remove_license: { label: "Take a license from a person", group: "licenses", fields: [person, license],
+    impact: "The person could lose access to services and data, including their mailbox and files.",
     task: row => `Remove ${row.productTitle ?? "the license"} from ${row.subjectAddress}.` },
-  create_user: { label: "Add a new person", group: "people", centre: "users",
+  create_user: { label: "Add a new person", group: "people",
     fields: [{ key: "subjectAddress", label: "New email address", fresh: true }, { key: "subjectName", label: "Name of the person" }],
+    impact: "The person could sign in after receiving their password, without access to licensed services.",
     task: row => `Create the user ${name(row)} with the address ${row.subjectAddress}. Do not assign a license.` },
-  disable_user: { label: "Block a person from signing in", group: "people", centre: "users", fields: [person],
+  disable_user: { label: "Block a person from signing in", group: "people", fields: [person],
+    impact: "The person could no longer sign in, but open sessions may continue for a while.",
     task: row => `Block sign-in for ${row.subjectAddress}.` },
-  enable_user: { label: "Let a person sign in again", group: "people", centre: "users", fields: [person],
+  enable_user: { label: "Let a person sign in again", group: "people", fields: [person],
     task: row => `Allow ${row.subjectAddress} to sign in again.` },
-  create_shared_mailbox: { label: "Create a shared mailbox", group: "mailboxes", centre: "mailboxes",
+  create_shared_mailbox: { label: "Create a shared mailbox", group: "mailboxes",
     fields: [{ key: "subjectAddress", label: "New mailbox address", fresh: true }, { key: "subjectName", label: "Name of the mailbox" }],
     task: row => `Create the shared mailbox ${name(row)} with the address ${row.subjectAddress}.` },
-  add_mailbox_member: { label: "Give a person access to a shared mailbox", group: "mailboxes", centre: "mailboxes", fields: [person, mailbox],
+  add_mailbox_member: { label: "Give a person access to a shared mailbox", group: "mailboxes", fields: [person, mailbox],
     task: row => `Give ${row.subjectAddress} Full Access to the shared mailbox ${row.containerAddress}.` },
-  remove_mailbox_member: { label: "Remove a person from a shared mailbox", group: "mailboxes", centre: "mailboxes", fields: [person, mailbox],
+  remove_mailbox_member: { label: "Remove a person from a shared mailbox", group: "mailboxes", fields: [person, mailbox],
     task: row => `Remove the Full Access of ${row.subjectAddress} to the shared mailbox ${row.containerAddress}.` },
-  create_distribution_group: { label: "Create a distribution group", group: "groups", centre: "groups",
+  create_distribution_group: { label: "Create a distribution group", group: "groups",
     fields: [{ key: "subjectAddress", label: "Email address of the first owner" },
       { key: "containerAddress", label: "New group address", fresh: true }, { key: "containerName", label: "Name of the group" }],
     task: row => `Create the distribution group ${row.containerName ?? ""} with the address ${row.containerAddress} and make ${row.subjectAddress} its owner.` },
-  add_group_member: { label: "Add a person to a distribution group", group: "groups", centre: "groups", fields: [person, group],
+  add_group_member: { label: "Add a person to a distribution group", group: "groups", fields: [person, group],
     task: row => `Add ${row.subjectAddress} to the distribution group ${row.containerAddress}.` },
-  remove_group_member: { label: "Remove a person from a distribution group", group: "groups", centre: "groups", fields: [person, group],
+  remove_group_member: { label: "Remove a person from a distribution group", group: "groups", fields: [person, group],
     task: row => `Remove ${row.subjectAddress} from the distribution group ${row.containerAddress}.` },
-  add_group_owner: { label: "Make a person an owner of a distribution group", group: "groups", centre: "groups", fields: [person, group],
+  add_group_owner: { label: "Make a person an owner of a distribution group", group: "groups", fields: [person, group],
     task: row => `Make ${row.subjectAddress} an owner of the distribution group ${row.containerAddress}.` },
-  remove_group_owner: { label: "Remove an owner of a distribution group", group: "groups", centre: "groups", fields: [person, group],
+  remove_group_owner: { label: "Remove an owner of a distribution group", group: "groups", fields: [person, group],
     task: row => `Remove ${row.subjectAddress} as an owner of the distribution group ${row.containerAddress}.` },
 }
 export const kindKeys = Object.keys(kinds) as ChangeKind[]
@@ -95,13 +101,26 @@ export const groups: { key: GroupKey; label: string; detail: string }[] = [
 ]
 export const kindsOf = (group: GroupKey) => kindKeys.filter(key => kinds[key].group === group)
 
-/** Only general pages that Microsoft documents. They carry no data of the customer. */
-const centres = {
-  users: { label: "Active users in the Microsoft 365 admin center", href: "https://go.microsoft.com/fwlink/p/?linkid=834822" },
-  mailboxes: { label: "Mailboxes in the Exchange admin center", href: "https://admin.exchange.microsoft.com/#/mailboxes" },
-  groups: { label: "Groups in the Exchange admin center", href: "https://admin.exchange.microsoft.com/#/groups" },
+type ManualField = Field["key"] | "productTitle"
+export type ManualGuide = {
+  centre: { label: string; href: string }
+  path: string
+  fields: Partial<Record<ManualField, string>>
+  before: string
+  change: string
+  verify: string
+  undo: string
 }
-export const adminCentre = (kind: ChangeKind) => centres[kinds[kind].centre]
+export type ManualSteps = Record<ChangeKind, ManualGuide>
+
+export function manualGuide(audience: "admin" | "customer", row: ChangeRequest, guides?: ManualSteps) {
+  if (audience !== "admin" || !guides) return null
+  const guide = guides[row.kind]
+  const values = (Object.keys(guide.fields) as ManualField[]).map(key => ({
+    key, label: guide.fields[key]!, value: row[key],
+  }))
+  return { ...guide, values, missing: values.some(field => !field.value?.trim()), expanded: row.status === "approved" }
+}
 
 /** The address the request is about, and what else it concerns: the name of a new account, the license, the mailbox or the group. */
 export const subjectOf = (row: ChangeRequest) => row.subjectAddress
@@ -186,8 +205,58 @@ export function keyFor(previous: { signature: string; key: string } | undefined,
 export function toolRoot(variant: "customer" | "admin", customerId?: string) {
   return variant === "admin" ? "/api/v1/admin/change-requests" : `/api/v1/customers/${encodeURIComponent(customerId ?? "")}/change-requests`
 }
-export const adminAction = (row: Pick<ChangeRequest, "customerId" | "id">, action: "decision" | "complete" | "") =>
+export const adminAction = (row: Pick<ChangeRequest, "customerId" | "id">, action: "decision" | "complete" | "preview" | "") =>
   `/api/v1/admin/customers/${encodeURIComponent(row.customerId)}/change-requests/${encodeURIComponent(row.id)}${action ? "/" + action : ""}`
+
+export function impactOf(audience: "admin" | "customer", row: ChangeRequest) {
+  return audience === "admin" && isOpen(row) ? kinds[row.kind].impact : undefined
+}
+
+export const suspendedRequest = "This customer is suspended. Reactivate it before changing its requests."
+export type ImpactDetail = { message: string; warning?: boolean }
+
+export async function readPreview(row: ChangeRequest, send: (path: string, init?: RequestInit) => Promise<Response>, signal: AbortSignal): Promise<ImpactDetail | null> {
+  if (!isOpen(row) || (row.kind !== "assign_license" && row.kind !== "disable_user")) return null
+  const unavailable = { message: "Could not read the saved details. Reopen this request to try again.", warning: true }
+  try {
+    const response = await send(adminAction(row, "preview"), { cache: "no-store", signal })
+    if (response.status === 403 && (await response.json())?.message === suspendedRequest)
+      return { message: suspendedRequest, warning: true }
+    if (response.status === 404 || response.status === 409)
+      return { message: "This request is no longer open. Refresh the list.", warning: true }
+    if (!response.ok) return unavailable
+    const data = await response.json()
+    if (row.kind === "assign_license") {
+      const { inventory, purchasedSeats, syncedAt } = data
+      if (inventory === "failed") return { message: "The last license sync failed. Retry the sync or check the subscription in Partner Center." }
+      if (inventory === "missing") return { message: "No seat count is available for this product. Sync licenses and check the subscription." }
+      if (inventory === "stale") return { message: "The license inventory is out of date. Sync licenses before checking seats." }
+      if (inventory !== "current" || !Number.isSafeInteger(purchasedSeats) || purchasedSeats < 1 ||
+        typeof syncedAt !== "string" || !formatDateTime(syncedAt, "")) return unavailable
+      return { message: `Partner Center showed ${purchasedSeats} purchased ${purchasedSeats === 1 ? "seat" : "seats"} on ${formatDateTime(syncedAt)}. Check how many seats are free in Microsoft 365.` }
+    }
+
+    const { matchesAuthor, administrator, authorAddressMissing = false, administratorAddressMissing = false } = data
+    if (typeof matchesAuthor !== "boolean" || ![null, "last", "oneOfMany"].includes(administrator) ||
+      typeof authorAddressMissing !== "boolean" || typeof administratorAddressMissing !== "boolean") return unavailable
+    const who = matchesAuthor ? "the request author" : ""
+    const admin = administrator === "last" ? "the customer’s last approved STYRIMP administrator" :
+      administrator === "oneOfMany" ? "an approved STYRIMP administrator for this customer" : ""
+    const matched = [who, admin].filter(Boolean).join(" and ")
+    const missing = [authorAddressMissing && "the request author", administratorAddressMissing && "at least one approved administrator"].filter(Boolean).join(" and ")
+    if (!matched && !missing) return null
+    const warnings = []
+    if (matched) warnings.push(`This address matches ${matched}.`)
+    if (missing) warnings.push(`STYRIMP has no saved address for ${missing}.`)
+    const next = administrator === "last" ? "Do not block sign-in until another administrator has access." :
+      administratorAddressMissing && "Check in Microsoft 365 that another administrator keeps access."
+    const confirm = administrator !== "last" && (matched || authorAddressMissing) &&
+      "Confirm the account with the customer before blocking sign-in."
+    return { message: [...warnings, next, confirm].filter(Boolean).join(" "), warning: true }
+  } catch {
+    return unavailable
+  }
+}
 
 export type View = { status: string; search: string; kind: string }
 export function changeView(view?: Partial<Record<keyof View, string | null>>): View {

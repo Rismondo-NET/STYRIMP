@@ -92,6 +92,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const organisationAccount = audience === "customer"
   const me = { ...buildPreviewMe(audience, mode), organisationAccount, accountMethod: audience === "admin"
     ? "Signed in as staff" : "Your organisation's account" }
+  if (page === "admin-devices" && state === "other-staff") me.userId = "other-preview-user"
   if (page === "admin-overview" && searchParams.get("role") === "operator") me.roles = ["Partner.DeviceOperator"]
   if (audience === "customer" && searchParams.get("role") === "viewer") me.roles = ["Customer.Viewer"]
   const customer = switcherCustomers.find((item) => item.id === selectedCustomer) || switcherCustomers[0]

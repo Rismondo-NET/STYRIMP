@@ -64,6 +64,6 @@
 
 }
 @media (max-width: 480px) {
-  .dialog .closeDraft { display: none; }
+  .dialog .closeEditor { display: none; }
   .dialog :global(.modal-footer) > :global(.ui-button-default) { width: 100%; }
 }

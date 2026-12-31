@@ -202,6 +202,35 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Linking_keeps_the_evidence_of_the_unchanged_connection_and_saving_it_does_not()
+    {
+        await Setup();
+        (await admin.PostAsJsonAsync(Settings + "/check", new { revision = 2 }, Ct)).EnsureSuccessStatusCode();
+        var lastRead = (await Get(customer, Own + "/invoices")).GetProperty("lastGoodRead").GetString();
+        async Task<JsonElement> Row() => (await Get(admin, "/api/v1/admin/connection-status")).GetProperty("rows").EnumerateArray()
+            .Single(r => r.GetProperty("name").GetString() == "Accounting").GetProperty("status");
+        var checkedAt = (await Row()).GetProperty("lastSuccessAt").GetString();
+        var savedAt = (await Get(admin, Settings)).GetProperty("updatedAt").GetString();
+
+        var other = await host.AddCustomerAsync();
+        (await Link(2, "002", other.Customer.Id)).EnsureSuccessStatusCode();
+        (await Link(3, null, other.Customer.Id)).EnsureSuccessStatusCode();
+        Assert.Equal("Working", (await Row()).GetProperty("state").GetString());
+        Assert.Equal(checkedAt, (await Row()).GetProperty("lastSuccessAt").GetString());
+        Assert.Equal(savedAt, (await Get(admin, Settings)).GetProperty("updatedAt").GetString());
+        bridge.Throttle = true;
+        await customer.GetAsync(Own + "/invoices", Ct);
+        var failed = await Get(customer, Own + "/invoices");
+        Assert.Equal("unreadable", failed.GetProperty("state").GetString());
+        Assert.Equal(lastRead, failed.GetProperty("lastGoodRead").GetString());
+
+        (await Save(4, null)).EnsureSuccessStatusCode();
+        Assert.NotEqual(savedAt, (await Get(admin, Settings)).GetProperty("updatedAt").GetString());
+        Assert.NotEqual("Working", (await Row()).GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, (await Get(customer, Own + "/invoices")).GetProperty("lastGoodRead").ValueKind);
+    }
+
+    [Fact]
     public async Task Check_reads_only_info_once_per_minute()
     {
         await Setup();

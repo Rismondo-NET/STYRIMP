@@ -14,12 +14,15 @@ type Props = {
   logoPresent: boolean
   preview: boolean
   busy: boolean
-  converting: (active: boolean) => void
+  /** Blocks the form while a logo is read. The signal is aborted when the result may no longer be applied. */
+  converting: () => AbortSignal
+  converted: () => void
 }
 
-export default function NotificationBranding({ value, change, savedLogo, logoPresent, preview, busy, converting }: Props) {
+export default function NotificationBranding({ value, change, savedLogo, logoPresent, preview, busy, converting, converted }: Props) {
   const file = useRef<HTMLInputElement>(null)
   const [issue, setIssue] = useState("")
+  const [license, setLicense] = useState(false)
   const [message, setMessage] = useState<{ subject: string; html: string }>()
   const [error, setError] = useState("")
   const validation = brandError(value)
@@ -30,9 +33,9 @@ export default function NotificationBranding({ value, change, savedLogo, logoPre
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        if (preview) setMessage(previewMessage(value, savedLogo))
+        if (preview) setMessage(previewMessage(value, savedLogo, license))
         else {
-          const response = await fetch(notificationPath + "/preview", {
+          const response = await fetch(notificationPath + (license ? "/preview?sample=license" : "/preview"), {
             method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(value), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
           })
@@ -46,14 +49,17 @@ export default function NotificationBranding({ value, change, savedLogo, logoPre
       }
     }, 300)
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [value, validation, preview, savedLogo])
+  }, [value, validation, preview, savedLogo, license])
 
   async function pick(image: File) {
     setIssue("")
-    converting(true)
-    try { change({ ...value, brandLogo: await encodeLogo(image), removeLogo: undefined }) }
-    catch { setIssue("Could not read the logo. Choose a PNG, JPEG, WebP or SVG image and try again.") }
-    finally { converting(false) }
+    const signal = converting()
+    try {
+      const brandLogo = await encodeLogo(image)
+      if (!signal.aborted) change({ ...value, brandLogo, removeLogo: undefined })
+    }
+    catch { if (!signal.aborted) setIssue("Could not read the logo. Choose a PNG, JPEG, WebP or SVG image and try again.") }
+    finally { if (!signal.aborted) converted() }
   }
 
   return <section className={styles.panel} aria-labelledby="branding-title">
@@ -100,10 +106,19 @@ export default function NotificationBranding({ value, change, savedLogo, logoPre
       </fieldset>
       <div className={styles.sample}>
         <h3>Live preview</h3>
+        <label><span className="field-label">Sample email</span>
+          <select className="ui-input" value={license ? "license" : "test"} onChange={event => {
+            setMessage(undefined)
+            setLicense(event.target.value === "license")
+          }}>
+            <option value="test">Test message</option>
+            <option value="license">License reminders</option>
+          </select>
+        </label>
         {validation || error ? <p role="alert" className="field-error-text">{validation || error}</p>
           : message ? <>
             <p className="field-helper-text">{message.subject}</p>
-            <iframe title="Email preview" sandbox="" srcDoc={message.html} />
+            <iframe data-license={license} title="Email preview" sandbox="" srcDoc={message.html} />
           </> : <p role="status">Preparing email preview…</p>}
       </div>
     </div>

@@ -233,12 +233,46 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         var s = await db.Set<PartnerInvoiceSync>().Select(x => new { x.Enabled, x.LastSuccessAt, Failed = x.Problem != null,
             Incomplete = x.Problem == "incomplete" || x.Problem != null && x.Problem.StartsWith("incomplete:"),
             Waiting = x.OperationId != null || x.RequestedAt != null || x.PollAt > now }).SingleAsync(token);
+        Reading reading;
         if (s.Enabled && s.Incomplete)
         {
             var issue = PartnerInvoiceFailure.Read("incomplete");
-            return new(Attention, issue.Message + (s.Waiting ? " A sync is still pending." : ""), issue.NextStep, Confirmed(s.LastSuccessAt));
+            reading = new(Attention, issue.Message + (s.Waiting ? " A sync is still pending." : ""), issue.NextStep, Confirmed(s.LastSuccessAt));
         }
-        return Sync(s.Enabled, s.Failed, s.Waiting, s.LastSuccessAt);
+        else reading = Sync(s.Enabled, s.Failed, s.Waiting, s.LastSuccessAt);
+        if (!s.Enabled) return reading;
+
+        // Stored invoices that no longer or never matched the listed amount are neither a failure nor a success.
+        var mismatches = await db.Set<PartnerInvoice>().AsNoTracking()
+            .Where(i => !i.Complete && (i.ListedAmount != null || i.MatchedAmount != null))
+            .OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token);
+        if (mismatches.Count > 0)
+        {
+            var copies = await PartnerInvoiceImport.Copies(db, token);
+            mismatches.RemoveAll(i => copies.ContainsKey(i.InvoiceNumber));
+        }
+        if (mismatches.Count == 0) return reading;
+        // Only the differences leave this report, no invoice numbers. Each keeps its currency and none are added up.
+        var known = mismatches.Where(i => i.Difference != null).ToList();
+        var differences = string.Join("; ", known.Take(3).Select(i => $"{German(i.Difference!)} {i.Currency}"));
+        var text = mismatches.Count == 1 ? "1 invoice is not verified." : $"{mismatches.Count} invoices are not verified.";
+        if (known.Count > 0)
+            text += $" {(known.Count == 1 ? "Difference" : "Differences")}: {differences}{(known.Count > 3 ? " and more" : "")}.";
+        var next = "Open Microsoft invoices and compare with Partner Center. " + (FirstCustomerSync.JobsEnabled(config)
+            ? "STYRIMP checks it again automatically." : "Turn on background jobs in General so STYRIMP can check it again.");
+        // A real failure or an overdue sync keeps its own state and next step.
+        return reading.State == Attention
+            ? reading with { Reason = reading.Reason + " " + text }
+            : new(Unknown, text + (s.Waiting ? " A sync is still pending." : ""), next, reading.LastSuccessAt);
+    }
+
+    // Every digit of an exact amount, in the German notation of the console.
+    private static string German(string exact)
+    {
+        var culture = System.Globalization.CultureInfo.GetCultureInfo("de-AT");
+        var parts = exact.TrimStart('-').Split('.');
+        return (exact.StartsWith('-') ? "-" : "") + decimal.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture).ToString("#,##0", culture) +
+            culture.NumberFormat.NumberDecimalSeparator + (parts.Length > 1 ? parts[1] : "").PadRight(2, '0');
     }
 
     private async Task<Reading> Accounting()
@@ -286,20 +320,34 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
             AND result = 'success' AND (detail->'fields') ?| ARRAY['host','port','security','from','username','password','recipients','enabled','customerEnabled']
             """).SingleAsync(token);
         // A policy stop before the first attempt says nothing about SMTP.
-        var batches = db.NotificationOutbox.Where(x => (x.Decision == null ? settings.Enabled : settings.CustomerEnabled)
-                && (changed == null || x.CreatedAt >= changed)
-                && (x.Attempts > 0 || x.Status != "failed" && x.Status != "typed_failed"))
-            .GroupBy(x => x.BatchId)
+        var deliveries = db.NotificationOutbox.Where(x => (x.Decision == null ? settings.Enabled : settings.CustomerEnabled)
+            && (x.Kind != LicenseNoticeJob.Kind || x.Status != "typed_waiting" || x.DueAt != null)
+            && (changed == null || x.CreatedAt >= changed)
+            && (x.Attempts > 0 || x.Status != "failed" && x.Status != "typed_failed"));
+        var batches = deliveries.GroupBy(x => x.BatchId)
             .Select(g => new
             {
                 Created = g.Max(x => x.CreatedAt), At = g.Max(x => x.UpdatedAt),
                 Pending = g.Any(x => x.Status == "waiting" || x.Status == "sending" || x.Status == "typed_waiting" || x.Status == "typed_sending"),
-                Sent = g.All(x => x.Status == "sent" || x.Status == "typed_sent")
+                Sent = g.All(x => x.Status == "sent" || x.Status == "typed_sent"),
+                OnlyAddressRefused = g.All(x => x.Status == "sent" || x.Status == "typed_sent" ||
+                    x.UserErrorReason == NotificationMail.RecipientRefused)
             });
         var latest = await batches.OrderByDescending(x => x.Created).ThenByDescending(x => x.At).FirstOrDefaultAsync(token);
         if (latest == null) return new(Unknown, "No delivery recorded for the current settings.", "Check recent deliveries in Notifications.");
         var sent = Confirmed(await batches.Where(x => x.Sent).MaxAsync(x => (DateTimeOffset?)x.At, token));
         if (latest.Pending) return new(Waiting, "Mail is waiting for delivery.", "Check background jobs if mail stays queued.", sent);
+        if (!latest.Sent && latest.OnlyAddressRefused)
+        {
+            // A batch with one refused address is not sent as a whole. Single accepted mails still show a working connection.
+            var accepted = Confirmed(await deliveries.Where(x => x.Status == "sent" || x.Status == "typed_sent")
+                .MaxAsync(x => (DateTimeOffset?)x.UpdatedAt, token));
+            return accepted >= now.AddDays(-30)
+                ? new(Working, "Mail is being accepted, but the server refused a recipient address in the latest delivery.",
+                    "Check the recipient addresses in Notifications.", accepted)
+                : new(Attention, "The server refused a recipient address and no delivery is confirmed.",
+                    "Check the recipient addresses in Notifications and send a test message.", accepted);
+        }
         if (!latest.Sent) return new(Attention, "The latest delivery failed.", "Check the mail settings and send a test message.", sent);
         return sent == null || sent < now.AddDays(-30)
             ? new(Unknown, "No confirmed delivery in the last 30 days.", "Check recent deliveries in Notifications.", sent)
@@ -310,17 +358,27 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
 
     private async Task<Reading> Hooks()
     {
-        // Match WebhookRoutes.List for unresolved errors. A prior revision cannot prove today's receiver works.
+        // Match WebhookRoutes.List for unresolved errors. Neither a prior revision nor a prior signing secret can
+        // prove that today's receiver works. A receiver that turned STYRIMP away stays listed after a rotation.
         var tests = db.Database.SqlQueryRaw<HookTest>("""
-            SELECT h.id AS "Receiver", max(e.created_at) FILTER (WHERE e.result = 'success') AS "Success",
-                max(e.created_at) FILTER (WHERE e.result = 'failure') AS "Failure",
+            SELECT h.id AS "Receiver",
+                max(e.created_at) FILTER (WHERE e.result = 'success' AND (r.at IS NULL OR e.created_at > r.at)
+                    AND e.detail->>'secretReplaced' IS DISTINCT FROM 'true') AS "Success",
+                max(e.created_at) FILTER (WHERE e.result = 'failure' AND (r.at IS NULL OR e.created_at > r.at)
+                    AND e.detail->>'secretReplaced' IS DISTINCT FROM 'true') AS "Failure",
                 bool_or(coalesce(e.detail->>'turnedOff' = 'true', false)) AS "TurnedOff"
             FROM webhooks h JOIN audit_events e ON e.target_id = h.id
+            LEFT JOIN (
+                SELECT target_id, max(created_at) AS at FROM audit_events
+                WHERE action = 'webhook.changed' AND detail->>'operation' = 'rotate' GROUP BY target_id
+            ) r ON r.target_id = h.id
             WHERE e.action = 'webhook.test' AND e.target_type = 'webhook'
               AND (e.detail->>'revision' = h.revision::text OR
                   (e.detail->>'revision' IS NULL AND e.created_at >= h.updated_at))
             GROUP BY h.id
             """);
+        var rotations = db.AuditEvents.Where(e => e.Action == "webhook.changed" &&
+            EF.Functions.JsonContains(e.Detail!, """{"operation":"rotate"}"""));
         // Compare changes and deliveries in the same statement so a concurrent edit cannot inherit an old test.
         var data = await db.Webhooks.Where(h => h.CustomerId == null ||
             db.Customers.Any(c => c.Id == h.CustomerId && c.Status == "active"))
@@ -331,7 +389,8 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
             // A manual disable advances Revision. A 410 stops delivery without advancing it.
             Gone = !h.Enabled && db.WebhookDeliveries.Any(d => d.WebhookId == h.Id && d.Revision == h.Revision && d.FailedAt != null),
             Expired = h.ExpiresAt <= now,
-            Success = db.WebhookDeliveries.Where(d => d.WebhookId == h.Id && d.Revision == h.Revision).Max(d => d.DeliveredAt),
+            Success = db.WebhookDeliveries.Where(d => d.WebhookId == h.Id && d.Revision == h.Revision &&
+                !rotations.Any(r => r.TargetId == h.Id && r.CreatedAt >= d.DeliveredAt)).Max(d => d.DeliveredAt),
             Pending = db.WebhookDeliveries.Any(d => d.WebhookId == h.Id && d.Revision == h.Revision && d.NextAttemptAt != null),
             Failed = db.WebhookDeliveries.Any(d => d.WebhookId == h.Id && d.Revision == h.Revision && d.LastError != null &&
                 (d.NextAttemptAt != null || !db.WebhookDeliveries.Any(s => s.WebhookId == h.Id && s.DeliveredAt > d.FailedAt)))

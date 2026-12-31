@@ -36,7 +36,10 @@ internal sealed class PartnerInvoiceHistory(PlatformDbContext db)
         var window = Window(current);
         var oldest = window[0];
         var end = current.AddMonths(1);
-        var headers = await db.Set<PartnerInvoice>().AsNoTracking().Where(i => i.InvoiceDate >= oldest && i.InvoiceDate < end)
+        // A second spelling of a number is never counted.
+        var extra = (await PartnerInvoiceImport.Copies(db, token)).Keys.ToArray();
+        var headers = await db.Set<PartnerInvoice>().AsNoTracking()
+            .Where(i => i.InvoiceDate >= oldest && i.InvoiceDate < end && !extra.Contains(i.InvoiceNumber))
             .GroupBy(i => new { i.InvoiceDate.Year, i.InvoiceDate.Month, i.Currency, i.Complete })
             .Select(g => new { g.Key.Year, g.Key.Month, g.Key.Currency, g.Key.Complete, Count = g.Count() }).ToArrayAsync(token);
         var periods = window.Select(m =>
@@ -69,7 +72,7 @@ internal sealed class PartnerInvoiceHistory(PlatformDbContext db)
         // One narrow row per stored line of this customer in the two months. The grouping runs in the database.
         var lines = db.Set<PartnerInvoiceLine>().AsNoTracking()
             .Join(db.Set<PartnerInvoice>().AsNoTracking(), l => l.InvoiceNumber, i => i.InvoiceNumber, (l, i) => new { l, i })
-            .Where(x => x.i.Complete && x.l.CustomerId == customerId &&
+            .Where(x => x.i.Complete && !extra.Contains(x.i.InvoiceNumber) && x.l.CustomerId == customerId &&
                 (x.i.InvoiceDate >= a && x.i.InvoiceDate < aEnd || x.i.InvoiceDate >= b && x.i.InvoiceDate < bEnd))
             .Select(x => new
             {
@@ -149,7 +152,7 @@ internal sealed class PartnerInvoiceHistory(PlatformDbContext db)
         // Lines of a tenant that is no customer of STYRIMP are counted and named, never assigned to this customer.
         var orphans = await db.Set<PartnerInvoiceLine>().AsNoTracking()
             .Join(db.Set<PartnerInvoice>().AsNoTracking(), l => l.InvoiceNumber, i => i.InvoiceNumber, (l, i) => new { l, i })
-            .Where(x => x.i.Complete && x.l.CustomerId == null &&
+            .Where(x => x.i.Complete && !extra.Contains(x.i.InvoiceNumber) && x.l.CustomerId == null &&
                 (x.i.InvoiceDate >= a && x.i.InvoiceDate < aEnd || x.i.InvoiceDate >= b && x.i.InvoiceDate < bEnd))
             .GroupBy(x => new { x.i.InvoiceNumber, x.i.InvoiceDate.Year, x.i.InvoiceDate.Month })
             .Select(g => new { g.Key.InvoiceNumber, g.Key.Year, g.Key.Month, Count = g.Count() }).ToArrayAsync(token);

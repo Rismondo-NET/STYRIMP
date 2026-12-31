@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 
-export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
+export async function checkPortalSettings(tab) {
+  const { resize, visit, evaluate, wait } = tab
   const button = name => `[...document.querySelectorAll("button")].find(b => b.innerText === "${name}")`
   const click = selector => evaluate(`document.querySelector('${selector}').click()`)
   const noSelection = async () => assert.equal(await evaluate('document.querySelectorAll("[data-selection]").length'), 0)
@@ -120,6 +121,7 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
   }
   await visit("client-secrets")
   assert.ok(await evaluate('!document.body.innerText.includes("guide, part 3")'))
+  await checkLicenseReminders(tab)
   await visit("notifications")
   await wait('document.querySelector("article")')
   assert.ok(await evaluate('getComputedStyle(document.querySelector("article")).borderLeftWidth === "0px"'))
@@ -139,4 +141,55 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
   assert.ok(await evaluate('document.querySelector(".state-icon.is-attention") && !document.body.innerText.includes("RESTORE_FAILED")'))
   await visit("customer-billing")
   assert.ok(await evaluate('document.body.innerText.includes("Vienna time · Price list")'))
+}
+
+export async function checkLicenseReminders({ resize, visit, evaluate, wait, scheme, send }) {
+  const toggle = 'document.querySelectorAll(\'[aria-labelledby="reminder-heading"] [role=switch]\')'
+  const sample = 'document.querySelector(\'select:has(option[value="license"])\')'
+  const button = name => `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.startsWith("${name}"))`
+  for (const theme of ["light", "dark"]) {
+    await scheme(theme)
+    await visit("notifications")
+    // The console check runs this in a tab whose storage is blocked. Then no theme was saved either.
+    await evaluate('try { localStorage.removeItem("styrimp-theme") } catch {} document.documentElement.removeAttribute("data-theme")')
+    assert.equal(await evaluate(toggle + ".length"), 2)
+    assert.ok(await evaluate(`[...${toggle}].every(t => !t.checked)`))
+    await evaluate(toggle + "[0].focus()")
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 })
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 })
+    await wait(toggle + "[0].checked")
+    await evaluate(`${sample}.value = "license"; ${sample}.dispatchEvent(new Event("change", { bubbles: true }))`)
+    await wait('document.querySelector("iframe")?.srcdoc.includes("Renews with 12 seats")')
+    for (const width of [1440, 690, 390]) {
+      await resize(width)
+      assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    }
+    // The switch is an unsaved change, so the browser would ask before the next page. Put it back.
+    const free = () => evaluate('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+    assert.equal(await free(), false)
+    await evaluate(toggle + "[0].click()")
+    await wait('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+    await visit("admin-licenses?customerId=cust-1&tab=subscriptions&renewal=60")
+    const row = '[...document.querySelectorAll("tbody tr")].find(r => r.innerText.includes("Business Premium"))'
+    await wait(row)
+    await evaluate(row + '.querySelector("[aria-haspopup=dialog]").click()')
+    await wait(button("Dismiss deadline"))
+    await evaluate(button("Dismiss deadline") + ".click()")
+    await wait(button("Restore deadline"))
+    for (const width of [390, 690, 1440]) {
+      await resize(width)
+      assert.ok(await evaluate('document.querySelector("dialog[open] article").scrollWidth <= document.querySelector("dialog[open] article").clientWidth'))
+    }
+    await evaluate(button("Restore deadline") + ".click()")
+    await wait('document.querySelector("dialog[open]")?.innerText.includes("Deadline restored for all staff.")')
+    await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
+    await visit("admin-licenses?customerId=cust-1&tab=subscriptions&renewal=60&state=reminder-refused")
+    await wait(row)
+    await evaluate(row + '.querySelector("[aria-haspopup=dialog]").click()')
+    await wait(button("Dismiss deadline"))
+    await evaluate(button("Dismiss deadline") + ".click()")
+    await wait('document.querySelector("dialog[open] [role=alert]")?.innerText.includes("This reminder has changed")')
+    assert.ok(await evaluate("Boolean(" + button("Dismiss deadline") + ")"), "a refused change must keep the deadline visible")
+    await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
+  }
 }

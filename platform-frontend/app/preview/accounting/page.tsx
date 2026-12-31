@@ -9,7 +9,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
   if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
   const { state } = await searchParams
   return <PortalShell variant="admin" active="settings" preview me={{ displayName: "Partner administrator", roles: ["Partner.Admin"] }}>
-    <AccountingSettings preview initial={{
+    <AccountingSettings preview={state !== "live"} initial={{
       enabled: state !== "disabled", address: "https://bridge.invalid", revision: 1, allowPrivateAddress: false,
       tokenState: state === "unreadable" ? "unreadable" : state === "disabled" ? "missing" : "saved",
       customers: softwareCustomers.map((c, i) => ({ id: c.id, name: c.name, status: c.status, tenantId: c.tenantId, number: i ? "000" + i : null })),

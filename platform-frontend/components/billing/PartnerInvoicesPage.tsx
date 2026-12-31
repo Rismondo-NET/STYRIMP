@@ -1,16 +1,15 @@
 import { FileX } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
 import { BillingTabs } from "./AzureUsage"
 import BilledCostHistory from "./BilledCostHistory"
 import PartnerInvoiceComparison from "./PartnerInvoiceComparison"
 import PartnerInvoiceLines from "./PartnerInvoiceLines"
-import PartnerInvoiceList, { ResultBadge } from "./PartnerInvoiceList"
+import PartnerInvoiceList, { ResultBadge, StateBadge } from "./PartnerInvoiceList"
 import PartnerInvoiceSetup from "./PartnerInvoiceSetup"
 import UnusualCosts from "./UnusualCosts"
 import { count, date, money } from "@/lib/billing"
 import type { BilledHistory } from "@/lib/billed-history"
 import {
-  apiFilters, changeRows, checkRows, comparisonCounts, csvPath, invoiceHref, invoiceState, monthLabel, nameIndex, tabHref,
+  apiFilters, changeRows, checkRows, compareAdvice, comparisonCounts, csvPath, exact, exactSigned, extraCopyNote, invoiceHref, keptNote, mismatchOf, storedNote, monthLabel, nameIndex, tabHref,
   type Invoice, type InvoiceLine, type InvoicePage, type InvoiceSync, type LineFilters, type Reconciliation, type UnusualReport,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -40,7 +39,7 @@ function Heading({ number, invoice, csv }: { number: string; invoice: Invoice | 
     <div>
       <h2>Invoice {number}</h2>
       {invoice && <p>Issued {date(invoice.invoiceDate)} · Total {money(invoice.total, invoice.currency)} · {count(invoice.lineCount)} lines ·{" "}
-        <Badge variant={invoice.complete ? "success" : "neutral"}>{invoiceState(invoice)}</Badge></p>}
+        <StateBadge invoice={invoice} /></p>}
     </div>
     {csv && <a className="ui-button ui-button-default ui-button-size-default" href={csv} download>Export CSV</a>}
   </div>
@@ -51,11 +50,18 @@ function Invoices({ props, kept }: { props: PartnerInvoiceView & { view: "invoic
   const invoice = page.data?.invoice ?? null
   const names = nameIndex(props.directory)
   const csv = !invoice ? undefined : csvPath(number, part === "lines" ? filters : {})
+  const mismatch = invoice && mismatchOf(invoice)
   return <>
     <a className="summary-link" href={tabHref(kept)}>All Microsoft invoices</a>
     <Heading number={number} invoice={invoice} csv={csv} />
     {!page.data ? failed("This invoice") : <>
-      {!invoice!.complete && <p className="notice-banner notice-banner-info">This invoice has not been matched to Microsoft&apos;s list yet. Its lines are shown as imported, and the comparison cannot rely on them.</p>}
+      {invoice!.copyOf ? <p className="notice-banner notice-banner-info">{extraCopyNote(invoice!.copyOf)}{" "}
+        <a className="summary-link" href={invoiceHref(invoice!.copyOf, "lines", {}, kept)}>Open invoice {invoice!.copyOf}</a></p>
+        : mismatch ? <p className="notice-banner notice-banner-info">Not verified. {mismatch.wasVerified ? keptNote + " " : storedNote + " "}
+        {mismatch.listedAmount != null && `Microsoft ${mismatch.wasVerified ? "now " : ""}lists ${exact(mismatch.listedAmount, invoice!.currency)}. `}
+        {mismatch.sumLabel}: {exact(mismatch.lineSum, invoice!.currency)}.{" "}
+        {mismatch.difference != null && `Difference: ${exactSigned(mismatch.difference, invoice!.currency)}. `}{compareAdvice}</p>
+        : !invoice!.complete && <p className="notice-banner notice-banner-info">This invoice has not been matched to Microsoft&apos;s list yet. Its lines are shown as imported, and the comparison cannot rely on them.</p>}
       <nav className="autopilot-workspace-tabs link-tabs" aria-label="Invoice">
         {tab("Lines", invoiceHref(number, "lines", {}, kept), part === "lines")}
         {tab("Comparison", invoiceHref(number, "comparison", {}, kept), part === "comparison")}
@@ -113,7 +119,7 @@ export default function PartnerInvoicesPage(props: PartnerInvoiceView) {
     <BillingTabs tab="invoices" />
     {view === "invoice" ? <Invoices props={props} kept={kept} /> : <>
       <p className={styles.intro}>This is what Microsoft charges you: the monthly invoices that Microsoft sends to your company, with their lines. It is not an invoice to a customer.</p>
-      <PartnerInvoiceSetup initial={sync} preview={props.preview} hasInvoices={Boolean(list?.length)} />
+      <PartnerInvoiceSetup initial={sync} preview={props.preview} hasInvoices={Boolean(list?.length)} kept={kept} />
       <nav className="autopilot-workspace-tabs link-tabs" aria-label="Microsoft invoices">
         {tab("Invoices", tabHref(kept), view === "invoices")}
         {tab("Unusual costs", tabHref(kept, { view: "unusual" }), view === "unusual")}

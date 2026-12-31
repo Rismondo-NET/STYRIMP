@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-  apiFilters, changeRows, chargeLabel, chargeOptions, chargeWord, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState,
-  lineFilters, nameIndex, price, signed, tabHref, validMonth, validNumber,
+  apiFilters, changeRows, chargeLabel, chargeOptions, chargeWord, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState, invoiceVariant,
+  lineFilters, nameIndex, price, signed, tabHref, validMonth, validNumber, exactSigned, extraCopyNote, mismatchNote, mismatchOf, syncLabel,
 } from "./partner-invoices.ts"
 
 const tenant = "00000000-0000-4000-8000-000000000101"
@@ -13,6 +13,61 @@ const now = new Date("2026-12-30T09:00:00Z")
 test("an invoice is checked or not verified, nothing in between", () => {
   assert.equal(invoiceState({ complete: true }), "Checked against Microsoft's list")
   assert.equal(invoiceState({ complete: false }), "Not verified")
+})
+
+test("a mismatch shows the listed amount, the sum of the lines and the exact difference", () => {
+  const invoice = { complete: false, currency: "EUR", listedAmount: "20.01", lineSum: "20", comparedSum: "total", difference: "0.01" }
+  assert.equal(invoiceState(invoice), "Not verified")
+  assert.deepEqual(mismatchOf(invoice), { wasVerified: false, listedAmount: "20.01", lineSum: "20", difference: "0.01", sumLabel: "Sum of the lines with tax" })
+  assert.equal(mismatchOf({ ...invoice, comparedSum: "subtotal" }).sumLabel, "Sum of the lines before tax")
+  // Verified, or without a listed amount: nothing to compare, and never a zero in its place.
+  for (const other of [{ ...invoice, complete: true }, { ...invoice, listedAmount: null }, { complete: false }])
+    assert.equal(mismatchOf(other), null)
+  assert.match(exactSigned("0.01", "EUR"), /^\+\u2060€\s0,01$/)
+  assert.match(exactSigned("-0.01", "EUR"), /^-\u2060€\s0,01$/)
+  assert.match(exactSigned("0.0000001", "USD"), /0,0000001$/)
+  assert.match(exactSigned("4980", "EUR"), /4\.980,00$/)
+})
+
+test("verified lines that are kept show their amount, also without a difference", () => {
+  const kept = { complete: false, wasVerified: true, currency: "EUR", listedAmount: "21", lineSum: "20", comparedSum: "total", difference: "1" }
+  assert.deepEqual(mismatchOf(kept), { wasVerified: true, listedAmount: "21", lineSum: "20", difference: "1", sumLabel: "Verified sum of the lines with tax" })
+  const relisted = { ...kept, listedAmount: null, difference: null }
+  assert.deepEqual(mismatchOf(relisted), { wasVerified: true, listedAmount: null, lineSum: "20", difference: null, sumLabel: "Verified sum of the lines with tax" })
+  assert.match(mismatchNote(kept), /^not verified, difference \+\u2060€\s1,00\. Microsoft's list changed after its lines were verified/)
+  assert.match(mismatchNote(relisted), /^not verified\. Microsoft's list changed/)
+})
+
+test("a second spelling of a number is shown as an extra copy, not as a mismatch", () => {
+  const row = { complete: false, copyOf: "Case-1", currency: "EUR", wasVerified: true, listedAmount: "21", lineSum: "20", difference: "1" }
+  assert.equal(invoiceState(row), "Extra copy")
+  assert.equal(invoiceState({ ...row, complete: true }), "Extra copy")
+  assert.equal(invoiceVariant({ ...row, complete: true }), "neutral")
+  assert.equal(invoiceVariant(row), "neutral")
+  assert.equal(invoiceVariant({ complete: true }), "success")
+  assert.equal(mismatchOf(row), null)
+  assert.match(extraCopyNote("Case-1"), /second copy of invoice Case-1.*not counted/)
+})
+
+test("a nonzero difference never reads as zero and keeps every digit", () => {
+  for (const [value, ending] of [["0.0000000000001", "0,0000000000001"], ["0.0000000000000000000000000001", "0,0000000000000000000000000001"],
+    ["-9999.9999999999999999999999999999", "999,9999999999999999999999999999"], ["4000000.000000000001", ",000000000001"]]) {
+    const shown = exactSigned(value, "EUR")
+    assert.ok(shown.endsWith(ending), shown)
+    // The sign stays on the line of its number.
+    assert.equal(shown.startsWith(value.startsWith("-") ? "-\u2060€" : "+\u2060€"), true, shown)
+  }
+  assert.match(exactSigned("0", "EUR"), /^€\s0,00$/)
+})
+
+test("a stored mismatch is shown neither as a failure nor as up to date", () => {
+  const mismatches = [{ invoiceNumber: "I", currency: "EUR", difference: "0.01" }]
+  assert.equal(syncLabel({ state: "ok", mismatches }), "Not verified")
+  assert.equal(syncLabel({ state: "never", mismatches }), "Not verified")
+  assert.equal(syncLabel({ state: "failed", mismatches }), "Import failed")
+  assert.equal(syncLabel({ state: "running", mismatches }), "Importing")
+  assert.equal(syncLabel({ state: "ok", mismatches: [] }), "Up to date")
+  assert.equal(syncLabel({ state: "ok" }), "Up to date")
 })
 
 test("invoice numbers follow the rule of the API", () => {

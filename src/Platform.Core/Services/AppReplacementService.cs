@@ -78,6 +78,10 @@ public sealed partial class ClientSecretRotationService
                 if (clientId == null || clientId == currentId || string.IsNullOrWhiteSpace(value) || value.Length > 8192 ||
                     expiresAt == null || expiresAt <= Now)
                     throw new ClientSecretException("APP_DETAILS_INVALID", "Enter a new client ID, secret value and future expiry date.", 400);
+                // The current app differs here, so the original was replaced. It returns only through recovery.
+                if (key != ClientSecretKeys.Customer && clientId == store.OriginalId(key))
+                    throw new ClientSecretException("CREDENTIAL_CLIENT_ID_INVALID",
+                        "This is the client ID of the original app from the installation, which was already replaced. Register a new app, or return to the original with clear-app over SSH.", 400);
                 EnsureDistinct(apps, key, clientId.Value);
                 entry = entry with { Prepared = new(clientId.Value, value, expiresAt.Value.ToUniversalTime()) };
                 impact = await CheckPairAsync(op, entry.Prepared, false, token);

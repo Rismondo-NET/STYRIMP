@@ -62,6 +62,10 @@ public sealed class ChangeRequest
     [Column("confirmed")]
     public string[] Confirmed { get; set; } = [];
 
+    /// <summary>The request this one reverses.</summary>
+    [Column("undo_of")]
+    public Guid? UndoOf { get; set; }
+
     [Column("created_at")]
     public DateTimeOffset CreatedAt { get; set; }
 

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -12,7 +13,8 @@ using Platform.Core.Services;
 namespace Platform.API.Services;
 
 internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService audit,
-    Lazy<IPartnerCenterAdapter> adapter, InventoryRefresh refresh, TimeProvider? clock = null)
+    Lazy<IPartnerCenterAdapter> adapter, InventoryRefresh refresh, TimeProvider? clock = null,
+    ILogger<LicenseVerificationJob>? logger = null)
 {
     private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
 
@@ -66,6 +68,7 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
             SubscriptionDetails? details = null;
             string? failure = null;
             var readAt = now;
+            var throttled = false;
             if ((!row.Superseded || state == "differs") && key.RenewalDate > today &&
                 Guid.TryParse(key.PartnerCenterSubscriptionId, out var id) && id != Guid.Empty)
             {
@@ -84,9 +87,14 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
                 catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests) { return; }
                 catch (Exception ex) when (ex is InvalidOperationException || PartnerCenterFailure.Is(ex, token))
                 {
+                    throttled = ex is PartnerCenterAuthorizationException { StatusCode: HttpStatusCode.TooManyRequests } or
+                        PartnerCenterAuthorizationException { RetryAfter: not null };
                     failure = ex is PartnerCenterApiException { StatusCode: HttpStatusCode.Conflict }
                         ? "Renewal is in progress. Check again tomorrow." : "The end of term could not be read. Check Partner Center.";
                 }
+                // The same fact the pages show. Stored, so the hourly end-of-term reads do not ask for it again.
+                // A throttled sign-in is not an attempt to read this subscription.
+                if (!throttled) await KeepEndOfTermAsync(key.CustomerId, id, details, readAt, token);
             }
 
             db.ChangeTracker.Clear();
@@ -177,6 +185,26 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
                 await audit.WriteAsync(key.CustomerId, null, "licenses.commerce_action.verified", "license_commerce_action",
                     key.Id, "success", new { previous, result.State, result.ReadAt }, token);
             await tx.CommitAsync(token);
+        }
+    }
+
+    private async Task KeepEndOfTermAsync(Guid customerId, Guid providerId, SubscriptionDetails? details,
+        DateTimeOffset readAt, CancellationToken token)
+    {
+        try
+        {
+            db.ChangeTracker.Clear();
+            if (await EndOfTermStore.FindAsync(db, customerId, providerId, token) is not { } subscription) return;
+            await EndOfTermStore.SaveAsync(db, audit, customerId, subscription,
+                details == null ? null : last => EndOfTermReading.From(details, last, readAt), readAt, Now, token);
+        }
+        // The check of the request matters more than the copy of the fact.
+        catch (Exception ex) when (ex is DbException or DbUpdateException or InvalidOperationException)
+        {
+            // By the provider's ID, because the row may not have been found.
+            EndOfTermUnsaved.Note(customerId, providerId, readAt, failed: details == null);
+            db.ChangeTracker.Clear();
+            logger?.LogWarning("An end of term could not be stored ({Type}).", ex.GetType().Name);
         }
     }
 

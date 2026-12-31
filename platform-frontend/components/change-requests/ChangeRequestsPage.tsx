@@ -12,10 +12,11 @@ import { keepInAddress } from "@/lib/address"
 import { useBusy } from "@/lib/busy"
 import { formatDateTime } from "@/lib/datetime"
 import {
-  sentMessage, textProblem, adminAction, adminCentre, aboutOf, allChecked, changeView, creatorOf, customerStatusLabels, customerStatusTabs, emptyCounts,
-  isOpen, kindFilter, kinds, nextSteps, pageQuery, statusLabels, statusTabs, subjectOf, toolRoot, unchanged,
-  type ChangeRequest, type ChangeStatus, type View,
+  sentMessage, textProblem, adminAction, impactOf, manualGuide, aboutOf, allChecked, changeView, creatorOf, customerStatusLabels, customerStatusTabs, emptyCounts,
+  kindFilter, kinds, nextSteps, pageQuery, statusLabels, statusTabs, subjectOf, toolRoot, unchanged,
+  type ChangeRequest, type ChangeStatus, type ManualSteps, type View,
 } from "@/lib/change-requests"
+import ImpactPreview from "./ImpactPreview"
 import NewChangeRequest from "./NewChangeRequest"
 import { useChangePages, type ChangeSender } from "./useChangePages"
 import styles from "./ChangeRequests.module.css"
@@ -27,6 +28,7 @@ type Props = {
   customerId?: string
   /** The customer's own people can send new requests. */
   canCreate?: boolean
+  guides?: ManualSteps
   initial?: Partial<Record<keyof View, string | null>>
   send?: ChangeSender
 }
@@ -41,6 +43,27 @@ const tone = (status: ChangeStatus) => status === "pending" ? "license-pill warn
 
 function Fact({ label, value, copy }: { label: string; value: ReactNode; copy?: string }) {
   return value ? <div><span>{label}</span><span className={styles.value}>{value}</span>{copy && <CopyValue label={label} value={copy} />}</div> : null
+}
+
+function Instructions({ guide }: { guide: NonNullable<ReturnType<typeof manualGuide>> }) {
+  return <details className={styles.guide} open={guide.expanded}>
+    <summary>Manual steps</summary>
+    <div className={styles.instructions}>
+      {!guide.expanded && <strong>For reference only. Make changes only on approved requests.</strong>}
+      <span>Check the customer tenant first. This link may open a different tenant. {guide.expanded && "Review the checklist before making changes."}</span>
+      <a className="summary-link" href={guide.centre.href} target="_blank" rel="noopener noreferrer">
+        {guide.centre.label} <ExternalLink size={14} aria-hidden="true" />
+      </a>
+      <span><strong>Before</strong> {guide.before}</span>
+      <span><strong>Go to</strong> {guide.path}</span>
+      <div className={styles.inputs}>
+        {guide.values.map(({ key, label, value }) => <Fact key={key} label={label} value={value} copy={value ?? undefined} />)}
+      </div>
+      <span><strong>Change</strong> {guide.change}</span>
+      <span><strong>Verify</strong> {guide.verify}</span>
+      <span><strong>Undo</strong> {guide.undo}</span>
+    </div>
+  </details>
 }
 
 export default function ChangeRequestsPage(props: Props) {
@@ -65,7 +88,7 @@ export default function ChangeRequestsPage(props: Props) {
   </div>
 }
 
-function RequestList({ userId, audience, customerId, canCreate, initial, send = fetch, read = send }: Props & { read?: ChangeSender }) {
+function RequestList({ userId, audience, customerId, canCreate, guides, initial, send = fetch, read = send }: Props & { read?: ChangeSender }) {
   const admin = audience === "admin"
   const [view, setView] = useState(() => changeView(initial))
   const server = useChangePages(audience, view, customerId, read)
@@ -170,21 +193,26 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
   }
 
   function details(row: ChangeRequest) {
-    const centre = adminCentre(row.kind)
+    const guide = manualGuide(audience, row, guides)
+    const impact = impactOf(audience, row)
     const ticks = ticked[row.id] ?? []
     const checklist = admin && row.status === "approved"
     return <>
-      <div><span>Change</span><span className={`${styles.task} ${styles.value}`}>{kinds[row.kind].task(row)}</span></div>
-      {admin && isOpen(row) && <div><span>Do it in</span>
-        <a className="summary-link" href={centre.href} target="_blank" rel="noopener noreferrer">{centre.label} <ExternalLink size={14} aria-hidden="true" /></a></div>}
-      <Fact label={row.kind === "create_user" || row.kind === "create_shared_mailbox" ? "New address" : "Address"} value={row.subjectAddress} copy={row.subjectAddress} />
-      <Fact label="Name" value={row.subjectName} copy={row.subjectName ?? undefined} />
-      <Fact label={row.kind === "create_distribution_group" ? "New group address" : row.kind.includes("group") ? "Group address" : "Shared mailbox"} value={row.containerAddress} copy={row.containerAddress ?? undefined} />
-      <Fact label="Group name" value={row.containerName} copy={row.containerName ?? undefined} />
-      <Fact label="License" value={row.productTitle} copy={row.productTitle ?? undefined} />
+      <div><span>Change</span><span className={`${styles.task} ${styles.value}`}>{guide?.missing ? kinds[row.kind].label : kinds[row.kind].task(row)}</span></div>
+      {impact && <ImpactPreview key={`${row.customerId}:${row.id}:${row.updatedAt}`} row={row} impact={impact} send={send} />}
+      {(!guide || guide.missing) && <>
+        <Fact label={row.kind === "create_user" || row.kind === "create_shared_mailbox" ? "New address" : "Address"} value={row.subjectAddress} copy={row.subjectAddress} />
+        <Fact label="Name" value={row.subjectName} copy={row.subjectName ?? undefined} />
+        <Fact label={row.kind === "create_distribution_group" ? "New group address" : row.kind.includes("group") ? "Group address" : "Shared mailbox"} value={row.containerAddress} copy={row.containerAddress ?? undefined} />
+        <Fact label="Group name" value={row.containerName} copy={row.containerName ?? undefined} />
+        <Fact label="License" value={row.productTitle} copy={row.productTitle ?? undefined} />
+      </>}
       <Fact label="Note" value={row.note} />
       <Fact label="Customer" value={admin && row.customerName} />
       <Fact label="Status" value={wording[row.status]} />
+      {guide && (guide.missing
+        ? <div role="alert">Request details are missing. Check with the customer before making any change.</div>
+        : <Instructions key={row.id + row.status} guide={guide} />)}
       {admin && row.status === "pending" && row.authorCanRequest === false &&
         <div role="alert">The author can no longer request changes. Confirm this request with the customer before approving it.</div>}
       <Fact label="Requested by" value={creatorOf(row)} />

@@ -632,7 +632,9 @@ listener. It does not contact providers, start jobs or send test messages.
 **Needs attention** comes first. **Waiting** means work is pending or paused.
 **Off** means the feature is disabled or no active customer uses it. **Not verified**
 means there is no reliable result. If a source could not be read, refresh the list
-and check that source on its own page.
+and check that source on its own page. Microsoft invoices also show **Not verified**
+when [the lines do not add up](PARTNER-INVOICES.md#when-the-lines-do-not-add-up) to
+the listed amount, with the difference.
 
 - Background jobs use the job server heartbeat. Inventory syncs go out of date
   after 6 hours for licenses and 48 hours for devices. The limit is 48 hours for
@@ -644,13 +646,19 @@ and check that source on its own page.
 - Request mail covers staff and customer messages. Check the mail setup and
   the latest batch in **Notifications**. The server must have accepted mail for
   every recipient attempted. Branding changes keep the delivery history valid.
-  A change to delivery settings requires fresh evidence.
+  A change to delivery settings requires fresh evidence. A refused recipient
+  address alone keeps mail **Working** while the server accepted another mail in
+  the last 30 days. Check the recipient addresses in **Notifications**. If the
+  server gives no clear reason (a plain 554), it counts as a general failure.
 - A webhook receiver that returned HTTP 410 needs attention. A successful test
   can confirm a receiver without deliveries if it applies to the current settings.
+  After you rotate the signing secret, send a new test. Earlier tests and
+  deliveries do not confirm the new secret.
   Mail and webhook successes are current for 30 days.
 - **Accounting** uses the latest **Check connection** result or successful invoice
-  download since the last settings change. Run the check again if the last success
-  was more than 30 days ago. Only administrators can see check results in Activity.
+  download since the last settings change. Linking or unlinking a customer number
+  keeps that result. Run the check again if the last success was more than 30 days
+  ago. Only administrators can see check results in Activity.
 - **Certificate** checks the certificate served locally. Check the listener if
   it does not answer. Check the names and fingerprint if they do not match.
   Replacement warnings start 30 days before expiry for manually installed
@@ -1169,7 +1177,9 @@ sudo cat "$ROOT/.updater/operation/stamp"
 * Before `commit`, a failed trial stops the candidate, verifies the recorded dump
   and restores the database if migrations could have started. It starts and checks
   the previous release. Uploaded files and credentials were never changed by the
-  trial. A failed build or busy platform leaves the running version alone.
+  trial. A failed build or busy platform leaves the running version alone. The trial
+  runs without background jobs, so a rollback leaves the previous release no job
+  that only the newer one has, such as the hourly end-of-term read.
 * At `commit`, `start`, `refresh` or `complete`, continue forward. **Never restore a
   pre-update database automatically after this point.** Normal traffic or workers
   may have made changes. The same applies once rollback reached `restart`, when
@@ -1230,9 +1240,16 @@ host when configured, otherwise to the same host as partner links.
 6. In **Email branding**, select a logo, enter a name, choose a header colour
    and add optional footer text. Check the live preview, then save. **Reset to
    default** restores STYRIMP branding when saved. Branding applies to all emails.
+7. Under **License reminders**, choose **Term ends and renewals**, **Return
+   windows** or both. Both start off and require **Staff notifications**.
+   Choose the first reminder 8 to 60 days before term end (default 30).
+   Under **Email branding > Sample email**, choose **License reminders** to
+   preview a fictional summary. Save settings. See [when reminders arrive and
+   how to dismiss them](GETTING-STARTED.md#license-reminders).
 
-The two switches start off and work independently. Changing a switch or recipient
-affects future events. Existing queued messages retain their recipients. Delivery stops if the recipient no longer has an approved organisation account or if a continued guest record has changed address. Customer
+**Staff notifications** and **Customer emails** start off and work independently.
+Changing either switch or a recipient affects future requests. Queued request
+messages retain their original recipients. Delivery stops if the recipient no longer has an approved organisation account or if a continued guest record has changed address. Customer
 updates require a valid `email` claim from Microsoft Entra at sign-in. Existing
 users need to sign in again after the upgrade. Check **Users** on the customer
 page for missing addresses. A missing address never blocks the request decision.

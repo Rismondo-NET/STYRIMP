@@ -14,6 +14,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
   return <PortalShell {...previewScope(customerId)} preview previewClientSecrets={buildClientSecretsFixture()} variant="admin" active="settings"
     me={{ displayName: "Partner administrator", roles: ["Partner.Admin"] }}>
     <Notifications preview initial={{
+      renewalReminders: false, returnWindowReminders: false, renewalLeadDays: 30,
       customerEnabled: configured && state !== "off", logoPresent: false,
       brandName: state === "branded" ? "Example IT" : "", brandColor: state === "branded" ? "#164675" : "",
       brandFooter: state === "branded" ? "Contact your service desk for help with a request." : "",
@@ -33,6 +34,6 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
         test: false, sent: failed || state === "waiting" ? 1 : 2, total: 2,
         reason: failed ? "The mail server refused the message. Check the address and server settings." : null,
       } : null,
-    }} />
+    }} {...(state === "live" ? { preview: false } : {})} />
   </PortalShell>
 }

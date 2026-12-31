@@ -39,6 +39,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     public DbSet<Webhook> Webhooks => Set<Webhook>();
     public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
     public DbSet<CustomerIdentity> CustomerIdentities => Set<CustomerIdentity>();
+    public DbSet<ChangeRequestExecution> ChangeRequestExecutions => Set<ChangeRequestExecution>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<FlytimpLink> FlytimpLinks => Set<FlytimpLink>();
     public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
@@ -58,6 +59,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     public DbSet<AutopilotBatch> AutopilotBatches => Set<AutopilotBatch>();
     public DbSet<AutopilotDevice> AutopilotDevices => Set<AutopilotDevice>();
     public DbSet<AutopilotPartnerCenterDevice> AutopilotPartnerCenterDevices => Set<AutopilotPartnerCenterDevice>();
+    public DbSet<LicenseNoticeRecord> LicenseNotices => Set<LicenseNoticeRecord>();
     public DbSet<LicenseSubscription> LicenseSubscriptions => Set<LicenseSubscription>();
     public DbSet<LicenseSeatObservation> LicenseSeatObservations => Set<LicenseSeatObservation>();
     public DbSet<LicenseCommerceAction> LicenseCommerceActions => Set<LicenseCommerceAction>();
@@ -78,6 +80,9 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     {
         base.OnModelCreating(modelBuilder);
         Quotation.Configure(modelBuilder.Entity<Quotation>());
+        ChangeRequestExecution.Configure(modelBuilder.Entity<ChangeRequestExecution>());
+        LicenseNoticeRecord.Configure(modelBuilder.Entity<LicenseNoticeRecord>());
+        modelBuilder.Entity<Customer>().Property(c => c.M365WritesEnabled).HasDefaultValue(false);
 
         modelBuilder.Entity<Webhook>(entity =>
         {
@@ -130,6 +135,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
         {
             entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<User>().WithMany().HasForeignKey(e => e.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ChangeRequest>().WithMany().HasForeignKey(e => e.UndoOf).OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(e => new { e.CustomerId, e.ClientKey }).IsUnique();
             entity.HasIndex(e => new { e.CustomerId, e.CreatedAt, e.Id });
             entity.HasIndex(e => new { e.CreatedAt, e.Id });
@@ -226,11 +232,15 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             entity.Property(e => e.BrandName).HasDefaultValue("");
             entity.Property(e => e.BrandColor).HasDefaultValue("");
             entity.Property(e => e.BrandFooter).HasDefaultValue("");
+            entity.Property(e => e.RenewalLeadDays).HasDefaultValue(30);
+            entity.Property(e => e.RenewalReminders).HasDefaultValue(false);
+            entity.Property(e => e.ReturnWindowReminders).HasDefaultValue(false);
             entity.HasData(new NotificationSettings());
             entity.ToTable(tb =>
             {
                 tb.HasCheckConstraint("ck_notification_brand_color", "brand_color = '' OR brand_color ~ '^#[0-9A-Fa-f]{6}$'");
                 tb.HasCheckConstraint("ck_notification_settings", "id = 1 AND cardinality(recipients) <= 20");
+                tb.HasCheckConstraint("ck_notification_lead", "renewal_lead_days BETWEEN 8 AND 60");
                 tb.HasCheckConstraint("ck_notification_smtp", "smtp_port BETWEEN 1 AND 65535 AND " +
                     "(smtp_security = 'starttls' OR (smtp_security = 'none' AND smtp_username = ''))");
             });

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 export default function SignOutButton({ preview = false, organisation = false }: { organisation?: boolean; preview?: boolean }) {
   const { submit, problem } = useCustomerAction()
   function endSession() {
+    window.dispatchEvent(new Event("styrimp:signing-out"))
     if (preview) return
     if (organisation) void submit("signout")
     else void signOut({ callbackUrl: "/login" })

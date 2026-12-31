@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Platform.API.Services.Billing;
 using Platform.API.Services;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
@@ -132,9 +133,13 @@ internal static class EndServiceRoutes
             var flytimp = await Check("flytimp", () => db.FlytimpLinks.AnyAsync(f => f.CustomerId == customerId, token));
             var azureCostMonths = await Check("azureCostMonths", () => db.AzureCosts.Where(c => c.CustomerId == customerId)
                 .Select(c => c.SnapshotId).Distinct().CountAsync(token));
-            var invoices = await Check("invoices", () => db.Set<PartnerInvoiceLine>().Where(l => l.CustomerId == customerId &&
-                db.Set<PartnerInvoice>().Any(i => i.InvoiceNumber == l.InvoiceNumber && i.Complete))
-                .Select(l => l.InvoiceNumber).Distinct().CountAsync(token));
+            var invoices = await Check("invoices", async () =>
+            {
+                var extra = (await PartnerInvoiceImport.Copies(db, token)).Keys.ToArray();
+                return await db.Set<PartnerInvoiceLine>().Where(l => l.CustomerId == customerId &&
+                    db.Set<PartnerInvoice>().Any(i => i.InvoiceNumber == l.InvoiceNumber && i.Complete && !extra.Contains(i.InvoiceNumber)))
+                    .Select(l => l.InvoiceNumber).Distinct().CountAsync(token);
+            });
             var confirmations = await Check("confirmations", () => History(db, customerId)
                 .GroupBy(e => e.TargetType).Select(g => g.OrderByDescending(e => e.CreatedAt).ThenByDescending(e => e.Id)
                     .Select(e => new { step = e.TargetType, revision = e.Id, confirmed = e.Action == Confirm, at = e.CreatedAt,

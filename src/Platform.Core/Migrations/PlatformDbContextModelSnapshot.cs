@@ -879,6 +879,10 @@ namespace Platform.Core.Migrations
                         .HasColumnType("text")
                         .HasColumnName("subject_name");
 
+                    b.Property<Guid?>("UndoOf")
+                        .HasColumnType("uuid")
+                        .HasColumnName("undo_of");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
@@ -891,6 +895,8 @@ namespace Platform.Core.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("UndoOf");
 
                     b.HasIndex("CreatedAt", "Id");
 
@@ -910,6 +916,107 @@ namespace Platform.Core.Migrations
                             t.HasCheckConstraint("ck_change_kind", "kind IN ('assign_license','remove_license','create_user','disable_user','enable_user',\n'create_shared_mailbox','add_mailbox_member','remove_mailbox_member','create_distribution_group',\n'add_group_member','remove_group_member','add_group_owner','remove_group_owner')");
 
                             t.HasCheckConstraint("ck_change_status", "status IN ('pending','approved','completed','rejected','cancelled')\nAND (status IN ('approved','completed','rejected')) = (decided_at IS NOT NULL)\nAND (decided_by IS NULL) = (decided_at IS NULL)\nAND (status = 'completed') = (completed_at IS NOT NULL)\nAND (completed_by IS NULL) = (completed_at IS NULL)\nAND (status = 'completed') = (cardinality(confirmed) > 0)\nAND (status = 'rejected') = (reason IS NOT NULL) AND (reason IS NULL OR length(btrim(reason)) BETWEEN 1 AND 500)");
+                        });
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.ChangeRequestExecution", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ChangeRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("change_request_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("mode");
+
+                    b.Property<Guid>("OperationKey")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_key");
+
+                    b.Property<string>("Preview")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("preview");
+
+                    b.Property<string>("PreviewHash")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("preview_hash");
+
+                    b.Property<string>("ProviderErrorRaw")
+                        .HasColumnType("text")
+                        .HasColumnName("provider_error_raw");
+
+                    b.Property<Guid?>("ProviderRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("provider_request_id");
+
+                    b.Property<string>("ResultCode")
+                        .HasColumnType("text")
+                        .HasColumnName("result_code");
+
+                    b.Property<DateTimeOffset?>("SentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sent_at");
+
+                    b.Property<Guid>("StartedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("started_by");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("state");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UserErrorReason")
+                        .HasColumnType("text")
+                        .HasColumnName("user_error_reason");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangeRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_change_request_run")
+                        .HasFilter("mode = 'run' AND state IN ('sending','unknown','succeeded')");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("OperationKey")
+                        .IsUnique();
+
+                    b.HasIndex("StartedBy");
+
+                    b.HasIndex("ChangeRequestId", "CreatedAt");
+
+                    b.ToTable("change_request_executions", t =>
+                        {
+                            t.HasCheckConstraint("ck_execution_finished", "(state IN ('previewed','succeeded','failed')) = (finished_at IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_execution_preview", "jsonb_typeof(preview) = 'object'");
+
+                            t.HasCheckConstraint("ck_execution_state", "(mode = 'preview' AND state = 'previewed' AND sent_at IS NULL) OR (mode = 'run' AND (state = 'failed' OR (state IN ('sending','unknown','succeeded') AND sent_at IS NOT NULL)))");
                         });
                 });
 
@@ -1000,6 +1107,12 @@ namespace Platform.Core.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("licenses_sync_enabled");
+
+                    b.Property<bool>("M365WritesEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("m365_writes_enabled");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1389,6 +1502,73 @@ namespace Platform.Core.Migrations
                     b.ToTable("license_favourites");
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.LicenseNoticeRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("BatchId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("batch_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<DateTimeOffset?>("DismissedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("dismissed_at");
+
+                    b.Property<Guid?>("DismissedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("dismissed_by");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Occurrence")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("occurrence");
+
+                    b.Property<string>("PartnerCenterSubscriptionId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("partner_center_subscription_id");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("stage");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BatchId");
+
+                    b.HasIndex("DismissedBy");
+
+                    b.HasIndex("CustomerId", "PartnerCenterSubscriptionId", "Kind", "Occurrence", "Stage")
+                        .IsUnique()
+                        .HasDatabaseName("ux_license_notice");
+
+                    b.ToTable("license_notices", t =>
+                        {
+                            t.HasCheckConstraint("ck_license_notice_dismissed", "(dismissed_at IS NULL) = (dismissed_by IS NULL)");
+
+                            t.HasCheckConstraint("ck_license_notice_key", "length(btrim(partner_center_subscription_id)) > 0 AND length(btrim(occurrence)) > 0");
+
+                            t.HasCheckConstraint("ck_license_notice_kind", "(kind = 'return_window' AND stage IN ('48h','24h')) OR (kind IN ('renewal','end_of_term') AND stage IN ('30d','7d','1d','0d'))");
+                        });
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.LicenseSeatObservation", b =>
                 {
                     b.Property<Guid>("CustomerId")
@@ -1443,6 +1623,14 @@ namespace Platform.Core.Migrations
                     b.Property<Guid>("CustomerId")
                         .HasColumnType("uuid")
                         .HasColumnName("customer_id");
+
+                    b.Property<string>("EndOfTerm")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("end_of_term");
+
+                    b.Property<DateTimeOffset?>("EndOfTermReadAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("end_of_term_read_at");
 
                     b.Property<string>("FriendlyName")
                         .HasColumnType("text")
@@ -1666,6 +1854,24 @@ namespace Platform.Core.Migrations
                         .HasColumnType("text[]")
                         .HasColumnName("recipients");
 
+                    b.Property<int>("RenewalLeadDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30)
+                        .HasColumnName("renewal_lead_days");
+
+                    b.Property<bool>("RenewalReminders")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("renewal_reminders");
+
+                    b.Property<bool>("ReturnWindowReminders")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("return_window_reminders");
+
                     b.Property<string>("Security")
                         .IsRequired()
                         .HasColumnType("text")
@@ -1681,6 +1887,8 @@ namespace Platform.Core.Migrations
                     b.ToTable("notification_settings", t =>
                         {
                             t.HasCheckConstraint("ck_notification_brand_color", "brand_color = '' OR brand_color ~ '^#[0-9A-Fa-f]{6}$'");
+
+                            t.HasCheckConstraint("ck_notification_lead", "renewal_lead_days BETWEEN 8 AND 60");
 
                             t.HasCheckConstraint("ck_notification_settings", "id = 1 AND cardinality(recipients) <= 20");
 
@@ -1700,6 +1908,9 @@ namespace Platform.Core.Migrations
                             Host = "",
                             Port = 587,
                             Recipients = new string[0],
+                            RenewalLeadDays = 30,
+                            RenewalReminders = false,
+                            ReturnWindowReminders = false,
                             Security = "starttls",
                             Username = ""
                         });
@@ -1731,6 +1942,10 @@ namespace Platform.Core.Migrations
                     b.Property<int>("LineCount")
                         .HasColumnType("integer")
                         .HasColumnName("line_count");
+
+                    b.Property<decimal?>("ListedAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("listed_amount");
 
                     b.Property<string>("MatchedAmount")
                         .HasColumnType("text")
@@ -2542,6 +2757,32 @@ namespace Platform.Core.Migrations
                         .HasForeignKey("CustomerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("Platform.Core.Entities.ChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("UndoOf")
+                        .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.ChangeRequestExecution", b =>
+                {
+                    b.HasOne("Platform.Core.Entities.ChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("ChangeRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Platform.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("StartedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Platform.Core.Entities.CustomerIdentity", b =>
@@ -2599,6 +2840,20 @@ namespace Platform.Core.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.LicenseNoticeRecord", b =>
+                {
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Platform.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("DismissedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Platform.Core.Entities.LicenseSeatObservation", b =>

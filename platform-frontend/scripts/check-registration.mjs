@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { withPreview } from "./console-browser.mjs"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
@@ -74,7 +76,7 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   await send("Input.insertText", { text: "EX-0004" })
   await wait(button("Register 2 devices"))
   await choose("preview-field")
-  await click("Move draft")
+  await click("Keep details")
   await wait(group + '.value === "preview-field"')
   await evaluate(`(() => {
     const data = new DataTransfer()
@@ -82,17 +84,77 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
     ${first}.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: data }))
   })()`)
   await click("Undo import")
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
-  await click("Resume draft · Field devices")
+  const escape = () => send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  const question = `document.querySelector('dialog[role="alertdialog"][open]')`
+  const unload = () => evaluate('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))')
+  const ask = async () => {
+    await wait(question)
+    assert.equal(await evaluate(question + '.querySelector("h3").textContent'), "Discard the device details?")
+    assert.equal(await evaluate("document.activeElement.textContent"), "Keep editing")
+  }
+  const keep = async () => {
+    await ask()
+    await click("Keep editing")
+    await wait("!" + question)
+  }
+  const discard = async () => {
+    await ask()
+    await click("Discard details")
+    await wait('!document.querySelector(".modal-card")')
+    assert.ok(await unload())
+  }
+  const switchCustomer = async () => {
+    await evaluate('document.querySelector(".customer-switcher-trigger").click()')
+    const other = `document.querySelector('.customer-switcher-option[aria-selected="false"]')`
+    await wait(other)
+    await evaluate(other + ".click()")
+  }
+  await evaluate(first + ".focus()")
+  await escape()
+  await ask()
+  await escape()
+  await wait("!" + question + " && document.activeElement === " + first)
   await wait(first + '.value === "EX-0003"')
-  await click("Close draft")
-  await evaluate('document.querySelector(".customer-switcher-trigger").click()')
-  await wait('document.querySelector(\'.customer-switcher-option[aria-selected="false"]\')')
-  await evaluate('document.querySelector(\'.customer-switcher-option[aria-selected="false"]\').click()')
+  for (const theme of ["light", "dark"]) {
+    await scheme(theme)
+    await evaluate(`document.documentElement.dataset.theme = "${theme}"`)
+    for (const width of [390, 690]) {
+      await resize(width)
+      await evaluate('document.querySelector(".modal-close").click()')
+      await ask()
+      assert.ok(await evaluate(`[${question}, document.documentElement].every(el => el.scrollWidth <= el.clientWidth + 1) &&
+        ${question}.scrollHeight <= ${question}.clientHeight && getComputedStyle(${question}).color !== getComputedStyle(${question}).backgroundColor`))
+      await click("Keep editing")
+      await wait("document.activeElement === " + first)
+    }
+  }
+  await resize(1440)
+  for (const type of ["mousePressed", "mouseReleased"])
+    await send("Input.dispatchMouseEvent", { type, x: 3, y: 3, button: "left", clickCount: 1 })
+  await keep()
+  const overview = `document.querySelector('.portal-nav-link[href*="admin-overview"]')`
+  await evaluate(overview + ".click()")
+  await keep()
+  await switchCustomer()
+  await keep()
+  assert.ok(await evaluate(first + '.value === "EX-0003" && !location.search.includes("customerId=")'))
+  await switchCustomer()
+  await discard()
   await wait('location.search.includes("customerId=")')
   await click("Register devices")
   await wait(first + '.value === ""')
-  await click("Close draft")
+  assert.ok(await unload())
+  await paste(sample)
+  const current = await evaluate("location.href")
+  await evaluate("history.back()")
+  await keep()
+  assert.equal(await evaluate("location.href"), current)
+  await evaluate("history.back()")
+  await discard()
+  await wait('!location.search.includes("customerId=")')
+  await click("Register devices")
+  await wait(first + '.value === ""')
+  await click("Close registration")
   await visit("admin-devices?tab=groups")
   await wait(button("Add devices"))
   const tabs = 'document.querySelectorAll("[role=tab]")'
@@ -105,7 +167,7 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   await capture("groups")
   await click("Add devices")
   await wait(group + '.value === "preview-field"')
-  await click("Close draft")
+  await click("Close registration")
   await click("Create device group")
   await wait(group + '.value === "//new"')
   await evaluate('document.querySelector(".modal-content input:not([type])").focus()')
@@ -120,7 +182,7 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   assert.equal(await evaluate('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))'), false)
   await choose("preview-office")
   await click("Start empty")
-  await click("Close draft")
+  await click("Close registration")
   await start("accepted")
   await evaluate(`(() => {
     const data = new DataTransfer()
@@ -135,10 +197,8 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   await wait("!" + serial)
   await click("Undo edit")
   await wait(serial + '?.value === "EX-0009" && ' + hash + '.value === "AAA="')
-  // A draft would ask before the next page opens.
-  await choose("preview-office")
-  await click("Start empty")
-  await click("Close draft")
+  await click("Close registration")
+  await discard()
   await start("no-groups")
   await choose("//new")
   await wait('document.querySelector(".modal-content input:not([type])")')
@@ -164,6 +224,7 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   })()`)
   await wait(button("Open Operations"))
   assert.equal(await evaluate("window.submissions"), 1)
+  assert.ok(await unload(), "acceptance releases the guard")
   await capture("result")
   await click("Open Operations")
   await wait('document.querySelector("#autopilot-tab-operations")?.ariaSelected === "true"')
@@ -180,11 +241,11 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   await click("Register 2 devices")
   await wait('document.querySelector(".modal-card").innerText.includes("outcome unknown")')
   await evaluate(register + ".click()")
-  await click("I checked both · unlock draft")
+  await click("I checked both · unlock form")
   await wait('document.querySelector(".modal-card").innerText.includes("Could not refresh all")')
   assert.ok(await evaluate(register + ".disabled"))
   await evaluate(register + ".click()")
-  await click("I checked both · unlock draft")
+  await click("I checked both · unlock form")
   await click("Register 2 devices")
   await wait('document.querySelector(".modal-card").innerText.includes("Check finished")')
   await click("Done")
@@ -202,15 +263,145 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
     } else {
       await wait('document.body.innerText.includes("outcome unknown")')
       await capture("unknown")
-      await click("Close draft")
-      await click("Resume draft · Office laptops")
-      await wait(first)
+      await click("Close registration")
+      await keep()
       assert.ok(await evaluate(button("Register 2 devices") + ".disabled"))
-      await click("I checked both · unlock draft")
+      await click("I checked both · unlock form")
       await wait(button("Register 2 devices") + " && !" + button("Register 2 devices") + ".disabled")
     }
     await choose("preview-field")
     await click("Start empty")
-    await click("Close draft")
+    await click("Close registration")
   }
+
+  const runCommand = async () => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", modifiers: 2, windowsVirtualKeyCode: 75 })
+    await wait('document.querySelector(".command-dialog[open]")')
+    await evaluate('[...document.querySelectorAll(".command-result")].find(el => el.querySelector(".command-result-label")?.textContent === "Overview").click()')
+  }
+  await start("accepted")
+  await paste(sample)
+  await runCommand()
+  await keep()
+  await runCommand()
+  await discard()
+  await wait('location.pathname.endsWith("/admin-overview")')
+
+  await start("accepted")
+  await paste(sample)
+  await evaluate(overview + ".click()")
+  await ask()
+  await click("Discard details")
+  await wait('location.pathname.endsWith("/admin-overview")')
+
+  for (const end of [
+    'document.querySelector(".portal-signout-button").click()',
+    'history.replaceState(null, "", "?state=other-staff")',
+  ]) {
+    await start("accepted")
+    await paste(sample)
+    await wait(first + '.value === "EX-0001"')
+    await escape()
+    await ask()
+    await evaluate(end)
+    await wait('!document.querySelector(".modal-card, dialog[role=alertdialog][open]")')
+    assert.ok(await unload())
+  }
+
+  // The sign-in dialog offers to copy the details first, so they must stay.
+  await start("accepted")
+  await paste(sample)
+  await wait(first + '.value === "EX-0001"')
+  await evaluate('window.dispatchEvent(new Event("styrimp:sign-in-ended"))')
+  await delay(100)
+  assert.equal(await evaluate(first + ".value"), "EX-0001")
+
+  // A file can still be reading when the user leaves. Its late answer cannot fill a new editor.
+  await start("accepted")
+  await evaluate(String.raw`(() => {
+    const data = new DataTransfer()
+    const file = new File(["Hardware Hash\nAAA="], "devices.csv")
+    file.arrayBuffer = () => new Promise(resolve => { window.finishRead = () => resolve(new TextEncoder().encode("Hardware Hash\nAAA=").buffer) })
+    data.items.add(file)
+    const input = document.querySelector('.modal-card input[type="file"]')
+    input.files = data.files
+    input.dispatchEvent(new Event("change", { bubbles: true }))
+  })()`)
+  await wait(button("Reading file…"))
+  await escape()
+  await discard()
+  await click("Register devices")
+  await wait(first)
+  await evaluate("window.finishRead()")
+  assert.equal(await evaluate(first + ".value"), "")
+  assert.ok(await unload())
+  await click("Close registration")
+
+  await start("held")
+  await switchCustomer()
+  await wait('location.search.includes("customerId=") && !document.querySelector(".modal-card")')
+  await click("Register devices")
+  await wait(first)
+  await choose("preview-office")
+  await paste(sample)
+  await evaluate('window.submissions = 0; window.addEventListener("preview-registration-sent", () => window.submissions++)')
+  await click("Register 2 devices")
+  await wait('document.body.innerText.includes("Sending registration")')
+  await escape()
+  await evaluate(overview + ".click()")
+  await evaluate("history.back()")
+  await delay(150)
+  assert.ok(await evaluate('location.search.includes("customerId=") && document.querySelector(".command-trigger").disabled && document.querySelector(".customer-switcher-trigger").disabled'))
+  assert.ok(!await evaluate(question))
+  assert.equal(await unload(), false)
+  await evaluate('window.dispatchEvent(new Event("preview-registration-accept"))')
+  await wait(button("Open Operations"))
+  assert.equal(await evaluate("window.submissions"), 1)
+  await click("Done")
+  assert.ok(await unload())
+  await click("Register devices")
+  await wait(first)
+  await choose("preview-office")
+  await paste(sample)
+  await click("Register 2 devices")
+  await wait("window.submissions === 2")
+  await evaluate('document.querySelector(".portal-signout-button").click()')
+  await wait('!document.querySelector(".modal-card")')
+  assert.ok(await unload())
+  await evaluate('window.dispatchEvent(new Event("preview-registration-accept"))')
+  await click("Register devices")
+  await wait(first)
+  assert.equal(await evaluate(first + ".value"), "")
+  assert.equal(await evaluate("window.submissions"), 2)
+  await click("Close registration")
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await withPreview(async newTab => {
+    let prompts = 0
+    const tab = await newTab(event => {
+      if (event === "Page.javascriptDialogOpening") {
+        prompts++
+        void tab.send("Page.handleJavaScriptDialog", { accept: false })
+      }
+    })
+    await tab.send("Page.enable")
+    await checkRegistration(tab)
+    assert.equal(prompts, 0, "discard never asks twice")
+    await tab.visit("admin-devices")
+    await tab.wait('[...document.querySelectorAll("button")].some(b => b.textContent.trim() === "Register devices" && !b.disabled)')
+    await tab.evaluate('[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Register devices").click()')
+    await tab.wait('document.querySelector("textarea")')
+    await tab.evaluate('document.querySelector("textarea").focus()')
+    await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", text: "a", windowsVirtualKeyCode: 65 })
+    await tab.wait('document.querySelector("textarea").value === "a"')
+    for (const action of ["Page.reload", "Page.close"]) {
+      const expected = prompts + 1
+      await tab.send(action)
+      for (let i = 0; i < 50 && prompts < expected; i++) await delay(20)
+      assert.equal(prompts, expected, action)
+      await tab.wait('document.querySelector("textarea")?.value === "a"')
+    }
+  })
+  console.log("Registration checks passed in Chrome")
 }

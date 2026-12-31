@@ -1,5 +1,6 @@
 import type { LicenseBasketDraft } from "../components/licenses/LicenseWorkbench"
 import type { LicenseCommerceActionSummary } from "../types/customers"
+import { readSeatFields } from "./assigned-seats.ts"
 
 export type RequestNotice = { tone: "success" | "info" | "error"; message: string }
 export type SubmittedRequests = { created: LicenseCommerceActionSummary[]; submittedDraftIds: string[]; notice: RequestNotice }
@@ -12,6 +13,8 @@ function isRecordOf(draft: LicenseBasketDraft, payload: unknown): payload is Lic
 /** A cancellation has no number of seats, however the cart got there. */
 export function requestBody(draft: LicenseBasketDraft) {
   const cancel = draft.actionType === "cancel"
+  // The browser's own clock is not used to judge the time here. The dialog and the server do that.
+  const reading = draft.actionType === "change_quantity" ? readSeatFields(draft, Infinity).reading : null
   return {
     actionType: draft.actionType,
     partnerCenterSubscriptionId: draft.partnerCenterSubscriptionId || null,
@@ -24,6 +27,7 @@ export function requestBody(draft: LicenseBasketDraft) {
     billingPlan: draft.billingPlan,
     targetAzureSubscriptionName: draft.targetAzureSubscriptionName || null,
     confirmationNote: draft.confirmationNote || null,
+    ...(reading && { assignedSeats: reading.assignedSeats, assignedSeatsReadAt: reading.readAt }),
     ...(draft.atRenewal && draft.renewalDate && { atRenewal: true, renewalDate: draft.renewalDate }),
   }
 }

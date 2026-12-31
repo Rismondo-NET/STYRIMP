@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Net;
 using System.Net.Mail;
 using System.Net.Mime;
@@ -12,6 +13,8 @@ internal sealed class NotificationMail
 {
     public SmtpPasswordStore Passwords { get; }
     public const string MissingKey = "Configure CLIENT_SECRETS_ENCRYPTION_KEY on the API host before using email.";
+    /// <summary>Saved with a delivery. Connection status tells it apart from a mail server or login that does not work.</summary>
+    public const string RecipientRefused = "The mail server refused a recipient address. Check the address.";
     public bool JobsEnabled { get; }
     public Uri? PublicUrl { get; }
 
@@ -107,14 +110,14 @@ internal sealed record NotificationMessage(string Subject, NotificationContent C
     public string Body => Content.ToText();
     public string Html => NotificationHtml.Render(Content, Brand);
 }
-internal enum MailResult { Accepted, TemporaryFailure, Rejected, Unconfirmed }
+internal enum MailResult { Accepted, TemporaryFailure, Rejected, RecipientRefused, Unconfirmed }
 
 internal interface INotificationSender
 {
     Task<MailResult> SendAsync(NotificationSettings server, string recipient, NotificationMessage content, CancellationToken token);
 }
 
-internal sealed class SmtpNotificationSender(NotificationMail settings) : INotificationSender
+internal sealed partial class SmtpNotificationSender(NotificationMail settings) : INotificationSender
 {
     public async Task<MailResult> SendAsync(NotificationSettings server, string recipient, NotificationMessage content, CancellationToken token)
     {
@@ -136,10 +139,24 @@ internal sealed class SmtpNotificationSender(NotificationMail settings) : INotif
         {
             return MailResult.TemporaryFailure;
         }
+        // The server took the connection, the login and the sender, and turned down only this address.
+        catch (SmtpException ex) when ((int)ex.StatusCode is >= 500 and < 600 && RefusedRecipient(ex))
+        {
+            return MailResult.RecipientRefused;
+        }
         catch (SmtpException ex) when ((int)ex.StatusCode is >= 500 and < 600)
         {
             return MailResult.Rejected;
         }
         catch { return MailResult.Unconfirmed; }
     }
+
+    // .NET reports only some refusals after RCPT as a recipient error. For the others the answer itself must say so:
+    // 556 exists only for a recipient domain without mail, 5.1.x (RFC 3463) names a bad destination address.
+    // A plain 554 can concern the sender or the content and stays a general failure. The text is never stored.
+    private static bool RefusedRecipient(SmtpException ex) =>
+        ex is SmtpFailedRecipientException || (int)ex.StatusCode == 556 || BadDestination().IsMatch(ex.Message);
+
+    [GeneratedRegex(@"^[^:]*server response was: 5\.1\.(1|2|3|6|10)(?!\d)", RegexOptions.CultureInvariant)]
+    private static partial Regex BadDestination();
 }

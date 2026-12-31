@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
@@ -8,12 +10,15 @@ using Platform.Core.Services;
 
 namespace Platform.API.Routes;
 
-public static class NotificationRoutes
+public static partial class NotificationRoutes
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed class Change
     {
         public required bool Enabled { get; init; }
+        public bool? RenewalReminders { get; init; }
+        public bool? ReturnWindowReminders { get; init; }
+        public int? RenewalLeadDays { get; init; }
         public required string[] Recipients { get; init; }
         public required string Host { get; init; }
         public required int Port { get; init; }
@@ -22,6 +27,7 @@ public static class NotificationRoutes
         public required string Username { get; init; }
         public string? Password { get; init; }
         public bool RemovePassword { get; init; }
+        public string? Revision { get; init; }
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed class Branding
@@ -56,6 +62,9 @@ public static class NotificationRoutes
         routes.MapPost("/test", TestAsync);
         routes.MapPost("/branding", SaveBrandAsync);
         routes.MapPost("/preview", PreviewAsync);
+        const string reminders = "/license-reminders/{customerId:guid}/{subscriptionId:guid}";
+        routes.MapGet(reminders, ReadDeadlinesAsync);
+        routes.MapPost(reminders, ChangeDeadlineAsync);
     }
 
     private static async Task<IResult> ReadAsync(PlatformDbContext db, NotificationMail mail, CancellationToken token)
@@ -63,15 +72,24 @@ public static class NotificationRoutes
         var settings = await db.NotificationSettings.AsNoTracking().SingleAsync(token);
         // Select whole batches before counting recipients. Tests never displace a request.
         IQueryable<Guid> Recent(bool test, int limit) => db.NotificationOutbox
-            .Where(x => x.Decision == null && (x.RequestId == null && !db.CustomerIdentities.Any(i => i.Id == x.BatchId)) == test).GroupBy(x => x.BatchId)
+            .Where(x => x.Decision == null && (x.Kind == null && x.RequestId == null && !db.CustomerIdentities.Any(i => i.Id == x.BatchId)) == test).GroupBy(x => x.BatchId)
             .OrderByDescending(g => g.Max(x => x.CreatedAt)).ThenByDescending(g => g.Key)
             .Select(g => g.Key).Take(limit);
         var requests = Recent(false, 5);
         var tests = Recent(true, 1);
+        var enabledBatches = db.LicenseNotices.Where(n => n.DismissedAt == null &&
+            (n.Kind == "return_window" ? settings.ReturnWindowReminders : settings.RenewalReminders)).Select(n => n.BatchId);
         var rows = await db.NotificationOutbox.Where(x => x.Decision == null &&
             (requests.Contains(x.BatchId) || tests.Contains(x.BatchId)))
             .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.BatchId).ThenByDescending(x => x.UpdatedAt)
-            .Select(x => new { x.BatchId, Status = x.Kind == null ? x.Status : x.Status.Substring(6), x.UpdatedAt, x.UserErrorReason, Test = tests.Contains(x.BatchId) }).ToListAsync(token);
+            .Select(x => new { x.BatchId, Status = x.Kind == null ? x.Status : x.Status.Substring(6), x.UpdatedAt,
+                UserErrorReason = x.Kind == LicenseNoticeJob.Kind && x.Status == "typed_waiting" && x.DueAt == null
+                    ? !settings.Enabled ? "Waiting because staff notifications are off."
+                        : (!settings.RenewalReminders || !settings.ReturnWindowReminders) && !enabledBatches.Contains(x.BatchId)
+                            ? "Waiting because license reminders are off for these deadlines."
+                            : "Waiting for current license data or reminder settings. STYRIMP checks again hourly."
+                    : x.UserErrorReason,
+                Test = tests.Contains(x.BatchId) }).ToListAsync(token);
         var deliveries = rows.GroupBy(x => x.BatchId).Select(batch =>
         {
             var sent = batch.Count(x => x.Status == "sent");
@@ -90,12 +108,13 @@ public static class NotificationRoutes
         {
             settings.CustomerEnabled, settings.BrandName, settings.BrandColor, settings.BrandFooter,
             logoPresent = settings.BrandLogo != null, customerDeliveries,
+            settings.RenewalReminders, settings.ReturnWindowReminders, settings.RenewalLeadDays,
             settings.Enabled, settings.Recipients, settings.Host, settings.Port, settings.Security,
             settings.From, settings.Username, passwordPresent = settings.PasswordEncrypted != null,
             settings.PasswordChangedAt, configured = setupMessage == null, setupMessage,
             mail.JobsEnabled, nextTestAt = settings.LastTestAt?.AddSeconds(30),
             lastDelivery = deliveries.FirstOrDefault(), lastTest = deliveries.FirstOrDefault(d => d.Test),
-            requestDeliveries = deliveries.Where(d => !d.Test)
+            requestDeliveries = deliveries.Where(d => !d.Test), revision = Revision(settings)
         });
     }
 
@@ -122,10 +141,18 @@ public static class NotificationRoutes
 
         await using var tx = await db.Database.BeginTransactionAsync(token);
         var settings = await LockSettingsAsync(db, token);
+        // Optional. A client that sends it does not overwrite a save it has not read.
+        if (change.Revision != null && change.Revision != Revision(settings))
+            return Error(409, "SETTINGS_CHANGED", "Someone else changed the mail settings. Nothing was saved. Save again to apply your changes to the current settings.");
         var serverChanged = settings.Host != change.Host.Trim() || settings.Port != change.Port
             || settings.Security != change.Security || settings.Username != change.Username.Trim();
         if (settings.PasswordEncrypted != null && serverChanged && change.Password == null && !change.RemovePassword)
             return Error(409, "PASSWORD_REQUIRED", "Enter the password again when changing the mail server, port, security or username.");
+        if (change.RenewalLeadDays is < LicenseNoticePlanner.MinLead or > LicenseNoticePlanner.MaxLead)
+            return Error(400, "INVALID_LEAD_DAYS", "Enter a whole number from 8 to 60 for the first license reminder.");
+        settings.RenewalLeadDays = change.RenewalLeadDays ?? settings.RenewalLeadDays;
+        settings.RenewalReminders = change.RenewalReminders ?? settings.RenewalReminders;
+        settings.ReturnWindowReminders = change.ReturnWindowReminders ?? settings.ReturnWindowReminders;
         settings.Enabled = change.Enabled;
         settings.Recipients = addresses;
         settings.Host = change.Host.Trim();
@@ -152,6 +179,15 @@ public static class NotificationRoutes
         await AuditSettingsAsync(http, db, audit, settings, token);
         await tx.CommitAsync(token);
         return await ReadAsync(db, mail, token);
+    }
+
+    // Covers what a mail settings save can overwrite. Branding has its own save and a test changes no setting.
+    private static string Revision(NotificationSettings settings)
+    {
+        var fields = JsonSerializer.SerializeToNode(settings)!.AsObject();
+        foreach (var name in fields.Select(f => f.Key).Where(n => n.StartsWith("Brand", StringComparison.Ordinal)
+            || n is nameof(settings.CustomerEnabled) or nameof(settings.LastTestAt)).ToArray()) fields.Remove(name);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fields.ToJsonString())));
     }
 
     private static async Task AuditSettingsAsync(HttpContext http, PlatformDbContext db, IAuditService audit,
@@ -199,7 +235,9 @@ public static class NotificationRoutes
         if (error != null) return error;
         var settings = await db.NotificationSettings.AsNoTracking().SingleAsync(token);
         ApplyBrand(settings, change!);
-        var message = NotificationJob.TestMessage(new Uri("https://console.example.test")).Branded(settings);
+        var console = new Uri("https://console.example.test");
+        var message = (http.Request.Query["sample"] == "license"
+            ? LicenseNoticeDigest.Sample(console) : NotificationJob.TestMessage(console)).Branded(settings);
         return Results.Ok(new { message.Subject, html = NotificationHtml.Render(message.Content, message.Brand, preview: true) });
     }
 

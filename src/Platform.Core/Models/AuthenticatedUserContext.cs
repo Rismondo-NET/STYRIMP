@@ -9,6 +9,8 @@ public class AuthenticatedUserContext
     [System.Text.Json.Serialization.JsonIgnore] public bool CanOpenAzure { get; init; }
     public bool IsProvisioned { get; init; }
     public bool IsPartnerUser { get; init; }
+    /// <summary>Set by partner console routes. Staff-only request details are left out without it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool StaffRoute { get; init; }
 }
 
 public class CustomerSummary
@@ -125,6 +127,9 @@ public class LicenseSubscriptionSummaryItem
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RenewalPlan? RenewalPlan { get; init; }
+    /// <summary>The stored read of what happens at the end of the term. Partner administrators only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Platform.Core.Modules.Customers.EndOfTermView? EndOfTerm { get; init; }
     public RenewalOption RenewalRequest { get; init; } = new(false, null, "Sync licenses to check the renewal date.");
     public DateTimeOffset? TermEnd { get; init; }
     public bool NoEndDate { get; init; }
@@ -196,8 +201,17 @@ public sealed record LicenseVerification(string State, DateTimeOffset? ReadAt = 
 
 public sealed record VisibleLicenseChange(string Observed, DateTimeOffset ReadAt);
 
+/// <summary>A seat reduction as partner administrators see it. A missing number is unknown, never zero.</summary>
+public sealed record SeatEvidence(int? PurchasedSeats, long? RequestedTotal, AssignedSeatsReading? Assigned,
+    bool BelowAssigned, bool CanEdit);
+/// <summary>Typed in by staff, not read from Microsoft.</summary>
+public sealed record AssignedSeatsReading(int Seats, DateTimeOffset ReadAt, DateTimeOffset EnteredAt, string EnteredBy,
+    bool OlderThanSevenDays);
+
 public class LicenseCommerceActionSummary
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SeatEvidence? SeatEvidence { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public VisibleLicenseChange? AlreadyVisible { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { attentionGroups, liveAttention, storedAttention } from "./overview-attention.ts"
+import { attentionGroups, liveAttention, storedAttention, windowChanges } from "./overview-attention.ts"
 import { buildOverview } from "./overview.ts"
 import { partnerSummary } from "./partner-overview.ts"
 import { buildLinks } from "./navigation.ts"
@@ -271,4 +271,32 @@ test("pre-existing silences for a sync with undated windows cover only the sync 
     assert.doesNotMatch(split.hidden[0].text, /return window/)
     assert.equal(split.shown.filter(item => item.live.kind === "window").length, 1)
   }
+})
+
+test("due subscriptions name what was read, its age and what is still unknown", () => {
+  const due = extra => Object.fromEntries(read(row("a", { suspended: 0, suspendedIds: [], renewingKeys: [], ...extra }))
+    .map(item => [item.id.split(":")[1], item]))
+  const keys = ["m:2027-04-04", "o:2027-04-05"]
+  const cancel = { key: keys[0], termDay: "2027-04-04", state: "cancel", readAt: "2027-03-27T06:00:00Z", attemptedAt: "2027-03-27T06:00:00Z", expiresAt: "2027-03-29T06:00:00Z" }
+  const some = due({ endingKeys: keys, termEnds: [cancel] }).ending
+  assert.match(some.text, /auto-renew off\. Check what happens at term end\. End of term: Cancels at term end \(1\), Unknown \(1\)\. Checked 27\.03\.2027, 07:00 Vienna time\.$/)
+  const all = due({ endingKeys: [keys[0]], termEnds: [cancel] }).ending
+  assert.match(all.text, /with auto-renew off\. End of term: Cancels at term end\. Checked /)
+  // The id stays the same, so a silenced alert does not return with a new reading.
+  assert.equal(all.id, due({ endingKeys: [keys[0]] }).ending.id)
+  assert.match(due({ renewingKeys: [keys[1]], endingKeys: [], termEnds: [] }).renewing.text, /auto-renew on\. End of term: Unknown\.$/)
+  // Without the field, for customers, nothing is added.
+  assert.doesNotMatch(due({ endingKeys: keys }).ending.text, /End of term/)
+})
+
+test("an open page stops naming what was read at the instant the server gave", () => {
+  const key = "m:2027-04-04", expiresAt = "2027-03-27T22:00:00Z"
+  const items = read(row("a", { suspended: 0, suspendedIds: [], renewingKeys: [], endingKeys: [key],
+    termEnds: [{ key, termDay: "2027-04-04", state: "cancel", readAt: "2027-03-27T06:00:00Z", attemptedAt: "2027-03-27T06:00:00Z", expiresAt }] }))
+  const over = Date.parse(expiresAt)
+  assert.ok(windowChanges(items).includes(over), "no look at the end of the value")
+  const ending = now => liveAttention(items, now).find(item => item.id.split(":")[1] === "ending")
+  assert.match(ending(over - 1).text, /with auto-renew off\. End of term: Cancels at term end\./)
+  assert.match(ending(over).text, /auto-renew off\. Check what happens at term end\. End of term: Unknown\.$/)
+  assert.equal(ending(over).id, ending(over - 1).id)
 })

@@ -130,6 +130,9 @@ internal static class WebhookRoutes
             return Error(409, "Check the receiver expiry and customer status before testing.");
         var test = await sender.Send(hook, Guid.NewGuid(), null, null, token);
         await using var tx = await db.Database.BeginTransactionAsync(token);
+        // Holds off a rotation until the answer is recorded. An answer for a replaced secret says nothing about the new one.
+        var current = (await db.Webhooks.FromSql($"SELECT * FROM webhooks WHERE id = {id} FOR NO KEY UPDATE")
+            .AsNoTracking().ToListAsync(token)).SingleOrDefault();
         var off = false;
         if (test.Gone)
         {
@@ -140,7 +143,8 @@ internal static class WebhookRoutes
             if (off) await WebhookEvents.Drop(db.WebhookDeliveries.Where(d => d.WebhookId == id), token);
         }
         await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId, "webhook.test", "webhook", id,
-            test.Error == null ? "success" : "failure", new { turnedOff = off, revision = hook.Revision }, token);
+            test.Error == null ? "success" : "failure",
+            new { turnedOff = off, revision = hook.Revision, secretReplaced = current?.SecretEncrypted != hook.SecretEncrypted }, token);
         await tx.CommitAsync(token);
         return Results.Ok(new { id, error = test.Error });
     }

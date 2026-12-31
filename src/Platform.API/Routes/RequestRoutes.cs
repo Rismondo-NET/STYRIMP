@@ -14,7 +14,7 @@ public static class RequestRoutes
     {
         app.MapGet("/api/v1/admin/requests", async (Guid? requestId, HttpContext context) =>
         {
-            var actor = Actor(context);
+            var actor = Actor(context, true);
             if (!LicenseRequestPolicy.IsAdmin(actor)) return Forbidden();
             return await HandleAsync(context, null, async (service, token) =>
                 Results.Ok(await service.ListPartnerRequestsAsync(actor, requestId, token)));
@@ -25,7 +25,7 @@ public static class RequestRoutes
 
         async Task<IResult> ReadPage(HttpContext context, bool export, Guid? customerId = null, bool partner = true, bool azure = false)
         {
-            var actor = Actor(context);
+            var actor = Actor(context, partner);
             if (partner ? !LicenseRequestPolicy.IsAdmin(actor) : !CanRead(actor, false)) return Forbidden();
             var scope = customerId is Guid id ? new RequestScope(id, partner, actor.IsPartnerUser,
                 context.GetRequiredResolvedRequestContext().CanOpen("licenses"), actor.CanOpenAzure, azure) : null;
@@ -68,6 +68,17 @@ public static class RequestRoutes
                 ChangeAsync(context, customerId, actionId, input, true)).RequireAuthorization();
             app.MapDelete(admin + "/{actionId:guid}", (Guid customerId, Guid actionId, HttpContext context) =>
                 ChangeAsync(context, customerId, actionId, null, true)).RequireAuthorization();
+            // Staff only. There is deliberately no customer route for this.
+            if (!azure)
+                app.MapPost(admin + "/{actionId:guid}/assigned-seats", async Task<IResult> (Guid customerId, Guid actionId,
+                    AssignedSeatsInput input, HttpContext context) =>
+                {
+                    var actor = Actor(context, true);
+                    if (!LicenseRequestPolicy.IsAdmin(actor)) return Forbidden();
+                    return await HandleAsync(context, customerId, async (service, token) => Results.Ok(
+                        await service.SetAssignedSeatsAsync(customerId, actionId, actor, input.AssignedSeats, input.ReadAt,
+                            input.ExpectedEnteredAt, token)));
+                }).RequireAuthorization();
 
             app.MapGet(customer, (Guid customerId, HttpContext context) => ListAsync(context, customerId, false))
                 .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule(module);
@@ -79,7 +90,7 @@ public static class RequestRoutes
 
             async Task<IResult> ListAsync(HttpContext context, Guid customerId, bool partner)
             {
-                var actor = Actor(context);
+                var actor = Actor(context, partner);
                 if (!CanRead(actor, partner)) return Forbidden();
                 return await HandleAsync(context, customerId, async (service, token) =>
                     Results.Ok(await service.ListActionsAsync(customerId, actor, azure, token)));
@@ -87,7 +98,7 @@ public static class RequestRoutes
 
             async Task<IResult> CreateAsync(HttpContext context, Guid customerId, CreateLicenseCommerceActionInput input, bool partner)
             {
-                var actor = Actor(context);
+                var actor = Actor(context, partner);
                 if (!CanRead(actor, partner)) return Forbidden();
                 if (actor.IsPartnerUser ? azure && !LicenseRequestPolicy.IsAdmin(actor) : !CustomerRoles.CanRequestLicenses(actor.Roles))
                     return jsonMessage(403, "You do not have permission to submit requests for this customer.");
@@ -97,7 +108,7 @@ public static class RequestRoutes
 
             async Task<IResult> ChangeAsync(HttpContext context, Guid customerId, Guid actionId, RequestDecision? input, bool partner)
             {
-                var actor = Actor(context);
+                var actor = Actor(context, partner);
                 if (!CanRead(actor, partner) || (partner && !LicenseRequestPolicy.IsAdmin(actor))) return Forbidden();
                 var deleting = HttpMethods.IsDelete(context.Request.Method);
                 if (!deleting && (string.IsNullOrEmpty(input?.Decision) || input.Decision == "delete"))
@@ -160,12 +171,12 @@ public static class RequestRoutes
         }
     }
 
-    private static AuthenticatedUserContext Actor(HttpContext context)
+    private static AuthenticatedUserContext Actor(HttpContext context, bool staffRoute)
     {
         var user = context.GetRequiredResolvedRequestContext();
         return new()
         {
-            CanOpenAzure = user.CanOpen("azure"), UserId = user.UserId, Roles = user.Roles, IsPartnerUser = user.IsPartnerUser,
+            StaffRoute = staffRoute, CanOpenAzure = user.CanOpen("azure"), UserId = user.UserId, Roles = user.Roles, IsPartnerUser = user.IsPartnerUser,
             Customer = user.CustomerId is Guid id ? new CustomerSummary { Id = id } : null
         };
     }

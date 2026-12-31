@@ -37,6 +37,10 @@ public class Customer
     [System.Text.Json.Serialization.JsonIgnore, Column("disabled_modules")]
     public string[] DisabledModules { get; set; } = [];
 
+    /// <summary>Staff allowed STYRIMP to make approved Microsoft 365 changes for this customer. Off unless switched on.</summary>
+    [System.Text.Json.Serialization.JsonIgnore, Column("m365_writes_enabled")]
+    public bool M365WritesEnabled { get; set; }
+
     /// <summary>Labels that staff use to organise customers. Never part of an answer to a customer.</summary>
     [System.Text.Json.Serialization.JsonIgnore, Column("tags")]
     public string[] Tags { get; set; } = [];

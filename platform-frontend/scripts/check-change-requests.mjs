@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { fileURLToPath } from "node:url"
+import { withPreview } from "./console-browser.mjs"
 
 // The preview sender answers like the API with fictional requests. Nothing leaves the browser.
 const field = (selector, value) => `(() => {
@@ -15,6 +17,72 @@ const press = (scope, text) => `(() => {
 const tab = label => `[...document.querySelectorAll('[aria-label="Request status"] button')].find(b => b.innerText.startsWith("${label}"))`
 const first = 'document.querySelector("tbody button[aria-haspopup=dialog]")'
 
+const guide = 'document.querySelector("dialog[open] article details")'
+
+async function checkManualSteps({ visit, resize, evaluate, wait, send }) {
+  await visit("customer-change-requests?status=approved")
+  await wait(first)
+  await evaluate(first + ".click()")
+  await wait('document.querySelector("dialog[open] article")')
+  assert.equal(await evaluate('document.querySelectorAll("dialog[open] article :is(details, a[target=_blank])").length'), 0)
+
+  assert.equal(await evaluate('document.documentElement.innerHTML.includes("Manage mailbox delegation")'), false)
+
+  // In the large fixture the first 13 approved rows cover every kind exactly once.
+  await visit("admin-change-requests?state=many&status=approved")
+  await wait('document.querySelectorAll("tbody button[aria-haspopup=dialog]").length >= 13')
+  await evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async value => window.copied.push(value) } })')
+  const changes = new Set()
+  for (let i = 0; i < 13; i++) {
+    await evaluate(`document.querySelectorAll("tbody button[aria-haspopup=dialog]")[${i}].click()`)
+    await wait(guide + "?.open")
+    const instructions = await evaluate(guide + ".innerText")
+    assert.match(instructions, /Check the customer tenant first.*different tenant/)
+    assert.match(instructions, /Before .+Go to .+Change .+Verify .+Undo .+/s)
+    changes.add(instructions.match(/Change (.+)/)[1])
+    const link = guide + '.querySelector("a")'
+    assert.ok(["https://admin.microsoft.com/", "https://admin.exchange.microsoft.com/", "https://entra.microsoft.com/"].includes(await evaluate(link + ".href")))
+    assert.equal(await evaluate(link + ".target"), "_blank")
+    assert.equal(await evaluate(link + ".rel"), "noopener noreferrer")
+
+    for (const [width, theme] of [[690, "light"], [690, "dark"], [390, "light"], [390, "dark"]]) {
+      await resize(width)
+      await evaluate(`document.documentElement.dataset.theme = "${theme}"`)
+      assert.ok(await evaluate(`(() => {
+        const panel = ${guide}
+        const article = panel.closest("article")
+        return article.scrollWidth <= article.clientWidth && panel.scrollWidth <= panel.clientWidth &&
+          panel.scrollHeight <= panel.clientHeight && parseFloat(getComputedStyle(panel).fontSize) >= 14 &&
+          [...panel.querySelectorAll("button, summary, a")].every(el => el.offsetHeight >= 44)
+      })()`), `manual steps ${i} at ${width}px ${theme}`)
+    }
+    const values = await evaluate(`(() => {
+      window.copied = []
+      return [...${guide}.querySelectorAll('button[aria-label^="Copy "]')].map(button => {
+        button.click()
+        return button.previousElementSibling.textContent
+      })
+    })()`)
+    assert.ok(values.length && values.every(value => value.trim()))
+    assert.ok(values.includes(await evaluate('document.querySelector("dialog[open] h2").textContent')))
+    assert.deepEqual(await evaluate("window.copied"), values)
+    await wait(guide + '.querySelector("[role=status]")?.textContent === "Copied"')
+    await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
+    await wait('!document.querySelector("dialog[open]")')
+  }
+  assert.equal(changes.size, 13)
+  await visit("admin-change-requests?status=pending")
+  await wait(first)
+  await evaluate(first + ".click()")
+  await wait(guide)
+  assert.equal(await evaluate(guide + ".open"), false)
+  await evaluate(guide + '.querySelector("summary").focus()')
+  for (const type of ["keyDown", "keyUp"])
+    await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : "" })
+  await wait(guide + "?.open")
+  assert.match(await evaluate(guide + ".innerText"), /For reference only/)
+}
+
 export async function checkChangeRequests({ visit, resize, evaluate, wait, send }) {
   for (const width of [1440, 690, 390]) {
     await resize(width)
@@ -23,9 +91,34 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
       await wait('document.querySelectorAll("tbody tr").length > 5')
       assert.equal(await evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0, `${page} ${width}px overflow`)
       assert.ok(await evaluate('document.body.innerText.includes("Change requests")'))
+      await evaluate(first + ".click()")
+      await wait('document.querySelector("dialog[open] article")')
+      const preview = 'document.querySelector(\'dialog[open] section[aria-label="Impact"]\')'
+      if (page === "customer-change-requests") {
+        assert.equal(await evaluate(`Boolean(${preview} || ${guide})`), false)
+      } else {
+        await wait(`${preview}?.innerText.includes("25 purchased seats")`)
+        assert.equal(await evaluate(`${preview}.querySelectorAll("button, .ui-badge").length`), 0)
+        assert.ok(await evaluate(`${preview}.innerText.includes("30.12.2026, 08:00")`))
+        assert.ok(await evaluate(`${preview}.closest("article").scrollWidth <= ${preview}.closest("article").clientWidth`))
+      }
+      await evaluate('document.querySelector(\'dialog[open] button[aria-label="Close"]\').click()')
     }
   }
+  await checkManualSteps({ visit, resize, evaluate, wait, send })
   await resize(1440)
+
+  // The detail read can be refused after the administrator has started the checklist.
+  await visit("admin-change-requests?state=preview-suspended&status=approved")
+  await wait(first)
+  await evaluate(first + ".click()")
+  const tick = 'document.querySelector("dialog[open] fieldset input[type=checkbox]")'
+  await wait(tick)
+  await evaluate(tick + ".click()")
+  await wait('document.querySelector("dialog[open] section [role=alert]")?.innerText.includes("Reactivate")')
+  assert.ok(await evaluate(tick + ".checked"))
+  assert.ok(await evaluate('document.querySelectorAll("tbody tr").length > 0'))
+  await evaluate('document.querySelector(\'dialog[open] button[aria-label="Close"]\').click()')
 
   for (const state of ["default", "granted", "off"]) {
     await visit("customer-modules?state=" + state)
@@ -166,7 +259,7 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
   assert.ok(await evaluate(`${done}.disabled`))
   assert.ok(await evaluate('[...document.querySelectorAll("dialog[open] footer button")].some(b => b.innerText.trim() === "Reject...")'))
   assert.ok(await evaluate('document.querySelectorAll("dialog[open] button[aria-label^=Copy]").length > 0'))
-  assert.match(await evaluate('document.querySelector("dialog[open] a[target=_blank]").href'), /^https:\/\/(go\.microsoft\.com|admin\.exchange\.microsoft\.com)\//)
+  assert.equal(await evaluate('document.querySelector("dialog[open] a[target=_blank]").href'), "https://admin.microsoft.com/")
   assert.equal(await evaluate('document.querySelector("dialog[open] a[target=_blank]").rel'), "noopener noreferrer")
   const total = await evaluate('document.querySelectorAll("dialog[open] fieldset input[type=checkbox]").length')
   for (let i = 0; i < total; i++) {
@@ -235,4 +328,9 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
   await wait('document.querySelector("dialog[open] article")')
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
   await wait('!document.querySelector("dialog[open]")')
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await withPreview(async open => { await checkChangeRequests(await open()) })
+  console.log("Change request checks passed in Chrome")
 }

@@ -192,6 +192,24 @@ product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Micros
   Each customer can have 100 open requests (pending and approved combined). At the limit
   new submissions return 409. Identical retries still return the existing request.
 - POST `C/{id}/withdraw` has no body. Only the author can withdraw a pending request.
+- GET `A/preview` reads saved details for pending and approved requests. It requires exact
+  `Partner.Admin` and returns `Cache-Control: no-store`. The server looks up both IDs together.
+  An unknown or suspended customer returns 403, a missing or mismatched request 404, a closed
+  request 409 and any other kind than the two below 400. Nothing is saved.
+  - `assign_license` returns `{inventory,purchasedSeats,syncedAt}`. Only `current` includes the
+    purchased quantity and UTC inventory time. Every contributing subscription must match
+    the last successful sync, at most 48 hours old. `missing` (no usable count or sync),
+    `stale` (old or inconsistent inventory) and `failed` (last sync failed) return null for
+    both fields. The quantity says nothing about free seats.
+  - `disable_user` returns `{matchesAuthor,administrator}`. The boolean reports an address
+    match with the author. A match with an approved STYRIMP customer administrator gives
+    `last` for the only approved administrator or `oneOfMany` otherwise. Without a match
+    `administrator` is null. Comparisons use this customer's saved identity, contact and user
+    email addresses, ignoring case and surrounding whitespace. If all three are absent or
+    blank for the author, the response adds `authorAddressMissing: true`. If this applies to
+    any approved administrator, it adds `administratorAddressMissing: true`. Both flags are
+    optional and can appear alongside a match. The comparison never establishes identity
+    or proves that blocking sign-in is safe.
 - POST `A/decision` takes `{"action":"approve","expectedStatus":"pending"}` or
   `{"action":"reject","expectedStatus":"pending","reason":"..."}`
   for pending requests. A partner administrator can also reject an approved request when
@@ -532,7 +550,7 @@ POST takes `{ step, confirmed, revision }`. Use one of `subscriptions`, `azure`,
 - `POST /api/v1/customers/{customerId}/licenses/refresh` and `POST /api/v1/customers/{customerId}/devices/refresh` require authentication, customer scope and view access to `licenses` or `autopilot` respectively. The usual 403 applies before a customer can check a disabled module.
 - `POST /api/v1/admin/customers/{customerId}/licenses/refresh` requires Partner.Admin. `POST /api/v1/admin/customers/{customerId}/devices/refresh` also accepts Partner.DeviceOperator.
 - No body or options. HTTP 200 with `Cache-Control: no-store` returns `{ outcome, lastSyncedAt, retryAt }` with nullable UTC timestamps. `current` means the previous success is less than five minutes old for licenses or 15 minutes for devices. `synced` means a new inventory was saved. `disabled` means automatic sync or access is off. `waiting` gives the earliest retry after a failed attempt (five minutes) or Partner Center backoff. `failed` adds a safe `message` and keeps the previous inventory. Only a read can result in `synced` or `failed`.
-- Concurrent automatic checks share a read per customer and inventory. At most two on-demand reads run in a process, next to one device job and one license job. Automatic reads and manual syncs of one customer and inventory run one after another, and the automatic read uses the result of the manual one. A Partner Center `Retry-After` on either inventory, including manual sync, pauses automatic reads of both for the requested time, 24 hours at most, or 30 seconds when a 429 names no time. The pause is checked before every request, so it also stops reads that are already running. The same check ends a read when the customer is suspended or the partner withdraws the module or disables automatic sync. Scheduled jobs process one customer at a time and skip successes younger than 30 minutes. One run waits five minutes in total for pauses to end, otherwise the next hourly run continues. Devices run on the hour UTC. Completing a license request applies a server-side 30-second freshness limit for the follow-up read, which runs after the response. This never orders anything.
+- Concurrent automatic checks share a read per customer and inventory. At most two on-demand reads run in a process, next to one device job and one license job. Automatic reads and manual syncs of one customer and inventory run one after another, and the automatic read uses the result of the manual one. A Partner Center `Retry-After` on either inventory, including manual sync, pauses automatic reads of both for the requested time, 24 hours at most, or 30 seconds when a 429 names no time. The pause is checked before every request, so it also stops reads that are already running. The same check ends a read when the customer is suspended or the partner withdraws the module or disables automatic sync. Scheduled jobs process one customer at a time and skip successes younger than 30 minutes. One run waits five minutes in total for pauses to end, otherwise the next hourly run continues. Devices run on the hour UTC. The end-of-term read runs at minute 15 UTC, at most 50 subscriptions a run; a pause ends it and a later run continues. Completing a license request applies a server-side 30-second freshness limit for the follow-up read, which runs after the response. This never orders anything.
 - `GET /api/v1/customers/{customerId}/devices/overview` requires the same device scope and returns only stored data with `totalCount`, `syncedAt`, `automatic` (whether automatic device sync is on) and `items` (group ID and name, upload and sync times, serial number, manufacturer, model and hash and product key presence flags). A null sync time means no confirmed inventory. The device list itself remains live.
 - Automatic sync activity records `trigger` of `scheduled` or `view`, changes to inventory and transitions between success and failure. Repeated unchanged results appear at most once per 24 hours per customer and kind. Manual runs are always audited. Empty device inventories may show a success up to a day old.
 
@@ -1077,6 +1095,7 @@ dates include only visible requests.
 | POST | `/api/v1/admin/customers/{customerId}/{module}/actions` | Partner.Admin |
 | POST | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}/decision` | Exact Partner.Admin. Returns the updated summary |
 | DELETE | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}` | Exact Partner.Admin. Returns `{ id }` |
+| POST | `/api/v1/admin/customers/{customerId}/licenses/actions/{actionId}/assigned-seats` | Exact Partner.Admin. Saves, corrects or removes the assigned seats of an open seat reduction. Returns the updated summary |
 
 The read-only all-customers list returns `{ items, finishedLimit, finishedTruncated }`.
 Each item is the partner request summary with an additional `customerName`.
@@ -1286,6 +1305,50 @@ the oldest outstanding reads first, makes at most 50 detail reads per run
 and stops on 429, respecting `Retry-After`. It records state transitions in
 `licenses.commerce_action.verified` without changing the decision or sending mail.
 Refreshing the read time alone creates no audit event.
+
+**Assigned seats entered by staff**
+
+For a seat reduction, staff can record how many seats are assigned, as they read it in the
+Microsoft 365 admin center. STYRIMP does not read this number. It only warns, and no
+decision depends on it.
+
+Summaries from the `/api/v1/admin/` routes carry optional `seatEvidence` for seat
+reductions, for exact `Partner.Admin` only:
+
+```json
+{
+  "purchasedSeats": 10, "requestedTotal": 6, "belowAssigned": true, "canEdit": true,
+  "assigned": {
+    "seats": 8, "readAt": "2027-01-15T09:00:00+00:00", "enteredAt": "2027-01-15T09:02:11.1234567+00:00",
+    "enteredBy": "Robin Admin", "olderThanSevenDays": false
+  }
+}
+```
+
+A request is a seat reduction when that was recorded with it: a lower total than the
+subscription had then, a negative change or a change at renewal. A later seat count never
+turns another request into a reduction. An older request with a new total and no recorded
+starting count has an unknown direction and carries no `seatEvidence`.
+
+`purchasedSeats` is from the last license sync. It is null for a subscription that is no
+longer listed. It and `requestedTotal` are null when unknown. `assigned` is null without an entry, which means unknown, not zero.
+`belowAssigned` is true only when the requested total is lower than an entry. Customer
+routes never return `seatEvidence` and have no route that writes it. Exports, webhooks
+and the integration API leave it out.
+
+The write body is `{ "assignedSeats": 8, "readAt": "2027-01-15T09:00:00Z",
+"expectedEnteredAt": null }`. `assignedSeats` is a whole number from 0 to 1,000,000 and
+`readAt` may be at most five minutes ahead of the server. Send `assignedSeats` and
+`readAt` as null to remove the entry. `expectedEnteredAt` is `assigned.enteredAt` as you
+last read it, or null when there was none. A different entry, a closed request or
+unreadable history gives 409. Anything that is not a seat reduction, or an invalid
+value, gives 400. The request's `updatedAt` does not change.
+
+The admin `POST …/licenses/actions` also accepts optional `assignedSeats` and
+`assignedSeatsReadAt` for a new seat reduction, with the same limits. A refused value
+records no request. Customer routes answer 403 when either field is sent. Each save and
+removal is audited as `licenses.commerce_action.seats_recorded` or `seats_removed` and is
+visible to partner administrators only.
 
 The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
 Notes are customer-visible and limited to 500 characters. Orders also sends
@@ -1510,11 +1573,43 @@ All three apply the same Azure visibility as the full subscription list.
   request status in `unavailableReason`. Optional `syncedAt` is the latest successful sync
   (UTC). `stale` flags a missing sync, one over 48 hours old or a row with a different
   `lastSeenAt`. Check `unavailableReason` for customer, date or identifier problems alongside
-  `renewalRequest`. The list makes no provider calls. Visible planner rows use the cached
+  `renewalRequest`.
+
+  **Stored end of term.** On the partner routes (`/page`, `/lookup` and the full admin list), an active license
+  subscription with a term adds optional `endOfTerm` `{ state, quantity, readAt, failedAt, attemptedAt, expiresAt, termDay }`
+  once a read was stored or tried. `state` is `renew`, `change` (with `quantity`), `extended`, `cancel` or `unknown`.
+  It is `unknown` when the value has expired, belongs to another term or a later read failed or could not be stored.
+  `readAt` (UTC) is the last read that gave a value and `failedAt` is present only when the last attempt failed.
+  Customer routes never contain it.
+
+  **One rule for every end-of-term answer**, in this list, in `reducible-seats` and in `termEnds` of the Attention
+  route. The server computes the term day and two instants (UTC), and clients only compare and expire:
+  - `termDay` (`yyyy-MM-dd`) is the last day of the term the answer belongs to. An instruction is shown only beside a
+    term that ends on that day in Europe/Vienna. A newer answer for another day means the term was replaced, so the row
+    is `unknown` until its inventory is read again. An answer without `termDay` never replaces what a row with a term
+    end shows. An `unknown` answer always counts.
+  - `attemptedAt` is the read that decided the answer, successful or failed. Between two answers for one
+    subscription the newer one counts, and `unknown` on a tie, on the server too: a value and a failure stored for the
+    same microsecond are a failure. It says nothing about seat figures.
+  - `expiresAt` comes with a value. It is `attemptedAt` plus 48 hours or the end of the term's last day in
+    Europe/Vienna, whichever is earlier. From that instant on the value is `unknown`, also on an open page.
+  The value comes from the same subscription read as `reducible-seats`, which also stores it, as does the check of
+  completed requests. An hourly job (minute 15 UTC) reads it for active license subscriptions that end within 60 days
+  (Europe/Vienna) of active customers with Licenses allowed and automatic license sync on: at most 50 a run and 10 per
+  customer while others wait, each at most once per Vienna day and not within two hours of the last attempt, also when
+  the term changed since. Each one is checked again directly before its read. A result that could not be saved counts as
+  that day's attempt and hides the older value as `unknown`. The API keeps this in memory only, per customer, so after a restart the
+  older value shows again until it expires and the subscription may be asked again. A 429 ends the run. Every reader dates its result by the time it asked, so
+  a slow answer does not replace a later one. A stored change of the action, date or seats, and a first failure after a good read, is audited as
+  `licenses.end_of_term.checked` for partner administrators.
+
+  The list makes no provider calls. Visible planner rows use the cached
   admin `reducible-seats` read below, up to 50 attempts per run, two at a time. Readings
   expire two minutes after `readAt`. A new sync or **Check again** starts a fresh run.
   A 429 stops the run. Its `Retry-After` applies across planner views, the drawer and the
-  cart. Skipped and expired readings show **Not checked**. Failed checks show **Unknown**.
+  cart. While a row is being read, or its reading was skipped or expired, the console shows the newest value
+  it has with its read time, and **Not checked** when there is none. A failed check shows **Unknown** in the planner, the
+  drawer, the list and the alerts on that page until a newer read succeeds.
   `renewal=window` is the return window filter for the partner route only; the customer route answers 400.
   It requires the exact role `Partner.Admin` (spelled exactly, casing included); any other role answers 403.
   It lists every active subscription, Azure plans and legacy subscriptions included, whose stored
@@ -1579,14 +1674,16 @@ at the displayed times and cannot establish billed charges.
 - `GET /api/v1/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires customer scope and the licenses module.
 - `GET /api/v1/admin/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires Partner.Admin.
 
-Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. The server caches a successful subscription read for two minutes per customer, subscription and inventory snapshot. The sync job never makes this call.
+Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. `readAt` is the time Partner Center was asked. The server caches a successful subscription read for two minutes from then, per customer, subscription and inventory snapshot. The sync job never makes this call. A new read, also a failed one other than a throttle, updates the stored end of term (see Subscription pages).
 
 The cart and ordinary subscription drawer refresh once at expiry while the tab is visible.
 After that, an expired reading shows **Not checked** until the tab regains focus, becomes
 visible again or the reduction changes. The response `Date` sets the reference time for
 `readAt` and return windows. A 409 notice expires two minutes after receipt.
 
-Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. Neither the subscription list nor the auto-renew flag establishes the end-of-term action. Missing or ambiguous instructions give `unknown`. A failed read appears as Unknown in the drawer.
+Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. The auto-renew flag does not establish the end-of-term action; the subscription list shows only what a read of this kind stored. Missing or ambiguous instructions give `unknown`. So does an answer for another term than the inventory names, a term the inventory names but that cannot be read in full, and a cached answer followed by a failed read. Only when the inventory names no term at all is the answer shown as it is. A later stored value replaces a cached answer and has no `effectiveDate`.
+
+That `endOfTerm` also carries optional `termDay`, `attemptedAt`, `expiresAt` and `failedAt` (see the rule under Subscription pages). `termDay` is absent when the inventory names no term. `attemptedAt` can be later than `readAt`, which stays the time of the seat figures: a cached answer can be followed by a newer successful or failed read. When a read fails with 404, 409 or 502 and counts as an attempt, the error body of the administrator route adds `attemptedAt` beside `message`. A throttled read or sign-in is not an attempt. A failed read appears as Unknown in the drawer.
 
 Windows are ordered by deadline. Only unexpired windows count, even on a cache hit. Without details, the provider total applies. Missing or invalid information gives `reported: false`, `total: null` and an empty array. A reported zero means no seats can be returned now. These figures are advisory and never restrict a local request.
 
@@ -1773,7 +1870,7 @@ Exact `Partner.Admin` only. The console requires a same-origin request. Keys are
 
 | Step | Effect |
 | --- | --- |
-| `prepare` | Also send a new `clientId` (UUID), write-only `value` (up to 8,192 characters) and future UTC `expiresAt`. Checks the pair in the configured tenant. Keeps the current app active, saves the checked pair encrypted and returns impact. The ID must differ from other original, current, previous and prepared apps. |
+| `prepare` | Also send a new `clientId` (UUID), write-only `value` (up to 8,192 characters) and future UTC `expiresAt`. Checks the pair in the configured tenant. Keeps the current app active, saves the checked pair encrypted and returns impact. The ID must differ from other original, current, previous and prepared apps. For the staff and Partner Center keys, the original client ID of the same app is also refused once it was replaced (400 `CREDENTIAL_CLIENT_ID_INVALID`). Recovery over SSH returns to it. |
 | `review` | Refreshes impact for a prepared change or for going back. Records `client_secret.reviewed` without checking credentials. |
 | `discard` | Removes the preparation. |
 | `switch` | Rechecks the prepared pair, saves the exact previous pair and activates the new one. |
@@ -1968,6 +2065,7 @@ Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devic
   `newestAt` (last change of these requests) and `nextDate` (earliest date still ahead). It includes requests
   awaiting approval as well as approved ones. These never enter `toOrder`.
 - `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. `ending` means auto-renew off and calls for a check, without predicting cancellation. `renewing` means auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
+- `licenses.termEnds` is null for customer users and other than `Partner.Admin`. For partner administrators it lists `{ key, subscriptionId, state, quantity, readAt, attemptedAt, expiresAt, termDay }` for the keys in `endingKeys` and `renewingKeys` whose stored end of term is usable: not expired, for the current term and not followed by a failed or unsaved read. `subscriptionId` is the local subscription row. A key without an entry is unknown. A newer read on the same page replaces the entry by the end-of-term rule under Subscription pages. It does not change any alert ID.
 - `licenses.returnWindows` is optional and only for partner staff with access to licenses whose role is exactly `Partner.Admin` (casing included). Customer users, `Partner.DeviceOperator` and other spellings receive null. It is null too when nothing closes soon, and for an inactive customer. For active customers, partner administrators retain stored deadlines even when the customer lacks permission for Licenses or Auto-sync is off. The object is `{ syncNeeded, count, closing, syncedAt }` for active subscriptions whose stored `cancellationAllowedUntilDate` lies after `readAt` and no later than 48 hours after it. The comparison uses UTC instants. A deadline exactly at `readAt` is closed, one exactly 48 hours ahead is included. `closing` lists `{ id, until, name }` (Partner Center subscription ID, UTC deadline and the subscription's display name, at most 120 characters) with the nearest deadline first. Azure plans and legacy subscriptions appear only when Microsoft stored a date. The windows and the customer's sync time are read in one statement and only rows saved by that sync count, so a sync running in parallel cannot mix old and new data. `syncedAt` is the time of that sync. The 48 hours limit how far ahead the deadline can be. A complete sync of any age supplies `closing` until the deadline passes, even after a later attempt failed. For an unconfirmed deadline, the console shows the inventory time and directs staff to sync before acting. The Subscriptions filter and export still require a sync within 48 hours. For a sync in the future, only the calendar day is checked for possible deadlines. Then `syncNeeded` is true, `closing` is empty and `count` is an upper bound. No open window is claimed. The date says until when Microsoft allows a cancellation or seat reduction, never how many seats can be returned. The keys `id` and `until` distinguish a changed set from a silenced alert. The console merges `syncNeeded` into the customer's existing sync alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
 - `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.
@@ -2005,13 +2103,14 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   `passwordPresent`, nullable `passwordChangedAt`, `configured`, nullable
   `setupMessage`, `jobsEnabled`, nullable `nextTestAt` and nullable `lastDelivery`.
   Configured means the saved settings are usable locally. The test checks SMTP.
-  The latest request or test reports `status` (waiting, sent or failed), nullable
+  The latest staff delivery or test reports `status` (waiting, sent or failed), nullable
   `reason`, `at` (UTC), `test` (boolean), `sent` and `total` recipient counts.
   Sent requires confirmed SMTP acceptance for all recipients. `requestDeliveries`
-  lists the five most recent customer request batches (access, license or Azure), newest first. Nullable
+  lists the five most recent staff batches (access, license, Azure or license reminders), newest first. Nullable
   `lastTest` reports the latest test separately. Both use the same delivery fields.
   These counts and `lastDelivery` exclude customer updates. Staff mail needs
-  `enabled`, saved recipients, `configured` and `jobsEnabled`. Additional fields
+  `enabled`, saved recipients, `configured` and `jobsEnabled`. `revision` is an
+  opaque name for the settings that the POST below replaces. Additional fields
   are `customerEnabled`, `brandName`, `brandColor`, `brandFooter`, `logoPresent`
   and `customerDeliveries`. The last field contains up to five recent decision
   deliveries, newest first, with only `status` and `at`.
@@ -2023,7 +2122,24 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   Omit to keep it. Send `removePassword: true` alone alongside the editable fields
   to remove it. Host, port, security and username changes require re-entry while
   a password is stored. Credentials require STARTTLS. This endpoint preserves
-  customer mail and branding settings and returns the GET shape.
+  customer mail and branding settings and returns the GET shape. Optional
+  `revision` from the last GET or save refuses the change with 409
+  `SETTINGS_CHANGED`, and stores nothing, if those settings have changed since.
+  Without it the settings are replaced as sent.
+  GET also returns `renewalReminders` and `returnWindowReminders` (booleans,
+  both initially false) and `renewalLeadDays` (integer 8–60, initially 30).
+  POST accepts these fields and preserves omitted settings. An out-of-range
+  lead returns 400 `INVALID_LEAD_DAYS`. Both reminders require `enabled`.
+- `GET /api/v1/admin/notifications/license-reminders/{customerId}/{subscriptionId}`
+  uses the local subscription row ID. It lists recorded deadlines matching the
+  current dates, one per occurrence, with `noticeId`, `returnWindow`, `occurrence`
+  (inclusive YYYY-MM-DD or exact UTC return deadline), nullable `dismissedAt`
+  and `canRestore`. No recorded deadline gives an empty array.
+- POST to the same URL with `{ noticeId, dismiss }` (UUID and boolean) dismisses
+  all stages for that occurrence for all staff or restores them within 30 days.
+  Returns the updated list. A missing or mismatched subscription or deadline
+  returns 404. A repeated change or expired restore returns 409. Both operations
+  require the exact role `Partner.Admin` and are audited.
 - `POST /api/v1/admin/notifications/branding` saves `customerEnabled` (boolean),
   `brandName` (up to 60 characters), `brandFooter` (up to 300) and `brandColor`
   (empty or `#RRGGBB`). All four are required. Text must have no controls or
@@ -2034,6 +2150,7 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
 - `POST /api/v1/admin/notifications/preview` accepts the same body and renders
   `{ subject, html }` with the proposed branding and an embedded image. The
   sandboxed preview saves nothing, queues nothing and does not contact SMTP.
+  Append `?sample=license` for a fictional license digest with both deadline types.
 - `POST /api/v1/admin/notifications/test` with `{}` queues a test for all saved
   recipients even when automatic notifications are off. Returns 202 with
   `nextTestAt` and the waiting `lastDelivery`. The limit is one accepted test per installation per 30 seconds.
@@ -2044,6 +2161,25 @@ rights 403, missing setup or required password re-entry 409, oversized settings
 Settings changes, tests and delivery outcomes are administrator-only activity
 with destination `notifications`. Audits use changed field names and counts.
 Neither password nor ciphertext is returned, logged or included in audit details.
+
+At minute 50 each hour UTC, staff license reminders queue up to 20 new
+deadlines per saved recipient in one digest across eligible customers. The earliest
+come first. Overflow remains unrecorded for the next check. One additional
+deferred batch can resume per check. The batch with the nearest ready deadline
+goes first. Term reminders use the lead setting,
+then 7, 1 and 0 Vienna calendar days before term end. Return reminders use 48
+and 24 elapsed hours. Only the most urgent current stage is queued. A changed
+action or lead does not repeat a stage. Open renewal requests have their own
+reminders and exclude the term from the digest. The sender checks each stage,
+inventory, dismissal, settings and recipient again on each attempt. A busy customer
+leaves the digest queued for the next worker run. Failed or stale inventory, a
+disabled reminder or a shorter lead can defer some or all deadlines. Deferred
+deliveries report `waiting` with a reason. The reason indicates when staff
+notifications or the relevant reminders are off. Deferred deliveries keep the
+remaining recipients and SMTP attempt counts. The verified part goes out
+separately. STYRIMP audits skips, deferrals and resumptions. It retires obsolete
+deliveries without counting them as sent, failed or a test. No prices or request
+notes appear in the digest.
 
 Customer license and Azure requests snapshot enabled recipients in the request
 transaction. Partner requests never queue mail. The separate `customerEnabled`
@@ -2093,15 +2229,18 @@ The console maps the destination to a local page. Values are `general`, `custome
 - For devices, licenses, FLYTIMP and webhooks, `total` counts active customers with
   the respective module, active linked customers or receivers in scope. Webhooks
   exclude suspended customers and manually disabled receivers. A receiver disabled
-  by HTTP 410 remains visible while there is evidence for its current revision. `affectedCount`
+  by HTTP 410 remains visible while there is evidence for its current revision.
+  Tests and deliveries from before the latest secret rotation do not count as success. `affectedCount`
   counts entries needing attention, unverified or waiting. `affected` lists up to eight
   of them with local customer `name` and `reason`, most urgent first. A receiver for
   all customers is labelled accordingly. The last success is the newest in the group,
   so it can belong to a different customer from the one with a problem. The three
   aggregate fields are null when unavailable or inapplicable.
 
-No account, tenant, receiver or deployment identifiers, provider messages, addresses,
-invoice amounts or usage costs are included. See [Connection status](INSTALL.md#connection-status)
+Microsoft invoices whose lines do not add up to the listed amount give the status
+`Not verified` (or keep `Needs attention` beside a failure), with their number and up to three
+differences with their currency. An invoice without a difference is counted only. No account, tenant, receiver, deployment or invoice
+identifiers, provider messages, addresses, other invoice amounts or usage costs are included. See [Connection status](INSTALL.md#connection-status)
 for the freshness rules and follow-up checks.
 
 ## Partner administrator general settings
@@ -3006,7 +3145,12 @@ Before contacting Microsoft the worker saves a five-minute recovery deadline in
 - Sync returns boolean `enabled`, integer `revision`, timestamps `lastAttemptAt?`,
   `lastSuccessAt?`, `nextAttemptAt?`, `pollAt?` (provider wait), and strings
   `invoiceNumber?`, `state` (off, never, waiting, running, ok, failed),
-  `problem?` and `message?`. A problem remains a short code. On failure,
+  `problem?` and `message?`. `mismatches` lists the stored invoices that are not
+  verified because of the listed amount, newest issue date first, each
+  `{invoiceNumber, currency, invoiceDate, listedAmount?, lineSum, comparedSum,
+  difference?, wasVerified}`. The amounts are exact decimal strings, as below.
+  A mismatch is not a failure: `state` and `problem` report the import alone, and
+  `lastSuccessAt` does not move when such an invoice is imported. A problem remains a short code. On failure,
   `invoiceNumber` is null even when the worker keeps an operation for retry.
   Optional strings `stage?`, `reason?`, `nextStep?` and `diagnostic?` explain the
   failure. Show the message and next step together. Copy only `diagnostic` for support.
@@ -3025,6 +3169,49 @@ Before contacting Microsoft the worker saves a five-minute recovery deadline in
   `importedAt`, boolean `complete` (verified against the list) and string
   `matchedAmount?` (total, subtotal or null when unverified). Total takes
   precedence if both sums match. Each amendment has its own invoice number.
+  Boolean `wasVerified` means that the invoice is not verified now but its lines
+  were verified before the list changed. These lines are kept. String `copyOf?` is
+  set on a second spelling of a number and names the row that counts. Such a row is
+  counted nowhere, whatever its `complete` says, and is left out of `mismatches`.
+  `listedAmount?`, `lineSum?`, `comparedSum?` and `difference?` are null for a
+  verified invoice. The amounts are decimal strings with every digit, for example
+  `"-0.01"`, so that no client rounds a difference to zero. Without `wasVerified`,
+  `comparedSum` names the sum closer to the listed amount, `total` (also on a tie)
+  or `subtotal`. With it, `comparedSum` names the sum that was verified. `lineSum`
+  is that sum and `difference` is `listedAmount` minus `lineSum`, exact and in
+  `currency`. After a verified invoice changed its date or currency, or when the
+  kept lines add up to the new amount, `listedAmount` and `difference` are null.
+- The verification of an invoice is stored as three values. Only `complete` makes
+  an invoice count in history, comparison, change report, covered months and end of
+  service. A version that does not know `listedAmount` reads `complete` and
+  `matchedAmount` only and counts an invoice only when `complete` is true, so it
+  never takes a row that is not verified for a verified one.
+
+  | `complete` | `matchedAmount` | `listedAmount` | Meaning |
+  | --- | --- | --- | --- |
+  | true | total or subtotal | null | Verified |
+  | false | null | null | Not verified, nothing to compare: imported by number without a listed amount, or the listed date or currency changed for lines that never added up |
+  | false | null | amount | Not verified: the lines do not add up to the listed amount |
+  | false | total or subtotal | null or amount | Not verified, verified before: the list changed since, and the verified lines are kept |
+  | true | any | amount | Never written |
+
+- Stored lines are replaced only by an import that adds up to the listed amount.
+  An import with a mismatch stores its lines when the invoice has none. Over stored
+  lines it updates the listed amount only, which is null across another date or
+  currency. It fails with `invoice-total.<size>.<lines>` over a verified invoice.
+  An import without a listed amount over stored lines fails with `replacement`, and
+  a request for it answers 409. The import compares invoice numbers without regard
+  to case, and the stored spelling is kept. One number counts once: the verified
+  row, then one verified before, then the newest. A check of the list and every
+  import take the verification and both marks from the other rows.
+- Each stored mismatch is audited as `billing.partner_invoice.unverified` with line
+  count, `Complete` false and outcome `amountMismatch`, or `storedLinesKept` when the
+  stored lines stayed. Other imports are `billing.partner_invoice.imported` with
+  outcome `verified` or `notListed`. A changed listed amount of stored lines is
+  audited as `billing.partner_invoice.relisted` with the number of invoices, and
+  extra copies as `billing.partner_invoice.invalidated` with `duplicates` true.
+- Earlier versions, including 0.4.20, do not protect kept lines: their request for a
+  specific invoice can replace them with an export that was never checked against a listed amount.
 - Line returns `invoiceNumber`, integer `lineNumber`, `tenantId`, `customerId?`,
   strings `subscriptionId`, `productId`, `skuId`, `productName`, `skuName`,
   `chargeType`, decimals `quantity?`, `billableQuantity?`, `effectiveUnitPrice?`,
@@ -3109,7 +3296,8 @@ Only exact `Partner.Admin` may use `/api/v1/admin/accounting`. The console check
 the origin of writes. Send JSON up to 8 KiB. All edits and checks take the
 current integer `revision`. Stale requests return 409. Every successful edit
 advances the shared revision, returns `{revision}`, cancels pending reads, clears cached invoice reads and provider pauses
-and writes an audit event without the token or customer number.
+and writes an audit event without the token or customer number. A link change keeps `updatedAt`, so it keeps the
+connection evidence and the last good read time of unchanged links.
 
 | Method | Path under the settings route | Request and result |
 | --- | --- | --- |
@@ -3119,7 +3307,7 @@ and writes an audit event without the token or customer number.
 | PUT | `/customers/{customerId}` | `{revision, number}` links a number or unlinks it with explicit null. |
 
 `address` is an HTTPS origin or null. Both switches default to false.
-`updatedAt` is UTC or null before the first change. `tokenState` is `missing`,
+`updatedAt` is the UTC time the connection settings were last saved, or null before that. `tokenState` is `missing`,
 `saved`, `unreadable` or `unavailable` (storage is unconfigured). The API never
 returns the token. Omitting it keeps the saved value only for the exact same
 address. Send a new bearer token of up to 4,096 characters to replace it.

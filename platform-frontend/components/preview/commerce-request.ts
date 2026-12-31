@@ -18,13 +18,24 @@ export const azureInventory: Inventory = {
   }],
 }
 
+/** The API adds this to seat reductions for partner administrators only. */
+function previewSeats(row: Row, admin: boolean): Row["seatEvidence"] {
+  const delta = row.requestedSeatDelta ?? 0
+  if (!admin || row.actionType !== "change_quantity" || !(row.renewal || delta < 0)) return undefined
+  const requestedTotal = row.requestedQuantity ?? null
+  const assigned = row.seatEvidence?.assigned ?? null
+  return { assigned, requestedTotal, purchasedSeats: row.renewal?.seats ?? (requestedTotal == null ? null : requestedTotal - delta),
+    belowAssigned: assigned != null && requestedTotal != null && requestedTotal < assigned.seats,
+    canEdit: awaitsApproval(row) || isApprovedRequest(row) }
+}
+
 export function previewRights(row: Row, admin: boolean, viewer: boolean) {
   const waiting = awaitsApproval(row)
   // Rejecting is allowed for every waiting request and for a renewal in review. Completing is not allowed while the details cannot be confirmed.
   const review = (isApprovedRequest(row) || waiting) && row.renewal?.state === "needs_review"
   const license = !row.azureSubscription && !row.actionType.startsWith("azure_")
   const partner = !admin && row.createdByDisplayName === "Robin Admin"
-  return { ...row, alreadyVisible: admin && isApprovedRequest(row) ? row.alreadyVisible : undefined, offerChecked: admin ? row.offerChecked : null, createdByDisplayName: partner ? "Your partner" : row.createdByDisplayName,
+  return { ...row, seatEvidence: previewSeats(row, admin), alreadyVisible: admin && isApprovedRequest(row) ? row.alreadyVisible : undefined, offerChecked: admin ? row.offerChecked : null, createdByDisplayName: partner ? "Your partner" : row.createdByDisplayName,
     createdByEmail: partner ? null : row.createdByEmail,
     decidedByDisplayName: !admin && row.decidedByDisplayName === "Robin Admin" ? "Your partner" : row.decidedByDisplayName,
     canReopen: admin && license && row.status === "executed" && row.verification?.state !== "confirmed" &&
@@ -70,6 +81,13 @@ export function commercePreview(rows: RequestItem[], customerId: string, admin: 
       return Response.json({ id })
     }
     const row = records.get(id)
+    if (command === "assigned-seats" && row?.seatEvidence) {
+      const assigned = data.assignedSeats == null ? null : { seats: data.assignedSeats, readAt: data.readAt, enteredAt: now, enteredBy: user,
+        olderThanSevenDays: Date.now() - Date.parse(data.readAt) > 7 * 86_400_000 }
+      const changed = previewRights({ ...row, seatEvidence: { ...row.seatEvidence, assigned } }, admin, false)
+      records.set(id, changed)
+      return Response.json(changed)
+    }
     const target = azureInventory.plans?.flatMap(plan => plan.subscriptions).find(item => item.id === data.partnerCenterSubscriptionId)
     if (data.hintReadAt) performance.mark("completion " + data.hintReadAt)
     const decision = command === "cancel" ? command : data.decision

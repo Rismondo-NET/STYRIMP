@@ -1,3 +1,4 @@
+import type { SeatEvidence } from "../lib/assigned-seats"
 export type CustomerListItem = {
   id: string
   name: string
@@ -101,6 +102,8 @@ export type LicenseSubscriptionSummaryItem = {
   cancellationAllowedUntilDate?: string | null
   isAzurePlan: boolean
   isUsageBased?: boolean
+  /** The stored read of what happens at the end of the term. Partner administrators only. */
+  endOfTerm?: { state: string; quantity?: number; readAt?: string; failedAt?: string; attemptedAt?: string; expiresAt?: string; termDay?: string }
   /** Whether a request can be placed for the next renewal. The reason is a plain sentence for when it cannot. */
   renewalPlan?: { syncedAt?: string | null; seatsLastMonth: number | null; openRequestId: string | null; stale: boolean; unavailableReason: string | null }
   renewalRequest?: { possible: boolean; cancellationPossible?: boolean; date: string | null; reason: string | null }
@@ -111,6 +114,8 @@ export type RenewalState = "waiting" | "approved" | "due_soon" | "due" | "needs_
 export type RenewalRequestSummary = { confirmCancellation?: boolean; date: string; seats: number; state: RenewalState; reviewReason: string | null }
 
 export type LicenseCommerceActionSummary = {
+  /** Seat reductions on partner console routes only. */
+  seatEvidence?: SeatEvidence
   alreadyVisible?: { observed: string; readAt: string }
   confirmedByMicrosoft?: boolean
   verification?: {

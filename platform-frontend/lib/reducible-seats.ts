@@ -1,9 +1,26 @@
-import { formatDate, viennaDayNumber } from "./datetime.ts"
-import { headerTime } from "./server-clock.ts"
+import { formatDate, formatDateTime, headerTime, viennaDayNumber } from "./datetime.ts"
 import { renewalDay } from "./renewal-requests.ts"
 
+/**
+ * One end-of-term answer, separate from any seat numbers. The server dates it and says until when its value holds. The page
+ * only compares and expires.
+ */
+export type TermAnswer = {
+  state: string
+  quantity?: number | null
+  /** The last day of the term the answer belongs to, as yyyy-MM-dd. */
+  termDay?: string
+  /** The attempt that decided this answer. */
+  attemptedAt?: string
+  /** From this instant on a value is unknown. */
+  expiresAt?: string
+  readAt?: string
+  /** Set when that attempt failed. */
+  failedAt?: string
+}
+
 export type SeatReport = {
-  endOfTerm?: { state: string; quantity?: number | null }
+  endOfTerm?: TermAnswer
   readAt?: string
   // Local time minus the server clock. Read times and deadlines stay in their original UTC form.
   clockOffset?: number
@@ -27,8 +44,103 @@ export function endOfTermLabel(term?: SeatReport["endOfTerm"]) {
   return "Unknown"
 }
 
+/** What one answer says at this instant of the server's time. */
+export function storedTerm(term: TermAnswer | null | undefined, now: number) {
+  if (!term) return null
+  // A value without an expiry is not one the server stands behind.
+  const state = !term.failedAt && now < Date.parse(term.expiresAt ?? "") ? term.state : "unknown"
+  const checked = term.readAt ?? term.attemptedAt
+  return {
+    state,
+    label: endOfTermLabel({ state, quantity: term.quantity }),
+    note: term.failedAt ? `Could not be read ${formatDateTime(term.failedAt)}` : checked ? `Checked ${formatDateTime(checked)}` : "",
+  }
+}
+
+const attempted = (term: TermAnswer) => {
+  const at = Date.parse(term.attemptedAt ?? "")
+  return Number.isFinite(at) ? at : -Infinity
+}
+
+/** The newer attempt wins. On a tie Unknown beats a known instruction. */
+export function newerTerm(kept?: TermAnswer | null, other?: TermAnswer | null): TermAnswer | undefined {
+  if (!kept || !other) return kept ?? other ?? undefined
+  const difference = attempted(other) - attempted(kept)
+  return difference > 0 || (difference === 0 && endOfTermLabel(other) === "Unknown") ? other : kept
+}
+
+export const seatPath = (base: string, id: string) => `${base}/${encodeURIComponent(id)}/reducible-seats`
+
+// What this page read live, per subscription, for as long as it is loaded. The list, the planner, the drawer and the
+// alerts share it.
+const seenTerms = new Map<string, TermAnswer>()
+const seenListeners = new Set<() => void>()
+let seenCount = 0
+export const seenChanges = () => seenCount
+export const seenTerm = (path: string | null) => path ? seenTerms.get(path) : undefined
+export function seenTermOf(subscriptionId?: string) {
+  if (!subscriptionId) return undefined
+  const end = seatPath("", subscriptionId)
+  let newest: TermAnswer | undefined
+  for (const [path, term] of seenTerms) if (path.endsWith(end)) newest = newerTerm(newest, term)
+  return newest
+}
+export function subscribeSeen(notify: () => void) {
+  seenListeners.add(notify)
+  return () => { seenListeners.delete(notify) }
+}
+
+/** Keeps the end of term of one live read. A failed attempt counts like a value, so nothing older comes back after it. */
+export function noteTerm(path: string, report: SeatReport | null, failedAt: string) {
+  const term = !report || report.renewalInProgress ? { state: "unknown", attemptedAt: failedAt, failedAt } : report.endOfTerm
+  if (!term) return
+  const known = seenTerms.get(path)
+  if (newerTerm(known, term) === known) return
+  seenTerms.set(path, term)
+  seenCount++
+  seenListeners.forEach(notify => notify())
+}
+
+/** The day a row shows as the end of its term, as yyyy-MM-dd in Vienna. Null when it shows none. */
+export function termDayOf(termEnd?: string | null) {
+  const at = Date.parse(termEnd ?? "")
+  return Number.isFinite(at) ? new Date(viennaDayNumber(at) * 86_400_000).toISOString().slice(0, 10) : null
+}
+
+/**
+ * An instruction counts only beside the term it belongs to. One for another day shows that the term was replaced: it is
+ * still the newest attempt, and Unknown is all it says here. One without a day never takes the place of what a row with a
+ * day shows. An Unknown answer, a failed read among them, only takes a claim away and always counts.
+ */
+function forDay(answer: TermAnswer | null | undefined, day?: string | null) {
+  if (!answer || endOfTermLabel(answer) === "Unknown" || (answer.termDay ?? null) === (day ?? null)) return answer
+  return answer.termDay ? { state: "unknown", attemptedAt: answer.attemptedAt } : undefined
+}
+
+/**
+ * The answer that counts for one subscription: of the stored read, what this page read live and the report on screen.
+ * `day` is the term day the row shows.
+ */
+export function decidingTerm(stored?: TermAnswer | null, seen?: TermAnswer, syncedAt?: string | null, report?: SeatReport | null,
+  day?: string | null) {
+  // A sync after a live read can have replaced the term. The stored read answers for the new one.
+  const kept = seen && !seen.failedAt && Date.parse(syncedAt ?? "") > attempted(seen) ? undefined : seen
+  const live = report?.renewalInProgress ? undefined : report?.endOfTerm
+  return newerTerm(newerTerm(forDay(stored, day), forDay(kept, day)), forDay(live, day))
+}
+
+/** What may be shown now as the end of term of one subscription. Null when nothing says anything. */
+export function shownTerm(now: number, stored?: TermAnswer | null, seen?: TermAnswer, report?: SeatReport | null, syncedAt?: string | null,
+  day?: string | null) {
+  // In a preview nothing is kept. A report that failed there speaks for itself.
+  if (!seen && report !== undefined && (!report || report.renewalInProgress)) return storedTerm({ state: "unknown" }, now)
+  return storedTerm(decidingTerm(stored, seen, syncedAt, report, day), now)
+}
+
 type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }
-export type SeatAnswer = { report: SeatReport | null; serverDate?: string | null; throttled?: boolean; retryAfter?: string | null }
+export type SeatAnswer = { report: SeatReport | null; serverDate?: string | null; throttled?: boolean; retryAfter?: string | null
+  /** When the server asked Partner Center, for a read it says failed. */
+  attemptedAt?: string }
 
 export const cacheTime = 120_000
 const retryDelay = 15_000, automaticRetries = 3, longestTimer = 2 ** 31 - 1

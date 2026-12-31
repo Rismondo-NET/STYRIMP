@@ -113,7 +113,7 @@ public sealed partial class LicenseCommerceService
                                   .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
                           }).ToListAsync(token);
         var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, token);
-        return rows.ToDictionary(r => r.action.Id, r =>
+        var summaries = rows.ToDictionary(r => r.action.Id, r =>
         {
             var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.AllowedModules, r.title,
                 !checks.Unconfirmed.Contains(r.action.Id), r.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(r.action.Id),
@@ -121,6 +121,8 @@ public sealed partial class LicenseCommerceService
             item.CustomerName = r.Name;
             return (LicenseCommerceActionSummary)item;
         });
+        await AddSeatEvidenceAsync(rows.Select(r => (r.action, summaries[r.action.Id])), actor, token);
+        return summaries;
     }
 
     public async Task<RequestPage> PageRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter,

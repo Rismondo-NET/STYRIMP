@@ -263,6 +263,28 @@ If Overview reports a missing or unreadable app, check **Settings > Customer sig
 
 A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Choose **Approve request**, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
 
+### Check assigned seats before a reduction
+
+STYRIMP knows how many seats are purchased, not how many are assigned to people. When you
+record or handle a seat reduction, you can enter that number from the Microsoft 365 admin
+center. It is optional and only partner administrators see it.
+
+- **New request:** enter **Assigned seats** in **Review and submit**. The date and time of the
+  reading are filled in. Change them if you read the number earlier. The entry is not saved
+  with your cart, so it is gone after a page reload.
+- **Existing request:** open it in **Orders** and choose **Enter assigned seats**. While the
+  request is open you can also correct or remove the entry. The reading time stays as it was
+  until you change it or choose **Use current time**.
+
+Enter the number for the subscription shown in the entry. If you only have one number for
+several subscriptions of the same product, leave the field empty.
+
+STYRIMP shows it beside the purchased seats and the requested total, labelled **entered by
+staff**, and warns when the requested total is below it. The warning does not stop you.
+Without an entry the request shows **Assigned seats not known**. A reading older than seven
+days is marked, so read the number again before you order. An older request that does not
+show whether it lowers or raises the seat count has no assigned seats entry.
+
 Only one request can be open per license subscription, including changes at renewal.
 Customers can withdraw a waiting request in **Orders**. After approval they must ask
 their partner to close it because staff may already have placed the order.
@@ -289,10 +311,11 @@ administrator can check Partner Center and choose **Withdraw** in Orders.
 
 In the partner console, open **Licenses > Subscriptions > Add filter > Term end** and choose
 30, 60 or 90 days. **Columns** lets you arrange the planner. **End of term** shows the
-scheduled action and check time for visible rows. Each check covers up to 50 subscriptions.
-Narrow the search for more. **Not checked** means a reading expired or the check was
-skipped. Choose **Check again** to refresh the visible rows. If Microsoft asks you to
-wait, the button becomes available when the wait ends. Check **Unknown** in Partner Center.
+scheduled action and check time. STYRIMP shows the stored value first and checks the visible
+rows again, up to 50 subscriptions at a time. Narrow the search for more. **Not checked**
+means there is no stored value and the check was skipped or expired. Choose **Check again**
+to refresh the visible rows. If Microsoft asks you to wait, the button becomes available
+when the wait ends. Check **Unknown** in Partner Center.
 
 **Seats last month** shows active seats, including trials, from the last complete sync
 in the previous calendar month. It does not measure usage. **Not recorded** means no
@@ -303,6 +326,37 @@ the renewal date and current seats. Enter a lower total or choose **Cancellation
 Only submitting records a request. Closing the dialog leaves the cart untouched.
 Sync licenses first if the subscription was missing from the last successful sync or
 that sync is over 48 hours old. Suspended customers show the open request status only.
+
+### License reminders
+
+In [Settings > Notifications](INSTALL.md#customer-request-email), partner administrators
+can turn on **License reminders**. Both switches start off. With **Staff notifications**
+on, each hourly check queues one summary of up to 20 new deadlines per staff recipient.
+The earliest deadlines across customers come first. Any others stay eligible for the
+next hourly check while they still apply. The email lists the customer, subscription,
+dates and scheduled action when known. It contains no prices. Customers receive no summary.
+
+- **Term ends and renewals** starts 8 to 60 days before the last day of the term
+  (default 30), then repeats 7 days before, 1 day before and on that day in Vienna.
+  Open renewal requests keep their separate reminders in Orders.
+- **Return windows** gives notice 48 and 24 hours before the window closes.
+  Check the available seats in Partner Center.
+
+The hourly check needs an active customer, Licenses and Auto-sync on, and a successful
+inventory no older than 48 hours. After a pause, only the current reminder goes out.
+STYRIMP checks the dates, recipient and settings again before sending. If a sync
+fails, the inventory gets too old or reminder settings change, verified deadlines
+still go out. Other deadlines wait for a later check. Each hour STYRIMP can send
+one additional summary of deferred reminders to staff who missed them. The nearest
+deadline ready to send takes priority. If notifications or reminders are off,
+delivery history explains why the summary is waiting. STYRIMP skips expired
+deadlines and past stages. Removed recipients get no further mail.
+
+In **Licenses > Subscriptions**, open a subscription with a recorded reminder.
+Choose **Dismiss deadline** beside the date to stop further emails for that deadline
+for all staff. The other deadline and future terms are unaffected. Choose **Restore
+deadline** within 30 days to allow remaining reminders. This does not resend past
+reminders or change personal alert preferences on Overview.
 
 ### Reduce seats or end a subscription at renewal
 
@@ -315,8 +369,19 @@ With auto-renew off you can still request cancellation at renewal. Reducing seat
 renewal requires auto-renew to be on.
 
 Partner administrators can open an active subscription under **Licenses > Subscriptions**
-to check **End of term** and **Returnable seats**. The list shows the current term and
-auto-renew setting. **Unknown** means you need to check in Partner Center.
+to check **End of term** and **Returnable seats**. The list shows the current term, the
+auto-renew setting and, once read, the stored end of term with its time. **Unknown** means
+you need to check in Partner Center.
+
+STYRIMP reads the end of term by itself every hour for license subscriptions that end within
+60 days, for customers with automatic license sync on. It reads up to 50 an hour and each
+subscription at most once a day, so many subscriptions can take several hours. Opening a
+subscription reads it again. The value also appears in the alerts for subscriptions due
+within 30 days. It shows **Unknown** when the last read failed, is older than 48 hours or
+belongs to an earlier term, and once the term's last day is over in Vienna, also on a page
+that stays open. A list can say **Unknown** while an open drawer still shows a value it has
+just read: STYRIMP could not save that value, so it only knows that the saved one is out of
+date. The read changes nothing in Partner Center, and customers do not see it.
 
 For cancellation at renewal, set the end of term to **Cancel** in Partner Center.
 Switching off auto-renew alone can move an eligible subscription to a paid
@@ -380,10 +445,32 @@ If a check shows that an approved change cannot be made safely, reject the reque
 explain why. This frees the address or target for another request. Only confirm completion
 after verifying the result in Microsoft 365.
 
-Partner administrators should verify the tenant and addresses in Microsoft 365, check every
-safeguard for the requested change, make the change manually and verify the result before
-marking it complete. STYRIMP cannot verify directory accounts, permissions or free seats.
-The license list shows owned seats at the last sync. Never purchase seats to fulfil a request.
+Open a pending or approved request in the partner console to see how assigning or removing
+a license, creating a user or blocking sign-in could affect the person. For an assignment,
+the drawer shows purchased seats and the inventory time if the last sync is current.
+Check free seats in Microsoft 365. For a sign-in block, STYRIMP warns if the address matches
+the author or an approved customer administrator. If the last approved administrator matches,
+make sure another administrator has access first.
+
+STYRIMP also warns when it has no saved address for the author or an approved administrator.
+Confirm the author's account with the customer if their address is missing. If an administrator's
+address is missing, check in Microsoft 365 that another administrator will keep access.
+
+In the partner console, **Manual steps** opens automatically for an approved request.
+Expand it on other requests for reference. It shows where to go, what to check before
+and after the change and how to undo it. Copy each value beside its label. The link opens
+a Microsoft admin center in a new tab. **Check the tenant first.** The link does not
+select the customer. Only act on an approved request.
+
+For shared mailbox access, change only **Full Access**. Leave **Send As** and **Send on
+Behalf** unchanged. For a distribution list, check whether the request concerns a member
+or an owner. If you need to reverse a change, confirm approval first and check the result
+again. Changing a request in STYRIMP cannot undo work in Microsoft 365.
+
+**STYRIMP does not read the customer's directory.** A sign-in address can differ from an
+address saved in STYRIMP. Even without a warning, verify the tenant, accounts and permissions
+in Microsoft 365. Make the change manually and verify the result before marking it complete.
+Never purchase seats to fulfil a request.
 For a new account, arrange secure password handover separately. Keep shared mailbox sign-in
 blocked and check licensing for storage, archive and hold. Leave at least one group owner.
 
@@ -403,13 +490,16 @@ you cannot rename it later.
   Without headings, paste within a single identification method. The editor ignores Assigned User and shows a notice. **Templates** offers a CSV and a text-formatted
   Excel workbook. Copy cells from the workbook to the grid. CSV files can use commas, semicolons or tabs.
   Use UTF-8 for reliable import. Check leading zeros and exact spelling before submitting.
-- **Expand** gives you more room. Close the dialog and choose **Resume draft** to continue on this page.
-  Switching customer, leaving the page or reloading loses the draft. It is held only in memory.
+- **Expand** gives you more room. STYRIMP saves no draft. If you close the editor, switch customers or follow
+  a link with unsent details, choose **Keep editing** to stay or **Discard details** to leave. Your browser
+  may show its own warning when you go back, reload or close the tab. Signing out clears the form.
+- Stay on the page while registration is sending. If you lose the connection or close the tab, check
+  **Operations** and Partner Center before trying again.
 
 Review the destination and resolve highlighted rows. **Complete** means the required fields are filled.
 Register up to 5,000 devices in one request, with a final CSV of at most 10 MB. After acceptance,
 open **Operations** to check each result. If the outcome is unknown, check both Operations and Partner
-Center before unlocking the draft. Sending the same devices again can duplicate a request.
+Center before unlocking the form. Sending the same devices again can duplicate a request.
 
 ### Find, move and check devices
 
@@ -537,8 +627,12 @@ or a missing amendment prevents a complete monthly comparison.
 
 The [reconciliation fields](https://learn.microsoft.com/partner-center/billing/modern-invoice-reconciliation-file)
 include credits and repeated charges. STYRIMP checks all files and totals before
-replacement. The listed amount must exactly match the exported total or
-subtotal. Microsoft’s line amounts are preserved when subtotal plus tax
+replacement. An invoice is verified only when the listed amount exactly matches
+the exported total or subtotal. If only the amounts differ, STYRIMP can store the
+invoice as **Not verified** and shows the difference. It replaces stored lines only
+with lines that add up to the listed amount. See
+[When the lines do not add up](PARTNER-INVOICES.md#when-the-lines-do-not-add-up).
+Microsoft’s line amounts are preserved when subtotal plus tax
 differs from total by at most 0.02. An empty, damaged, shorter or inconsistent
 export leaves the previous data intact. Review failures in Partner Center.
 Daily cleanup runs even with import disabled. It catches up one expired

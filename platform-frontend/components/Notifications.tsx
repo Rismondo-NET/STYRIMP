@@ -1,15 +1,19 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Mail, Plus, Trash2 } from "lucide-react"
 import NotificationBranding from "@/components/NotificationBranding"
 import Webhooks from "@/components/Webhooks"
 import SettingsNav from "@/components/SettingsNav"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DiscardDialog } from "@/components/ui/discard-dialog"
+import { useLeaveGuard } from "@/components/ui/useLeaveGuard"
+import { useSaveRun } from "@/components/ui/useSaveRun"
 import { Input } from "@/components/ui/input"
 import { formatDateTime } from "@/lib/datetime"
-import { brandError, brandValues, type Branding, type CustomerDelivery, mailBlocker, type Delivery, formValues, needsNewPassword, notificationPath, recipientError, serverError, type NotificationForm, type NotificationSettings } from "@/lib/notifications"
+import { formDiffers, rebase } from "@/lib/unsaved"
+import { brandError, brandValues, type Branding, type CustomerDelivery, mailBlocker, mailServerChanged, type Delivery, formValues, needsNewPassword, notificationPath, recipientError, serverError, type NotificationForm, type NotificationSettings } from "@/lib/notifications"
 import styles from "./Notifications.module.css"
 
 export default function Notifications({ initial, preview = false }: { initial: NotificationSettings | null; preview?: boolean }) {
@@ -44,16 +48,45 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
   const [now, setNow] = useState(Date.now)
   const address = useRef<HTMLInputElement>(null)
   const password = useRef<HTMLInputElement>(null)
+  // The typed password is cleared before its field goes away.
+  const passwordField = useCallback((input: HTMLInputElement) => {
+    password.current = input
+    return () => { input.value = ""; password.current = null }
+  }, [])
   const [passwordAction, setPasswordAction] = useState<"keep" | "replace" | "remove">("keep")
+  // Only whether something was typed. The password itself stays in its field.
+  const [passwordTyped, setPasswordTyped] = useState(false)
+  // Someone else changed the mail server while a password was typed or about to be removed.
+  const [moved, setMoved] = useState(false)
   const blocker = mailBlocker(saved)
   const requests = saved.requestDeliveries ?? (saved.lastDelivery && !saved.lastDelivery.test ? [saved.lastDelivery] : [])
   const lastTest = saved.lastTest ?? (saved.lastDelivery?.test ? saved.lastDelivery : null)
   const customers = saved.customerDeliveries ?? []
   const requestFailed = requests[0]?.status === "failed" || customers[0]?.status === "failed"
   const waiting = lastTest?.status === "waiting" || [...requests, ...customers].some(item => item.status === "waiting")
-  const serverDirty = passwordAction !== "keep" || JSON.stringify(form) !== JSON.stringify(formValues(saved)) || Boolean(email.trim())
-  const brandDirty = JSON.stringify(brand) !== JSON.stringify(brandValues(saved))
+  const mailDirty = formDiffers(form, formValues(saved)) || Boolean(email.trim())
+  const serverDirty = passwordAction !== "keep" || mailDirty
+  const brandDirty = formDiffers(brand, brandValues(saved))
   const dirty = serverDirty || brandDirty
+  const savedRef = useRef(saved)
+  useLayoutEffect(() => { savedRef.current = saved }, [saved])
+  const release = useCallback(() => setBusy(null), [])
+  const { start, cancel } = useSaveRun(release)
+  const discardEdits = useCallback(() => {
+    cancel()
+    setForm(formValues(savedRef.current))
+    setBrand(brandValues(savedRef.current))
+    setEmail("")
+    setInvalid("")
+    setPasswordAction("keep")
+    setMoved(false)
+    setError("")
+    setNotice("")
+  }, [cancel])
+  // Choosing to set a password loses nothing until something is typed.
+  const unsaved = mailDirty || brandDirty || passwordAction === "remove" || (passwordAction === "replace" && passwordTyped)
+  // A running save holds the page: it can be two requests, and leaving in between would drop the rest.
+  const { dialog, rememberField, keep, discard } = useLeaveGuard(unsaved, busy === "save", discardEdits)
   const cooldown = saved.nextTestAt && Date.parse(saved.nextTestAt) > now
   const testHint = dirty ? "Save your changes before sending a test."
     : !saved.configured ? "Configure the mail server before sending a test."
@@ -80,9 +113,10 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
         if (!response.ok) throw new Error()
         const latest: NotificationSettings = await response.json()
         if (controller.signal.aborted) return
+        setForm(current => rebase(current, formValues(saved), formValues(latest)))
+        setBrand(current => rebase(current, brandValues(saved), brandValues(latest)))
         setSaved(latest)
-        if (!serverDirty) setForm(formValues(latest))
-        if (!brandDirty) setBrand(brandValues(latest))
+        if (passwordAction !== "keep" && mailServerChanged(saved, latest)) setMoved(true)
         setOffline(false)
       } catch {
         if (!controller.signal.aborted) setOffline(true)
@@ -93,7 +127,7 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
     const delay = waiting ? 5000 : 30000
     timer = setTimeout(poll, delay)
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [preview, busy, waiting, serverDirty, brandDirty])
+  }, [preview, busy, waiting, saved, passwordAction])
 
   function change(values: Partial<NotificationForm>) {
     setForm({ ...form, ...values })
@@ -119,7 +153,7 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
   }
 
   async function submit(action: "save" | "test") {
-    if (busy) return
+    if (busy || (moved && passwordAction !== "keep")) return
     setError("")
     setNotice("")
     if (email.trim()) {
@@ -127,21 +161,44 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
       address.current?.focus()
       return
     }
-    const issue = brandError(brand) || serverError(form)
-    if (issue) { setError(issue); return }
-    if (needsNewPassword(saved, form) && passwordAction === "keep") {
-      setError("Enter the password again to change the server, port, security or username. To stop using a password, remove it before changing these fields.")
-      return
-    }
-    if (passwordAction === "replace" && (!form.username.trim() || !password.current?.value.trim())) {
-      setError("Enter both the username and the new password.")
-      return
-    }
+    const signal = start()
+    // Taken now, because the field is cleared when the form goes away. Every request checks the signal first.
+    const secret = passwordAction === "replace" ? password.current?.value : undefined
     setBusy(action)
     const test = action === "test"
     let serverSaved = false
+    let sent = false
     try {
+      // Fields nobody changed here take what is saved now, which another administrator may have set.
+      let current = saved, draft = form, draftBrand = brand
+      if (!preview && !test) {
+        const response = await fetch(notificationPath, { cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) })
+        if (signal.aborted) return
+        if (!response.ok) throw new Error()
+        current = await response.json()
+        if (signal.aborted) return
+        draft = rebase(form, formValues(saved), formValues(current))
+        draftBrand = rebase(brand, brandValues(saved), brandValues(current))
+        setForm(draft)
+        setBrand(draftBrand)
+        setSaved(current)
+        if (passwordAction !== "keep" && mailServerChanged(saved, current)) { setMoved(true); return }
+      }
+      if (!test) {
+        const issue = brandError(draftBrand) || serverError(draft)
+        if (issue) { setError(issue); return }
+        if (needsNewPassword(current, draft) && passwordAction === "keep") {
+          setError("Enter the password again to change the server, port, security or username. To stop using a password, remove it before changing these fields.")
+          return
+        }
+        if (passwordAction === "replace" && (!draft.username.trim() || !secret?.trim())) {
+          setError("Enter both the username and the new password.")
+          return
+        }
+      }
       let next: NotificationSettings
+      sent = true
       if (preview) {
         const passwordPresent = passwordAction === "keep" ? saved.passwordPresent : passwordAction === "replace"
         const passwordChangedAt = passwordAction === "keep" ? saved.passwordChangedAt : new Date().toISOString()
@@ -161,6 +218,8 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
             body: JSON.stringify(values), signal: AbortSignal.timeout(15000),
           })
           const data = await response.json()
+          // Left or discarded meanwhile. The request is out, but its answer changes nothing here.
+          if (signal.aborted) return null
           if (!response.ok) {
             setError((serverSaved ? "Mail server and staff settings saved. " : "") +
               (data.message || "The request was refused. Check your settings and try again."))
@@ -168,22 +227,25 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
           }
           return data
         }
-        next = saved
+        next = current
         if (test) {
           const data = await post("/test", {})
           if (!data) return
           next = { ...saved, nextTestAt: data.nextTestAt, lastDelivery: data.lastDelivery }
         } else {
-          if (serverDirty) {
-            next = await post("", { ...form, password: password.current?.value, removePassword: passwordAction === "remove" })
+          if (passwordAction !== "keep" || formDiffers(draft, formValues(current))) {
+            next = await post("", { ...draft, revision: current.revision,
+              password: secret, removePassword: passwordAction === "remove" })
             if (!next) return
             serverSaved = true
+            draftBrand = rebase(draftBrand, brandValues(current), brandValues(next))
             setSaved(next)
             setForm(formValues(next))
+            setBrand(draftBrand)
             setPasswordAction("keep")
           }
-          if (brandDirty) {
-            next = await post("/branding", brand)
+          if (formDiffers(draftBrand, brandValues(next))) {
+            next = await post("/branding", draftBrand)
             if (!next) return
           }
         }
@@ -200,18 +262,20 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
       setNow(Date.now())
       setNotice(test ? (preview ? "Preview only. No email was sent." : "Test message queued.") : "Notification settings saved.")
     } catch {
+      if (signal.aborted) return
+      // Nothing was sent while the saved values could not be read.
       setError(serverSaved ? "Mail server and staff settings saved. Reload the page to check customer email and branding settings."
-        : "The console could not confirm the change. Reload the page before trying again.")
+        : sent ? "The console could not confirm the change. Reload the page before trying again."
+        : "The console could not read the current settings, so nothing was saved. Try again.")
     } finally {
-      if (password.current) password.current.value = ""
-      setBusy(null)
+      if (!signal.aborted) setBusy(null)
     }
   }
 
-  return <>
+  return <div className={styles.stack} onFocusCapture={event => rememberField(event.target)}>
     <p role="status" className={`notice-banner ${blocker || offline || requestFailed ? "notice-banner-warning" : "notice-banner-info"}`}>
       {offline ? "Delivery status is unavailable. The console will check again."
-        : blocker ? blocker : requestFailed ? "The latest request email failed. Check recent deliveries below."
+        : blocker ? blocker : requestFailed ? "The latest email failed. Check recent deliveries below."
         : "Ready to send customer request emails. Use a test to check delivery."}
     </p>
     <div className={styles.columns}>
@@ -230,7 +294,7 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
             <label className="field-label" htmlFor="notification-recipient">Recipient email address</label>
             <div className={styles.add}>
               <Input ref={address} id="notification-recipient" type="email" autoComplete="off" maxLength={254}
-                placeholder="orders@example.test" value={email} disabled={!!busy || form.recipients.length >= 20}
+                placeholder="orders@example.test" value={email} disabled={!!busy || (form.recipients.length >= 20 && !email)}
                 aria-invalid={Boolean(invalid)} aria-describedby={invalid ? "recipient-error" : "recipient-count"}
                 onChange={event => { setEmail(event.target.value); setInvalid(""); setNotice("") }} />
               <Button type="submit" variant="outline" disabled={!!busy || form.recipients.length >= 20}>
@@ -250,6 +314,26 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
               }}><Trash2 size={16} aria-hidden />Remove</Button>
             </li>)}
           </ul> : <p>Add at least one recipient to receive notifications.</p>}
+        </section>
+        <section className={styles.panel} aria-labelledby="reminder-heading">
+          <h2 id="reminder-heading">License reminders</h2>
+          <p>Both reminders are off by default. With Staff notifications on, each hourly check sends staff up to 20 new deadlines in one email. The earliest come first. A second email can include deferred reminders. Customers receive none.</p>
+          <label className={styles.row}>
+            Term ends and renewals
+            <input type="checkbox" className="customers-switch" role="switch" checked={form.renewalReminders}
+              disabled={!!busy} onChange={event => change({ renewalReminders: event.target.checked })} />
+          </label>
+          <label><span className="field-label">Days before term end for the first reminder (8–60)</span>
+            <Input type="number" inputMode="numeric" min={8} max={60} value={form.renewalLeadDays || ""}
+              disabled={!!busy} onChange={event => change({ renewalLeadDays: Number(event.target.value) })} />
+          </label>
+          <p>Further reminders arrive 7 days and 1 day before the last day, then on that day in Vienna. Open renewal requests have separate reminders.</p>
+          <label className={styles.row}>
+            Return windows
+            <input type="checkbox" className="customers-switch" role="switch" checked={form.returnWindowReminders}
+              disabled={!!busy} onChange={event => change({ returnWindowReminders: event.target.checked })} />
+          </label>
+          <p>Staff get a reminder 48 and 24 hours before the return window closes. See a sample under Email branding.</p>
         </section>
         <section className={styles.panel} aria-labelledby="customer-heading">
           <div className={styles.row}>
@@ -298,28 +382,35 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
         <p className="field-helper-text">Password {saved.passwordPresent ? "stored" : "not stored"}
           {saved.passwordChangedAt && <> · Last changed <time dateTime={saved.passwordChangedAt}>{formatDateTime(saved.passwordChangedAt)} Vienna</time></>}</p>
         {passwordAction === "replace" && <label><span className="field-label">New SMTP password</span>
-          <Input ref={password} type="password" autoComplete="new-password" maxLength={1024} disabled={!!busy} autoFocus />
+          <Input ref={passwordField} type="password" autoComplete="new-password" maxLength={1024} disabled={!!busy} autoFocus
+            onChange={event => setPasswordTyped(Boolean(event.target.value))} />
         </label>}
         {passwordAction === "remove" && <p role="status">Saving settings will remove the password. Delivery will stop until you set a password or clear the username.</p>}
+        {moved && passwordAction !== "keep" && <div role="alert" className="notice-banner notice-banner-warning">
+          <p>Someone else changed the mail server. It is now {saved.host || "not set"}, port {saved.port}, {saved.security === "starttls" ? "STARTTLS" : "no encryption"}, {saved.username ? "username " + saved.username : "no username"}.{" "}
+            {passwordAction === "replace" ? "Your password has not been sent." : "The password has not been removed."} Check the mail server fields before you continue.</p>
+          <Button type="button" variant="outline" disabled={!!busy} onClick={() => setMoved(false)}>Use the server shown</Button>
+        </div>}
         <div className={styles.actions}>
           {passwordAction === "keep" ? <>
             <Button type="button" variant="outline" disabled={!!busy || form.security !== "starttls"}
-              onClick={() => { setPasswordAction("replace"); setError(""); setNotice("") }}>
+              onClick={() => { setPasswordAction("replace"); setPasswordTyped(false); setMoved(false); setError(""); setNotice("") }}>
               {saved.passwordPresent ? "Replace password" : "Set password"}
             </Button>
             {saved.passwordPresent && <Button variant="ghost" type="button" disabled={!!busy}
-              onClick={() => { setPasswordAction("remove"); setError(""); setNotice("") }}>Remove password</Button>}
+              onClick={() => { setPasswordAction("remove"); setMoved(false); setError(""); setNotice("") }}>Remove password</Button>}
           </> : <Button type="button" variant="outline" disabled={!!busy}
-            onClick={() => { setPasswordAction("keep"); setError("") }}>Cancel password change</Button>}
+            onClick={() => { setPasswordAction("keep"); setMoved(false); setError("") }}>Cancel password change</Button>}
         </div>
       </form>
     </div>
 
     <NotificationBranding value={brand} change={changeBrand} savedLogo={saved.brandLogo} logoPresent={saved.logoPresent}
-      busy={!!busy} preview={preview} converting={active => setBusy(active ? "logo" : null)} />
+      busy={!!busy} preview={preview} converting={() => { setBusy("logo"); return start() }} converted={release} />
     <div className={styles.row}>
-      <div role="status">{notice || (dirty ? "Unsaved changes" : "")}</div>
-      <Button type="submit" form="notification-server" disabled={!dirty || !!busy}>
+      <div role="status">{moved && passwordAction !== "keep" ? "Not saved. Check the notice about the mail server above."
+        : notice || (dirty ? "Unsaved changes" : "")}</div>
+      <Button type="submit" form="notification-server" disabled={!dirty || !!busy || (moved && passwordAction !== "keep")}>
         {busy === "save" ? "Saving settings…" : "Save settings"}
       </Button>
     </div>
@@ -345,5 +436,6 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
       </div>
       <p className="field-helper-text" id="test-hint">{testHint || "The test goes to all saved recipients, even when notifications are off."}</p>
     </section>
-  </>
+    <DiscardDialog ref={dialog} keep={keep} discard={discard} />
+  </div>
 }

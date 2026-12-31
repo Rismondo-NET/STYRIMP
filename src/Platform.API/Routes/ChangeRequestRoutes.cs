@@ -53,6 +53,7 @@ internal static class ChangeRequestRoutes
         });
         admin.MapGet("/change-requests", (Guid? customerId, HttpContext http, PlatformDbContext db) => Page(customerId, http, db));
         var request = admin.MapGroup("/customers/{customerId:guid}/change-requests/{id:guid}");
+        request.MapGet("/preview", Preview);
         request.MapPost("/decision", (Guid customerId, Guid id, Decision input, HttpContext http, PlatformDbContext db, IAuditService audit) =>
             input.Action is "approve" or "reject" && input.ExpectedStatus is "pending" or "approved"
                 ? Change(customerId, id, http, db, audit, input.Action, input.Reason, expectedStatus: input.ExpectedStatus)
@@ -64,6 +65,28 @@ internal static class ChangeRequestRoutes
 
         IResult Denied() => message(403, "You cannot access these requests. Contact your partner.");
         IResult Conflict() => message(409, "This request conflicts with an existing request. Refresh the list and check its status.");
+
+        async Task<IResult> Preview(Guid customerId, Guid id, HttpContext http, PlatformDbContext db)
+        {
+            var token = http.RequestAborted;
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(c => c.Id == customerId, token);
+            if (customer?.Status == "suspended")
+                return message(403, "This customer is suspended. Reactivate it before changing its requests.");
+            if (customer?.Status != "active") return Denied();
+            var row = await db.ChangeRequests.AsNoTracking().SingleOrDefaultAsync(r => r.CustomerId == customerId && r.Id == id, token);
+            if (row == null) return message(404, "Request not found. Refresh the list.");
+            if (row.Status is not ("pending" or "approved"))
+                return message(409, "This request is closed. Refresh the list.");
+            if (row.Kind is not ("assign_license" or "disable_user"))
+                return message(400, "There are no additional details for this kind of request.");
+
+            var preview = row.Kind == "assign_license"
+                ? Results.Ok(await ChangeRequestPreview.SeatsAsync(db, customer, row, token))
+                : Results.Ok(await ChangeRequestPreview.MatchesAsync(db, customer, row, token));
+            await tx.CommitAsync(token);
+            return preview;
+        }
 
         async Task<IResult> Page(Guid? customerId, HttpContext http, PlatformDbContext db)
         {
@@ -270,8 +293,7 @@ internal static class ChangeRequestRoutes
     }
 
     private static bool Name(string? value, bool required) => required
-        ? value?.Trim().Length is > 0 and <= 120 && !value.EnumerateRunes().Any(r =>
-            Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format) : value == null;
+        ? AccountRequestPolicy.ValidName(value) : value == null;
     private static bool Text(string? value) => value == null || value.Length <= 500 &&
         !value.Any(c => c is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069' or '\u200E' or '\u200F' or '\u061C' ||
             char.IsControl(c) && c is not ('\n' or '\r' or '\t'));

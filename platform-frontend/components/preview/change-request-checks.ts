@@ -10,7 +10,8 @@ export function checklistFor(kind: ChangeKind): ChangeCheck[] {
   }
   if (kind.includes("mailbox")) {
     list.push({ code: "blocked", label: "The shared mailbox has sign-in blocked. I checked the 50 GB limit (100 GB with Exchange Online Plan 2) and licensing for archive and hold." })
-    if (kind !== "create_shared_mailbox") list.push({ code: "delegate", label: "I verified the delegate and mailbox license. Only Full Access changed." })
+    if (kind !== "create_shared_mailbox") list.push({ code: "delegate", label: kind === "add_mailbox_member"
+      ? "I verified the delegate and mailbox license. Only Full Access changed." : "I verified the delegate. Only Full Access changed." })
   }
   if (kind.includes("group")) list.push({ code: "distribution", label: "I verified a static distribution group without security roles and an eligible recipient or owner." })
   if (kind === "create_user") list.push({ code: "handover", label: "I arranged separate initial password handover without assigning or buying a license." })

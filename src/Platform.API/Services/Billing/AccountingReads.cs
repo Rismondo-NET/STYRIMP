@@ -12,7 +12,8 @@ internal sealed class AccountingReads : IDisposable
     internal readonly SemaphoreSlim Dispatch = new(1, 1);
     private CancellationTokenSource generation = new();
     private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = 50000 });
-    private readonly Dictionary<string, DateTimeOffset> last = [];
+    // Kept across link changes. An entry counts only for the same customer, number and connection settings.
+    private readonly Dictionary<AccountingLink, (DateTimeOffset? Connection, DateTimeOffset At)> last = [];
     // Keep the gates across invalidations. A relink must not start a parallel read for the same customer.
     private readonly SemaphoreSlim[] gates = Enumerable.Range(0, 128).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private DateTimeOffset checkAfter, retryAfter;
@@ -59,14 +60,14 @@ internal sealed class AccountingReads : IDisposable
             generation = new();
             old.Cancel();
             old.Dispose();
-            last.Clear();
             cache.Clear();
         }
     }
 
-    internal DateTimeOffset? Last(string number, int current)
+    internal DateTimeOffset? Last(AccountingLink link, DateTimeOffset? connection, int current)
     {
-        lock (last) return current == revision && last.TryGetValue(number, out var time) ? time : null;
+        lock (last)
+            return current == revision && last.TryGetValue(link, out var read) && read.Connection == connection ? read.At : null;
     }
 
     internal void Reserve(bool check = false)
@@ -90,23 +91,22 @@ internal sealed class AccountingReads : IDisposable
         }
     }
 
-    internal async Task<AccountView> Read(HttpAccountingReader reader, AccountingLink link, int current, CancellationToken token,
-        Action<AccountingFailure> failed)
+    internal async Task<AccountView> Read(HttpAccountingReader reader, AccountingLink link, DateTimeOffset? connection,
+        int current, CancellationToken token, Action<AccountingFailure> failed)
     {
-        var number = link.CustomerNumber;
         var key = (current, link);
         if (cache.TryGetValue<AccountView>(key, out var hit) && hit != null) return hit;
         Reserve();
         // The database has a unique index on the exact number and a single column per customer.
         var view = await AccountingReader.ReadAsync(reader, link.CustomerId, [link], () => DateTimeOffset.UtcNow,
-            MaxAge, Last(number, current), token, failed);
+            MaxAge, Last(link, connection, current), token, failed);
         token.ThrowIfCancellationRequested();
         if (view.RetryAfter is { } delay) throw new TryLater(delay);
         lock (last)
         {
             if (current == revision)
             {
-                if (!view.Unknown && view.LastGoodRead is { } at) last[number] = at;
+                if (!view.Unknown && view.LastGoodRead is { } at) last[link] = (connection, at);
                 var expiry = DateTimeOffset.UtcNow.AddSeconds(view.Unknown ? 5 : 30);
                 if (!view.Unknown && view.LastGoodRead is { } time && time + MaxAge < expiry) expiry = time + MaxAge;
                 cache.Set(key, view, new MemoryCacheEntryOptions().SetAbsoluteExpiration(expiry)

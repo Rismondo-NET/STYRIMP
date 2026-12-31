@@ -3,6 +3,7 @@ import fs from "node:fs"
 import test from "node:test"
 import vm from "node:vm"
 import ts from "typescript"
+import * as datetime from "../lib/datetime.ts"
 
 const ids = page => Array.from(page.items, row => row.id)
 
@@ -143,7 +144,7 @@ test("the server's time comes with each answer, and the sender stays the same", 
   const react = { useState: () => [time, next => { time = next }],
     useCallback: (run, needs) => { if (!kept || kept.needs.some((need, i) => need !== needs[i])) kept = { run, needs }; return kept.run } }
   const exports = {}
-  vm.runInNewContext(outputText, { exports, require: () => react, Date })
+  vm.runInNewContext(outputText, { exports, require: name => name === "react" ? react : datetime, Date })
   const send = async date => ({ headers: new Headers(date ? { date } : {}) })
   const [, read] = exports.useAnswerTime(send)
   assert.equal(exports.useAnswerTime(send)[1], read, "a new render keeps the sender, or the list would load without end")

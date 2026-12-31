@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useBackdropDismiss } from "@/components/ui/useBackdropDismiss"
 import { Match } from "@/components/ui/search"
 import { Search, X } from "lucide-react"
+import { requestLeave } from "@/lib/leave"
 import { useAnyBusy } from "@/lib/busy"
 import { commandIcons } from "@/components/nav-icons"
 import { rememberOpener, returnFocus } from "@/lib/opener"
@@ -70,7 +71,7 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return
       event.preventDefault()
       // Another dialog can hold unsaved input. Native ones carry no aria-modal attribute.
-      if (busy || document.querySelector('dialog:modal, [aria-modal="true"]')) return
+      if (busy || document.querySelector('dialog:modal, [aria-modal="true"]:not(:has([data-allow-commands]))')) return
       open()
     }
     document.addEventListener("keydown", onKeyDown)
@@ -80,7 +81,7 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
   function run(command: Command) {
     if (busy) return
     dialogRef.current?.close()
-    router.push(command.href)
+    requestLeave(() => router.push(command.href))
   }
 
   function onInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
