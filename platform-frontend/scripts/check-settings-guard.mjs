@@ -79,7 +79,7 @@ function fakeConsole() {
 export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, scheme }) {
   await send("Page.enable")
   const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: "(" + fakeConsole + ")()" })
-  const secret = "synthetic-secret-7Qx"
+  const secret = "synthetic-password"
   const question = `document.querySelector('dialog[role="alertdialog"][open]')`
   const button = (name, root = "document") => `[...${root}.querySelectorAll("button")].find(b => b.textContent.trim() === ${JSON.stringify(name)})`
   const click = async (name, root) => {
