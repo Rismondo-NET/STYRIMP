@@ -105,6 +105,9 @@ take too long, the page says that the connection was too slow for this export
 (`download-too-slow`): check how fast this server downloads from Microsoft storage and whether a
 proxy or firewall slows HTTPS down, then choose **Sync now**. Microsoft invoices have the same limits.
 
+A run starts the second period only within its first two minutes. Otherwise that period follows at
+the next check, unless Microsoft asked to wait.
+
 **Timing information.** The API logs one timing summary per usage run. It gives elapsed
 milliseconds for requests, polling waits inside the worker, downloads, publication and
 the whole run, plus file counts and compressed bytes for completed downloads. Publication

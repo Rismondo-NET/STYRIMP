@@ -442,7 +442,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     private byte[] Usage() => Zip(Row(Guid.NewGuid().ToString(), 2, "1"));
 
     private async Task<(Exception? Error, int Files)> Fetch(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
-        ManualClock clock, CancellationToken token)
+        ManualClock clock, CancellationToken token, JsonElement? manifest = null, Func<Task>? check = null)
     {
         using var handler = new Transport(send);
         using var fake = new Fake(_ => throw new InvalidOperationException());
@@ -451,7 +451,9 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         var parts = new List<FileStream>();
         try
         {
-            var error = await Record.ExceptionAsync(() => Client(http, fake, cache, clock: clock).Download(Manifest(), parts, token));
+            var client = Client(http, fake, cache, clock: clock);
+            if (check != null) client.CheckEnabled = check;
+            var error = await Record.ExceptionAsync(() => client.Download(manifest ?? Manifest(), parts, token));
             return (error, parts.Count);
         }
         finally { foreach (var part in parts) await part.DisposeAsync(); }
@@ -476,6 +478,8 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         var (error, _) = await Fetch(async (_, token) =>
         {
             clock.Advance(TimeSpan.FromMinutes(3));
+            // Asked before waiting, because the 100 seconds of HttpClient would end the wait as well.
+            Assert.True(token.IsCancellationRequested);
             await Task.Delay(Timeout.Infinite, token);
             throw new InvalidOperationException();
         }, clock, Token);
@@ -497,25 +501,75 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Ends(error, "download-interrupted");
     }
 
+    private JsonElement Parts(int count) => JsonSerializer.SerializeToElement(new
+    {
+        dataFormat = "compressedJSON", partnerTenantId = partner, rootDirectory = "https://store.blob.core.windows.net/usage",
+        sasToken = "?sig=sas-marker", blobCount = count, blobs = Enumerable.Range(1, count).Select(i => new { name = $"{i}.gz" })
+    });
+
     [Fact]
-    public async Task The_shared_limit_passing_at_the_second_file_names_a_slow_connection()
+    public async Task The_shared_limit_counts_all_files_together()
     {
         var clock = new ManualClock();
         var body = Usage();
-        var requested = new List<string>();
-        var (error, files) = await Fetch((request, token) =>
+        var requested = 0;
+        // Each file stays within its own three minutes. Only together do they pass 15 minutes, at the sixth.
+        var (error, files) = await Fetch((_, _) =>
         {
-            requested.Add(request.RequestUri!.Segments.Last());
-            if (requested.Count == 2)
-            {
-                clock.Advance(TimeSpan.FromMinutes(15));
-                token.ThrowIfCancellationRequested();
-            }
+            requested++;
+            clock.Advance(TimeSpan.FromSeconds(155));
             return Task.FromResult(File(new MemoryStream(body)));
-        }, clock, Token);
+        }, clock, Token, Parts(6));
         Ends(error, "download-too-slow");
-        Assert.Equal(["a.gz", "b.gz"], requested);
-        Assert.Equal(1, files);
+        Assert.Equal(6, requested);
+        Assert.Equal(5, files);
+    }
+
+    [Fact]
+    public async Task A_limit_passing_before_a_request_sends_none()
+    {
+        var clock = new ManualClock();
+        var body = Usage();
+        var (requested, checks) = (0, 0);
+        var (error, _) = await Fetch((_, _) =>
+        {
+            requested++;
+            return Task.FromResult(File(new MemoryStream(body)));
+        }, clock, Token, check: () =>
+        {
+            if (++checks == 2) clock.Advance(TimeSpan.FromMinutes(15));
+            return Task.CompletedTask;
+        });
+        Ends(error, "download-too-slow");
+        Assert.Equal(1, requested);
+    }
+
+    [Theory]
+    [InlineData(403, "expired", "download-refused")]
+    [InlineData(410, "expired", "download-refused")]
+    [InlineData(429, "temporary", "download-interrupted")]
+    public async Task A_late_refusal_keeps_its_reason_and_waiting_time(int status, string code, string reason)
+    {
+        var clock = new ManualClock();
+        var (error, _) = await Fetch((_, _) =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(3));
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(8)) } });
+        }, clock, Token);
+        var problem = Assert.IsType<SyncProblem>(error);
+        Assert.Equal((code, reason, TimeSpan.FromMinutes(8)), (problem.Code, problem.Reason, problem.Retry!.Value));
+    }
+
+    [Fact]
+    public async Task A_caller_who_cancels_as_a_refusal_arrives_gets_a_cancellation()
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var (error, _) = await Fetch((_, _) =>
+        {
+            caller.Cancel();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        }, new ManualClock(), caller.Token);
+        Assert.IsAssignableFrom<OperationCanceledException>(error);
     }
 
     [Theory]
@@ -549,17 +603,79 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         await Run(fake);
         await Due();
         var before = await host.UseDatabaseAsync(db => db.AzureCostSnapshots.CountAsync());
+        // The first run stored both periods. Its downloads moved the old clock on.
+        clock = new ManualClock();
         await Run(fake, clock: clock);
-        var operations = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ToArrayAsync());
-        Assert.All(operations, op =>
-        {
-            Assert.Equal("test", op.OperationId);
-            Assert.NotNull(op.StartedAt);
-            Assert.StartsWith("temporary:download-too-slow@", op.Problem);
-            Assert.True(op.RetryAt > DateTimeOffset.UtcNow.AddMinutes(4));
-            Assert.False(op.Completed);
-        });
+        var operations = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().OrderBy(x => x.Period).ToArrayAsync());
+        var op = operations.Single(x => x.Period == "current");
+        Assert.Equal("test", op.OperationId);
+        Assert.NotNull(op.StartedAt);
+        Assert.StartsWith("temporary:download-too-slow@", op.Problem);
+        Assert.True(op.RetryAt > DateTimeOffset.UtcNow.AddMinutes(4));
+        Assert.False(op.Completed);
+        // The slow download used up the run, so the other period waits for the next check.
+        var other = operations.Single(x => x.Period == "last");
+        Assert.False(other.Completed);
+        Assert.Null(other.Problem);
         Assert.Equal(before, await host.UseDatabaseAsync(db => db.AzureCostSnapshots.CountAsync()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_second_period_starts_only_while_the_run_has_time(bool slow)
+    {
+        await Start();
+        var clock = new ManualClock();
+        var posts = new List<string>();
+        var downloads = new List<string>();
+        var tenant = Guid.NewGuid().ToString();
+        using var fake = new Fake(async request =>
+        {
+            var uri = request.RequestUri!;
+            if (request.Method == HttpMethod.Post)
+            {
+                var period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+                posts.Add(period);
+                return Accepted(period);
+            }
+            if (uri.Host == "graph.microsoft.com")
+                return Json(new { status = "succeeded", resourceLocation = new {
+                    dataFormat = "compressedJSON", partnerTenantId = partner, rootDirectory = "https://store.blob.core.windows.net/usage",
+                    sasToken = "?sig=sas-marker", blobCount = 1, blobs = new[] { new { name = uri.Segments.Last() + ".gz" } } } });
+            downloads.Add(uri.Segments.Last());
+            if (slow && uri.Segments.Last() == "current.gz") clock.Advance(TimeSpan.FromMinutes(2));
+            return File(new MemoryStream(Zip(Row(tenant, uri.Segments.Last() == "last.gz" ? 1 : 2, "1"))));
+        });
+        await Run(fake, clock: clock);
+        Task<AzureCostOperation[]> Operations() => host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().OrderBy(x => x.Period).ToArrayAsync());
+        if (slow)
+        {
+            Assert.Equal(["current"], posts);
+            var operations = await Operations();
+            Assert.True(operations.Single(x => x.Period == "current").Completed);
+            Assert.False(operations.Single(x => x.Period == "last").Completed);
+            // Due at the next check, without any help.
+            Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().AnyAsync(x => x.NextAttemptAt <= DateTimeOffset.UtcNow)));
+            await Run(fake);
+        }
+        Assert.Equal(["current", "last"], posts);
+        // Also after the second run the finished period was fetched once only.
+        Assert.Equal(["current.gz", "last.gz"], downloads);
+    }
+
+    [Fact]
+    public async Task Refused_local_access_is_a_storage_failure_without_a_path()
+    {
+        await Start();
+        using var fake = new Fake(_ => throw new UnauthorizedAccessException("Access to the path '/private-marker/part' is denied."));
+        await Run(fake);
+        var operations = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ToArrayAsync());
+        Assert.All(operations, op => Assert.StartsWith("storing:@", op.Problem));
+        var status = await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().SingleAsync());
+        Assert.Equal("storing", status.Problem);
+        Assert.DoesNotContain("private-marker", status.UserErrorReason);
+        Assert.DoesNotContain(host.Logs, x => x.ToString()!.Contains("private-marker"));
     }
 
     [Fact]

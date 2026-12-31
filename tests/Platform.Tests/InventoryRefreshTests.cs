@@ -215,6 +215,58 @@ public sealed class InventoryRefreshTests(DatabaseFactory host) : IClassFixture<
         Assert.Equal("synced", (await Refresh.RunAsync(id, devices, token: Token)).Outcome);
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    // The database never learns of this failure, so only the process remembers it.
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Times_ahead_of_the_clock_do_not_hide_a_new_failure(bool devices, bool stored)
+    {
+        var c = await host.AddCustomerAsync();
+        var id = c.Customer.Id;
+        var key = c.Customer.PartnerCenterId;
+        var future = DateTimeOffset.UtcNow.AddDays(2);
+        var prefix = devices ? "autopilot.partner_center_sync." : "licenses.sync.";
+        await host.UseDatabaseAsync(async db =>
+        {
+            foreach (var outcome in new[] { "completed", "failed" })
+                db.AuditEvents.Add(new AuditEvent { Id = Guid.NewGuid(), CustomerId = id, TargetType = "customer",
+                    CreatedAt = outcome == "failed" ? future : future.AddDays(-4), Action = prefix + outcome, Result = "success" });
+            await db.SaveChangesAsync(Token);
+            return await db.Customers.Where(x => x.Id == id).ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.LicensesLastSyncStatus, "failed")
+                .SetProperty(x => x.LicensesLastSyncAttemptAt, future)
+                .SetProperty(x => x.LicensesLastSyncSuccessAt, future), Token);
+        });
+        Exception Down() => stored ? new PartnerCenterApiException("test", null, System.Net.HttpStatusCode.BadGateway)
+            : new InvalidOperationException("test");
+        if (devices) host.PartnerCenter.OnDeviceBatches[key] = () => throw Down();
+        else host.PartnerCenter.OnSubscriptions[key] = () => throw Down();
+
+        Assert.Equal("failed", (await Refresh.RunAsync(id, devices, token: Token)).Outcome);
+        Assert.Equal("waiting", (await Refresh.RunAsync(id, devices, token: Token)).Outcome);
+
+        lock (host.PartnerCenter.Calls) Assert.Single(host.PartnerCenter.Calls, x => x.CustomerId == key);
+        // The new failure is recorded although an entry dated ahead says "failed" already.
+        if (stored) Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.CustomerId == id &&
+            e.Action == prefix + "failed" && e.CreatedAt <= DateTimeOffset.UtcNow, Token)));
+    }
+
+    [Fact]
+    public async Task A_device_row_dated_in_the_future_does_not_hide_a_current_one()
+    {
+        var c = await host.AddCustomerAsync();
+        var id = c.Customer.Id;
+        await host.UseDatabaseAsync(db =>
+        {
+            foreach (var at in new[] { DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(2) })
+                db.AutopilotPartnerCenterDevices.Add(new AutopilotPartnerCenterDevice { Id = Guid.NewGuid(), CustomerId = id,
+                    PartnerCenterDeviceId = Guid.NewGuid().ToString(), DeviceGroupId = "g", DeviceGroupName = "g", SyncedAt = at });
+            return db.SaveChangesAsync(Token);
+        });
+        Assert.Equal("current", (await Refresh.RunAsync(id, true, token: Token)).Outcome);
+    }
+
     [Fact]
     public async Task A_manual_sync_replaces_an_attempt_dated_in_the_future()
     {

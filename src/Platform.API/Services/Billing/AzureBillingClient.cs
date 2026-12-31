@@ -217,7 +217,11 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
                     throw new SyncProblem("temporary", reason: "download-interrupted");
                 }
             }
+            // Also covers a limit that passed during the check above: no request is sent then.
+            Within();
             using var response = await Transfer(() => http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token));
+            token.ThrowIfCancellationRequested();
+            // A refusal keeps its own reason and waiting time, also when it arrives after a limit.
             if (response.StatusCode != HttpStatusCode.OK)
                 throw (int)response.StatusCode is 403 or 410
                     ? new SyncProblem("expired", IntegrationGraphToken.Retry(response), reason: "download-refused")

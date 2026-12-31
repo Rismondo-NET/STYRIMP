@@ -6,6 +6,8 @@ internal sealed class ManualClock : TimeProvider
     private readonly List<Timer> timers = [];
     private TimeSpan elapsed;
 
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + elapsed;
+
     public void Advance(TimeSpan time)
     {
         elapsed += time;
