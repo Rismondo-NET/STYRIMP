@@ -1,5 +1,6 @@
-"""Path selection for pull requests and the reviewed frontend diagnostic limits."""
+"""Path selection for pull requests, the installer tests and the reviewed frontend diagnostic limits."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from fnmatch import fnmatchcase
 import json
 import os
@@ -15,7 +16,7 @@ BUILD = ("src/*", "global.json", "Platform.sln", "Directory.*", "*.props", "*.ta
          "NuGet.config", "nuget.config")
 PATHS = {
     "backend": (*BUILD, "tests/*", "platform-frontend/public/third-party-licenses.txt"),
-    "frontend": ("platform-frontend/*", "deploy/questions.py", "tools/console-reference.json", "VERSION", "README.md", "docs/DESIGN.md", "LICENSE", "THIRD-PARTY-NOTICES.md"),
+    "frontend": ("platform-frontend/*", "deploy/questions.py", "tools/console-reference.json", "VERSION", "LICENSE", "THIRD-PARTY-NOTICES.md"),
     "installer": ("deploy/*", "platform-frontend/lib/client-secrets/manifest-template.json", "VERSION"),
     # Both Docker build contexts, the bundle helper and imports, and smoke-test Compose mounts.
     "images": (*BUILD, "platform-frontend/*", "VERSION", ".dockerignore", "*.Dockerfile", "*.Dockerfile.dockerignore",
@@ -27,6 +28,8 @@ PATHS = {
 
 NO_BUILD = ("docs/*.md", "docs/images/*", ".github/ISSUE_TEMPLATE/*", ".github/pull_request_template.md",
             "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docker-compose.yml",
+            # The repository job runs the only tests that read it and docs/DESIGN.md.
+            "README.md",
             # The repository job tests them, and only a release uses them.
             "tools/image_sources.py", "tools/image-sources.lock")
 
@@ -73,6 +76,26 @@ def select():
         jobs = selected(changed.decode().split("\0")[:-1])
     for job in PATHS:
         print(f"{job}={str(job in jobs).lower()}")
+
+
+def deploy_tests(folder=ROOT / "deploy/tests"):
+    """Run every installer test file in its own process, at the same time. Each uses its own temporary folders."""
+    scripts = sorted(folder.glob("*_test.py"))
+    if not scripts:
+        raise SystemExit("No installer tests found")
+    failed = []
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        running = {pool.submit(subprocess.run, [sys.executable, script], cwd=ROOT, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT): script.name for script in scripts}
+        for done in as_completed(running):
+            result = done.result()
+            print(f"== {running[done]} (exit {result.returncode})", flush=True)
+            sys.stdout.buffer.write(result.stdout)
+            sys.stdout.flush()
+            if result.returncode:
+                failed.append(running[done])
+    if failed:
+        raise SystemExit("Installer tests failed: " + ", ".join(sorted(failed)))
 
 
 def diagnostic_text(message):
@@ -128,4 +151,4 @@ def frontend():
 
 
 if __name__ == "__main__":
-    {"paths": select, "frontend": frontend, "summary": lambda: summary(json.loads(os.environ["RESULTS"]))}[sys.argv[1]]()
+    {"paths": select, "frontend": frontend, "deploy": deploy_tests, "summary": lambda: summary(json.loads(os.environ["RESULTS"]))}[sys.argv[1]]()

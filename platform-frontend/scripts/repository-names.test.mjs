@@ -36,6 +36,13 @@ test("legacy identifiers stay within their compatibility boundaries", () => {
   assert.deepEqual(paths.filter(file => !legacyFiles.has(file)), [])
 })
 
+test("sign-in, page description and README carry the current tagline", () => {
+  const tagline = "Your inbox isn't a service portal."
+  for (const file of ["components/LoginView.tsx", "app/layout.tsx", "../README.md"]) {
+    assert.ok(fs.readFileSync(`${root}/${file}`, "utf8").includes(tagline), file)
+  }
+})
+
 test("no file carries an earlier tagline", () => {
   const stale = spawnSync("git", ["grep", "--no-index", "--exclude-standard", "-Ili", "-e", "requests in\\.", "-e", "services out", "--", ".", ":(exclude)platform-frontend/scripts/repository-names.test.mjs"], {
     cwd: root + "/..", encoding: "utf8",

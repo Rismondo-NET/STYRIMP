@@ -32,8 +32,8 @@ jobs:
       - id: paths
         run: python3 tools/ci.py paths >> "$GITHUB_OUTPUT"
       - run: python3 tools/release_check_test.py
-      # Reads every folder, so it runs for each change. Uses only what Node brings.
-      - run: node --test platform-frontend/scripts/repository-names.test.mjs
+      # Read every folder, the README or the design guide, so they run for each change. Use only what Node brings.
+      - run: node --test platform-frontend/scripts/repository-names.test.mjs platform-frontend/scripts/design-tokens.test.mjs
       - run: python3 tools/release_check.py --package "$RUNNER_TEMP/release"
 
   backend:

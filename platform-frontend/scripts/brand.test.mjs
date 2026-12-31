@@ -13,13 +13,6 @@ test("screens show the STYRIMP name and never the earlier one", () => {
   assert.match(fs.readFileSync(`${root}/app/layout.tsx`, "utf8"), /default: "STYRIMP"/)
 })
 
-test("sign-in, page description and README carry the current tagline", () => {
-  const tagline = "Your inbox isn't a service portal."
-  for (const file of ["components/LoginView.tsx", "app/layout.tsx", "../README.md"]) {
-    assert.ok(fs.readFileSync(`${root}/${file}`, "utf8").includes(tagline), file)
-  }
-})
-
 test("the pre-paint script migrates the saved theme once and respects later choices", () => {
   const toggle = fs.readFileSync(`${root}/components/ThemeToggle.tsx`, "utf8")
   const layout = fs.readFileSync(`${root}/app/layout.tsx`, "utf8")
