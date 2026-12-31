@@ -1,4 +1,4 @@
-import { formatDate, viennaDayNumber } from "./datetime.ts"
+import { formatDate, formatDateTime, viennaDayNumber } from "./datetime.ts"
 import { headerTime } from "./server-clock.ts"
 import { renewalDay } from "./renewal-requests.ts"
 
@@ -25,6 +25,34 @@ export function endOfTermLabel(term?: SeatReport["endOfTerm"]) {
         return `Renews with changes (${term.quantity} ${term.quantity === 1 ? "seat" : "seats"})`
   }
   return "Unknown"
+}
+
+export type StoredTerm = { state: string; quantity?: number | null; readAt?: string; failedAt?: string }
+
+const storedTermAge = 48 * 3_600_000
+
+/**
+ * What a stored read says. The server reports an old, obsolete or failed read as unknown. A page that stays open ages the
+ * value here.
+ */
+export function storedTerm(stored: StoredTerm | null | undefined, now: number) {
+  if (!stored) return null
+  const fresh = now - Date.parse(stored.readAt ?? "") <= storedTermAge
+  const state = fresh && !stored.failedAt ? stored.state : "unknown"
+  return {
+    state,
+    label: endOfTermLabel({ state, quantity: stored.quantity }),
+    note: stored.failedAt ? `Could not be read ${formatDateTime(stored.failedAt)}` : stored.readAt ? `Checked ${formatDateTime(stored.readAt)}` : "",
+  }
+}
+
+/**
+ * The stored read to show while there is no live reading. An expired live reading of this page replaces an older stored one.
+ */
+export function standInTerm(report: SeatReport | null | undefined, stored: StoredTerm | null | undefined, now: number) {
+  const seen = report?.readAt && report.endOfTerm && !report.renewalInProgress ? { ...report.endOfTerm, readAt: report.readAt } : null
+  const newer = seen && !(Date.parse(stored?.failedAt ?? stored?.readAt ?? "") >= Date.parse(seen.readAt))
+  return storedTerm(newer ? seen : stored, now)
 }
 
 type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }

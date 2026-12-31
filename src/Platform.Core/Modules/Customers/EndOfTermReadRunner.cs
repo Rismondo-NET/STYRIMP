@@ -23,14 +23,15 @@ public sealed record EndOfTermOutcome(EndOfTermRead Read, EndOfTermResult Result
 /// <param name="RetryAt">Set when Partner Center asked to wait. No further read may start before this time.</param>
 public sealed record EndOfTermRun(IReadOnlyList<EndOfTermOutcome> Results, DateTimeOffset? RetryAt = null, bool Cancelled = false);
 
-/// <summary>Makes the reads of one plan, one at a time. It stores nothing, and nothing calls it yet.</summary>
+/// <summary>Makes the reads of one plan, one at a time. It stores nothing itself.</summary>
 public static class EndOfTermReadRunner
 {
     /// <summary>At most 240 reads a minute, below Partner Center's 500 per tenant.</summary>
     public static readonly TimeSpan Spacing = TimeSpan.FromMilliseconds(250);
 
+    /// <param name="finished">Called after each result, so the caller can keep it even if the run ends early.</param>
     public static async Task<EndOfTermRun> RunAsync(IReadOnlyList<EndOfTermRead> plan, EndOfTermReader reader,
-        TimeProvider clock, CancellationToken token)
+        TimeProvider clock, CancellationToken token, Func<EndOfTermOutcome, Task>? finished = null)
     {
         var results = new List<EndOfTermOutcome>();
         try
@@ -41,12 +42,13 @@ public static class EndOfTermReadRunner
                 if (i > 0) await Task.Delay(Spacing, clock, token);
                 var read = plan[i];
                 var at = clock.GetUtcNow();
+                EndOfTermOutcome outcome;
                 try
                 {
                     if (await reader(read, token) is not { } details) continue;
-                    results.Add(EndOfTermReading.From(details, read.LastDay, at) is { } value
+                    outcome = EndOfTermReading.From(details, read.LastDay, at) is { } value
                         ? new(read, EndOfTermResult.Read, at, value)
-                        : new(read, EndOfTermResult.Unknown, at));
+                        : new(read, EndOfTermResult.Unknown, at);
                 }
                 // The throttled read is not an attempt, so it keeps its place in the next run.
                 catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
@@ -60,12 +62,14 @@ public static class EndOfTermReadRunner
                 }
                 catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
                 {
-                    results.Add(new(read, EndOfTermResult.RenewalInProgress, at));
+                    outcome = new(read, EndOfTermResult.RenewalInProgress, at);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException || PartnerCenterFailure.Is(ex, token))
                 {
-                    results.Add(new(read, EndOfTermResult.Unknown, at));
+                    outcome = new(read, EndOfTermResult.Unknown, at);
                 }
+                results.Add(outcome);
+                if (finished != null) await finished(outcome);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

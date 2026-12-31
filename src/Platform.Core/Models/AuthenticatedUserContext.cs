@@ -125,6 +125,9 @@ public class LicenseSubscriptionSummaryItem
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public RenewalPlan? RenewalPlan { get; init; }
+    /// <summary>The stored read of what happens at the end of the term. Partner administrators only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Platform.Core.Modules.Customers.EndOfTermView? EndOfTerm { get; init; }
     public RenewalOption RenewalRequest { get; init; } = new(false, null, "Sync licenses to check the renewal date.");
     public DateTimeOffset? TermEnd { get; init; }
     public bool NoEndDate { get; init; }

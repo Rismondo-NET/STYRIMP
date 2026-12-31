@@ -1,5 +1,6 @@
 import { formatDateTime } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
+import { endOfTermLabel } from "./reducible-seats.ts"
 
 type InventoryState = "current" | "stale" | "failed" | "unchecked"
 export type LicenseSync = { inventoryState?: InventoryState; licensesSyncEnabled: boolean; licensesLastSyncSuccessAt?: string | null; licensesLastSyncStatus?: string | null
@@ -68,6 +69,8 @@ type Facts = {
     /** Subscription ID and end day, so a silenced alert returns for the next term. */
     endingKeys?: string[]
     renewingKeys?: string[]
+    /** Stored reads for the keys above. A key without an entry is unknown. Only partner administrators receive it. */
+    termEnds?: { key: string; state: string; quantity?: number | null; readAt: string }[] | null
     /** Only partner administrators receive it. */
     returnWindows?: ReturnWindows | null
   } & RequestFacts) | null
@@ -77,6 +80,18 @@ type Facts = {
 
 export type AttentionLicenses = NonNullable<Facts["licenses"]>
 export const overviewDate = formatDateTime
+
+/** What was read for a group of due subscriptions, with the oldest of the read times. */
+function termEndText(keys: string[], termEnds: NonNullable<AttentionLicenses["termEnds"]>) {
+  const read = termEnds.filter(term => keys.includes(term.key))
+  const counts = new Map<string, number>()
+  for (const term of read) counts.set(endOfTermLabel(term), (counts.get(endOfTermLabel(term)) ?? 0) + 1)
+  const unknown = keys.length - read.length
+  if (unknown) counts.set("Unknown", (counts.get("Unknown") ?? 0) + unknown)
+  const summary = [...counts].map(([label, count]) => keys.length === 1 ? label : `${label} (${count})`).join(", ")
+  const oldest = read.map(term => term.readAt).sort((left, right) => Date.parse(left) - Date.parse(right))[0]
+  return `End of term: ${summary}.${oldest ? ` ${read.length > 1 ? "Oldest check" : "Checked"} ${when(oldest)}.` : ""}`
+}
 
 const windowCount = (n: number) => `${n} return ${n === 1 ? "window" : "windows"}`
 const when = (until: string) => `${overviewDate(until)} Vienna time`
@@ -283,8 +298,11 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     for (const [filter, keys] of [["ending", licenses.endingKeys], ["renewing", licenses.renewingKeys]] as const) {
       if (inactive || !keys?.length) continue
       const subject = keys.length === 1 ? "1 subscription is" : `${keys.length} subscriptions are`
-      const setting = filter === "ending" ? "off. Check what happens at term end" : "on"
-      items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: `${subject} due within 30 days with auto-renew ${setting}.`,
+      const termEnds = licenses.termEnds
+      const answered = termEnds && keys.every(key => termEnds.some(term => term.key === key && endOfTermLabel(term) !== "Unknown"))
+      const setting = filter === "renewing" ? "on" : answered ? "off" : "off. Check what happens at term end"
+      items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`,
+        text: `${subject} due within 30 days with auto-renew ${setting}.${termEnds ? ` ${termEndText(keys, termEnds)}` : ""}`,
         href: `${links.subscriptions}&renewal=${filter}`, action: "Review subscriptions", state: "attention",
         due: keys.map(key => key.slice(-10)).sort()[0] })
     }

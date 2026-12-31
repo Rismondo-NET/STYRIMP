@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Platform.Core.Entities;
 
 namespace Platform.Core.Modules.Customers;
@@ -8,7 +10,6 @@ namespace Platform.Core.Modules.Customers;
 /// What may be kept of one end-of-term answer: the action, the day it takes effect, the scheduled seats and when it was
 /// read. Never the answer itself. <see cref="EffectiveDate"/> is the last day of the term the answer belongs to
 /// (Microsoft's inclusive UTC day), so an answer for another term is recognised without keeping anything else.
-/// Nothing stores or schedules this yet.
 /// </summary>
 public sealed record EndOfTermReading(string Action, DateOnly EffectiveDate, int? Quantity, DateTimeOffset ReadAt)
 {
@@ -92,9 +93,74 @@ public sealed record EndOfTermReading(string Action, DateOnly EffectiveDate, int
     };
 }
 
-/// <summary>What is kept per subscription: the last good value and the last read that gave none.</summary>
+/// <summary>
+/// What staff see of a stored read. <see cref="State"/> is "unknown" when the value is old, belongs to another term or a later
+/// read failed. <see cref="FailedAt"/> is set only when the last attempt failed.
+/// </summary>
+public sealed record EndOfTermView(string State,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Quantity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ReadAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? FailedAt);
+
+/// <summary>
+/// What is kept per subscription: the last good value and the last read that gave none. The value and the failure time are
+/// in <c>end_of_term</c>, the read time of the value in <c>end_of_term_read_at</c>.
+/// </summary>
 public sealed record EndOfTermStored(EndOfTermReading? Reading = null, DateTimeOffset? FailedAt = null)
 {
+    /// <summary>An older value is no longer shown, like an inventory that was not synced for as long.</summary>
+    public static readonly TimeSpan MaxAge = TimeSpan.FromHours(48);
+    private const string FailedName = "failedAt";
+
+    public static EndOfTermStored Read(LicenseSubscription item) => Parse(item.EndOfTerm, item.EndOfTermReadAt);
+
+    public static EndOfTermStored Parse(string? json, DateTimeOffset? readAt)
+    {
+        DateTimeOffset? failed = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                using var document = JsonDocument.Parse(json);
+                if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                    document.RootElement.TryGetProperty(FailedName, out var field) &&
+                    field.ValueKind == JsonValueKind.String && field.TryGetDateTimeOffset(out var at))
+                    failed = at.ToUniversalTime();
+            }
+        }
+        catch (JsonException) { }
+        return new(EndOfTermReading.Parse(json, readAt), failed);
+    }
+
+    /// <summary>The value of <c>end_of_term</c>, or null when there is nothing to keep.</summary>
+    public string? ToJson()
+    {
+        if (Reading == null && FailedAt == null) return null;
+        var json = Reading == null ? new JsonObject() : JsonNode.Parse(Reading.ToJson())!.AsObject();
+        if (FailedAt is { } at) json[FailedName] = at.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        return json.ToJsonString();
+    }
+
+    /// <summary>The last attempt gave no value.</summary>
+    public bool Failed => FailedAt != null && !(Reading?.ReadAt >= FailedAt);
+
+    /// <summary>The value that may be used now, or null when it has to be treated as unknown.</summary>
+    public EndOfTermReading? Usable(LicenseSubscription item, DateTimeOffset now) =>
+        Reading is { } value && value.IsCurrent(item, now) && value.ReadAt >= now - MaxAge &&
+        !(Failed && FailedAt <= now + EndOfTermReading.ClockDrift) ? value : null;
+
+    /// <summary>For staff pages. Null when there is no active license term or nothing was ever tried.</summary>
+    public EndOfTermView? View(LicenseSubscription item, DateTimeOffset now)
+    {
+        if ((Reading == null && FailedAt == null) || !EndOfTermReading.IsActive(item) ||
+            LicenseRequestPolicy.IsUsageBased(item) || EndOfTermReading.Term(item) == null) return null;
+        var limit = now + EndOfTermReading.ClockDrift;
+        var usable = Usable(item, now);
+        return new(usable?.Action ?? "unknown", usable?.Quantity,
+            Reading?.ReadAt <= limit ? Reading.ReadAt : null,
+            Failed && FailedAt <= limit ? FailedAt : null);
+    }
+
     /// <summary>
     /// Takes over the result of one read. A failed read never removes or replaces a value. A value replaces only an
     /// older one, so a late result cannot undo a newer one.

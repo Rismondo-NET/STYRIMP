@@ -122,7 +122,7 @@ public static class AttentionRoutes
                             .Select(s => new
                             {
                                 Id = s.PartnerCenterSubscriptionId, Suspended = s.Status!.Trim().ToLower() == "suspended",
-                                s.AutoRenewEnabled, s.TermDuration, s.CommitmentEndAt,
+                                s.AutoRenewEnabled, s.TermDuration, s.CommitmentEndAt, s.EndOfTerm, s.EndOfTermReadAt,
                                 RawPayload = s.Status!.Trim().ToLower() == "suspended" ? null : s.RawPayload
                             }).ToList(),
                         NewestWaitingAt = requests.Where(a => a.CustomerId == c.Id && waiting.Contains(a.Status)).Max(a => (DateTimeOffset?)a.CreatedAt),
@@ -162,9 +162,9 @@ public static class AttentionRoutes
                 var suspendedIds = licenses?.Subscriptions.Where(s => s.Suspended).Select(s => s.Id).ToArray();
                 // The end day is part of the key, so an alert silenced this year returns for the next term.
                 var due = licenses?.Subscriptions.Where(s => !s.Suspended)
-                    .Select(s => (s.Id, AutoRenew: s.AutoRenewEnabled == true, s.TermDuration, Dates: SubscriptionDates.Read(s.RawPayload, s.CommitmentEndAt)))
-                    .Where(s => s.Dates.Matches(s.AutoRenew ? "renewing" : "ending", s.AutoRenew, s.TermDuration, today))
-                    .Select(s => (s.AutoRenew, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
+                    .Select(s => (Row: s, AutoRenew: s.AutoRenewEnabled == true, Dates: SubscriptionDates.Read(s.RawPayload, s.CommitmentEndAt)))
+                    .Where(s => s.Dates.Matches(s.AutoRenew ? "renewing" : "ending", s.AutoRenew, s.Row.TermDuration, today))
+                    .Select(s => (s.Row, s.AutoRenew, Key: $"{s.Row.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
                 return new
                 {
                     row.Id, row.Name, row.Status, row.SignInUnavailable, formerGuestsOnly = dependent.Contains(row.Id), row.OldestPendingAt, row.AzureRequests, row.Devices,
@@ -184,6 +184,14 @@ public static class AttentionRoutes
                             NewestAt = renewals[row.Id].Max(r => (DateTimeOffset?)r.UpdatedAt),
                             NextDate = renewals[row.Id].Where(r => !r.Review && r.Date > today).Min(r => (DateOnly?)r.Date)
                         },
+                        // What was read for the due subscriptions. A key without an entry is unknown. Partner administrators only.
+                        TermEnds = !admin || !partner ? null : due!.Select(s => (s.Key, Read: EndOfTermStored.Parse(s.Row.EndOfTerm, s.Row.EndOfTermReadAt)
+                                .Usable(new()
+                                {
+                                    Status = "active", RawPayload = s.Row.RawPayload, CommitmentEndAt = s.Row.CommitmentEndAt
+                                }, readAt)))
+                            .Where(s => s.Read != null && s.Read.Action != "unknown")
+                            .Select(s => new { s.Key, State = s.Read!.Action, s.Read.Quantity, s.Read.ReadAt }),
                         ReturnWindows = windows == null ? null : ReturnWindows.Summarize(row.Status == "active",
                             windows.GetValueOrDefault(row.Id), readAt),
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,

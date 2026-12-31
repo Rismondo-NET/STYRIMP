@@ -299,6 +299,76 @@ public sealed class EndOfTermReadTests
     }
 
     [Fact]
+    public void A_read_just_before_midnight_is_not_repeated_just_after_it()
+    {
+        var customer = Customer();
+        // 00:15 in Vienna on 16.01.
+        var night = new DateTimeOffset(2027, 1, 15, 23, 15, 0, TimeSpan.Zero);
+        var recent = Read(Candidate(customer), night.AddMinutes(-30));
+        var failed = Candidate(customer) with { Stored = new(FailedAt: night.AddMinutes(-90)) };
+        var older = Read(Candidate(customer), night.AddHours(-3));
+
+        Assert.Equal(older.Subscription.Id, Assert.Single(EndOfTermReadPlan.Choose([recent, failed, older], night)).SubscriptionId);
+    }
+
+    [Fact]
+    public void The_stored_form_keeps_the_value_and_the_last_failure()
+    {
+        var reading = new EndOfTermReading("change", Today.AddDays(5), 4, Now.AddDays(-1));
+        var failedAt = Now.AddHours(-1);
+
+        foreach (var stored in new[] { new EndOfTermStored(reading), new(reading, failedAt), new(FailedAt: failedAt) })
+            Assert.Equal(stored, EndOfTermStored.Parse(stored.ToJson(), stored.Reading?.ReadAt));
+        Assert.Null(new EndOfTermStored().ToJson());
+        // The reading is read by the same parser, with or without a failure beside it.
+        Assert.Equal(reading, EndOfTermReading.Parse(new EndOfTermStored(reading, failedAt).ToJson(), reading.ReadAt));
+        Assert.Equal(new(), EndOfTermStored.Parse("{", Now));
+        Assert.Equal(new(), EndOfTermStored.Parse("""{"failedAt":7}""", null));
+    }
+
+    [Fact]
+    public void An_old_obsolete_or_failed_value_is_unknown_with_its_times()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var reading = new EndOfTermReading("cancel", Today.AddDays(20), null, Now.AddHours(-47));
+
+        Assert.Equal(new("cancel", null, reading.ReadAt, null), new EndOfTermStored(reading).View(item, Now));
+        // A failure before the value says nothing about it.
+        Assert.Equal("cancel", new EndOfTermStored(reading, Now.AddHours(-48)).View(item, Now)!.State);
+        Assert.Equal(new("unknown", null, reading.ReadAt, Now.AddHours(-1)), new EndOfTermStored(reading, Now.AddHours(-1)).View(item, Now));
+        Assert.Equal("unknown", new EndOfTermStored(reading).View(item, Now.AddHours(2))!.State);
+        Assert.Equal(new("unknown", null, null, Now), new EndOfTermStored(FailedAt: Now).View(item, Now));
+        Assert.Null(new EndOfTermStored().View(item, Now));
+
+        item.CommitmentEndAt = End(21);
+        Assert.Equal(new("unknown", null, reading.ReadAt, null), new EndOfTermStored(reading).View(item, Now));
+        item.Status = "deleted";
+        Assert.Null(new EndOfTermStored(reading).View(item, Now));
+    }
+
+    [Fact]
+    public async Task Each_result_is_handed_over_before_the_next_read()
+    {
+        var clock = new ManualClock();
+        using var stop = new CancellationTokenSource();
+        var steps = new List<string>();
+        var run = await Finish(EndOfTermReadRunner.RunAsync(Plan(clock, 3), (read, token) =>
+        {
+            steps.Add("read");
+            if (steps.Count == 5) stop.Cancel();
+            token.ThrowIfCancellationRequested();
+            return Answer(read);
+        }, clock, stop.Token, _ =>
+        {
+            steps.Add("keep");
+            return Task.CompletedTask;
+        }), clock);
+
+        Assert.True(run.Cancelled);
+        Assert.Equal(["read", "keep", "read", "keep", "read"], steps);
+    }
+
+    [Fact]
     public async Task Reads_are_spaced()
     {
         var clock = new ManualClock();

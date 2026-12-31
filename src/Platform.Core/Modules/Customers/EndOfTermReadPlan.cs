@@ -8,17 +8,22 @@ public sealed record EndOfTermCandidate(Customer Customer, LicenseSubscription S
 public sealed record EndOfTermRead(Guid CustomerId, string PartnerCenterId, Guid SubscriptionId, Guid ProviderSubscriptionId,
     DateOnly LastDay);
 
-/// <summary>Chooses which end of term to read next. It reads and writes nothing, and nothing calls it yet.</summary>
+/// <summary>Chooses which end of term to read next. It reads and writes nothing.</summary>
 public static class EndOfTermReadPlan
 {
     public const int Limit = 50;
     /// <summary>One customer's part of a run while others are waiting.</summary>
     public const int PerCustomer = 10;
     public const int WindowDays = 60;
+    /// <summary>
+    /// A subscription read this recently is left alone, also across midnight. The hourly check of completed requests reads
+    /// some subscriptions too and stores what it read.
+    /// </summary>
+    public static readonly TimeSpan Recent = TimeSpan.FromHours(2);
 
     /// <summary>
     /// At most <see cref="Limit"/> active license subscriptions whose term ends within <see cref="WindowDays"/> days,
-    /// each at most once per Vienna day. Never read comes first, then the longest without a read, then the sooner end.
+    /// each at most once per Vienna day and not within <see cref="Recent"/> of the last attempt. Never read comes first, then the longest without a read, then the sooner end.
     /// No customer takes more than <see cref="PerCustomer"/> places while another one has a subscription waiting.
     /// </summary>
     public static IReadOnlyList<EndOfTermRead> Choose(IEnumerable<EndOfTermCandidate> candidates, DateTimeOffset now)
@@ -48,7 +53,7 @@ public static class EndOfTermReadPlan
             var failed = candidate.Stored?.FailedAt is { } at && at <= limit ? at : (DateTimeOffset?)null;
             // A failed read takes a turn too, so subscriptions that never answer cannot hold every place.
             var turn = failed == null || read > failed ? read : failed;
-            if (turn is { } last && SubscriptionDates.LocalDate(last) >= today) continue;
+            if (turn is { } last && (SubscriptionDates.LocalDate(last) >= today || last > now - Recent)) continue;
 
             due.Add((new(candidate.Customer.Id, candidate.Customer.PartnerCenterId, item.Id, providerId, term.LastDay), turn));
         }

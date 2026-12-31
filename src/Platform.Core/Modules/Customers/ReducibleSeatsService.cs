@@ -2,7 +2,9 @@ using System.Net;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Platform.Core.Infrastructure;
+using Platform.Core.Services;
 
 namespace Platform.Core.Modules.Customers;
 
@@ -15,7 +17,8 @@ public sealed class ReducibleSeatsException(int statusCode, string message, stri
     public string? RetryAfter { get; } = retryAfter;
 }
 
-public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cache, Lazy<IPartnerCenterAdapter> partnerCenter)
+public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cache, Lazy<IPartnerCenterAdapter> partnerCenter,
+    IAuditService audit, ILogger<ReducibleSeatsService> logger)
 {
     private sealed record Snapshot(DateTimeOffset ReadAt, SubscriptionDetails Details);
 
@@ -43,6 +46,7 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
             {
                 var details = await partnerCenter.Value.GetSubscriptionDetailsAsync(row.PartnerCenterId, providerId, token);
                 read = cache.Set(key, new Snapshot(DateTimeOffset.UtcNow, details), TimeSpan.FromMinutes(2));
+                await KeepEndOfTermAsync(customerId, subscriptionId, details, read.ReadAt, token);
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
             {
@@ -50,14 +54,20 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {
+                await KeepEndOfTermAsync(customerId, subscriptionId, null, DateTimeOffset.UtcNow, token);
                 throw new ReducibleSeatsException(404, "Partner Center could not find this subscription. Ask your partner to sync the license inventory.");
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
             {
+                await KeepEndOfTermAsync(customerId, subscriptionId, null, DateTimeOffset.UtcNow, token);
                 throw new ReducibleSeatsException(409, "Renewal is in progress. Check again tomorrow.", ex.RetryAfter);
             }
             catch (Exception ex) when (ex is InvalidOperationException || PartnerCenterFailure.Is(ex, token))
             {
+                // A throttled sign-in is not an attempt to read this subscription.
+                if (ex is not (PartnerCenterAuthorizationException { StatusCode: HttpStatusCode.TooManyRequests } or
+                    PartnerCenterAuthorizationException { RetryAfter: not null }))
+                    await KeepEndOfTermAsync(customerId, subscriptionId, null, DateTimeOffset.UtcNow, token);
                 throw new ReducibleSeatsException(502, "Seat availability could not be read from Partner Center. Try again in a few minutes.");
             }
         }
@@ -68,5 +78,22 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
         var windows = data?.Windows.Where(w => w.Until > now).OrderBy(w => w.Until).ToArray() ?? [];
         var total = data?.Windows.Count > 0 ? windows.Sum(w => w.Quantity) : data?.Total;
         return new(subscriptionId, read.ReadAt, data != null, total, windows, staff ? read.Details.EndOfTerm : null);
+    }
+
+    // Customer reads keep the stored value fresh too. Customers never see it.
+    private async Task KeepEndOfTermAsync(Guid customerId, Guid subscriptionId, SubscriptionDetails? details,
+        DateTimeOffset readAt, CancellationToken token)
+    {
+        try
+        {
+            await EndOfTermStore.SaveAsync(db, audit, customerId, subscriptionId,
+                last => details == null ? null : EndOfTermReading.From(details, last, readAt), readAt, DateTimeOffset.UtcNow, token);
+        }
+        // The answer to the person does not depend on the stored copy.
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            db.ChangeTracker.Clear();
+            logger.LogWarning("An end of term could not be stored ({Type}).", ex.GetType().Name);
+        }
     }
 }

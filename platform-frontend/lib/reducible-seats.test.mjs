@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { endOfTermLabel, notChecked, SeatReader, reductionSize, retryAfterMs, seatNotice } from "./reducible-seats.ts"
+import { endOfTermLabel, notChecked, SeatReader, reductionSize, retryAfterMs, seatNotice, standInTerm, storedTerm } from "./reducible-seats.ts"
 
 const now = Date.parse("2027-01-01T10:00:00Z")
 const renewal = "2027-03-14"
@@ -214,4 +214,24 @@ test("a hidden drawer expires without reading and respects the pause when visibl
   assert.equal(calls, 2)
   assert.equal(last.total, 2)
   reader.close()
+})
+
+test("a stored read is shown with its time and is unknown when old or failed", () => {
+  const at = Date.parse("2027-01-10T12:00:00Z")
+  const readAt = "2027-01-10T08:00:00Z"
+  assert.deepEqual(storedTerm({ state: "cancel", readAt }, at), { state: "cancel", label: "Cancels at term end", note: "Checked 10.01.2027, 09:00" })
+  assert.equal(storedTerm({ state: "cancel", readAt }, at + 49 * 3_600_000).label, "Unknown")
+  assert.deepEqual(storedTerm({ state: "unknown", readAt, failedAt: "2027-01-10T10:00:00Z" }, at),
+    { state: "unknown", label: "Unknown", note: "Could not be read 10.01.2027, 11:00" })
+  assert.equal(storedTerm({ state: "unknown" }, at).note, "")
+  assert.equal(storedTerm(undefined, at), null)
+})
+
+test("an expired live reading replaces only an older stored read", () => {
+  const at = Date.parse("2027-01-10T12:00:00Z")
+  const live = { readAt: "2027-01-10T11:00:00Z", endOfTerm: { state: "renew" }, reported: false, total: null, windows: [] }
+  assert.equal(standInTerm(live, { state: "cancel", readAt: "2027-01-10T08:00:00Z" }, at).label, "Renews")
+  assert.equal(standInTerm(live, { state: "cancel", readAt: "2027-01-10T11:30:00Z" }, at).label, "Cancels at term end")
+  assert.equal(standInTerm(live, { state: "unknown", failedAt: "2027-01-10T11:30:00Z" }, at).label, "Unknown")
+  assert.equal(standInTerm(notChecked, undefined, at), null)
 })

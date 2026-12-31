@@ -88,6 +88,7 @@ public static class ActivityActions
         ["licenses.commerce_action.deleted"] = new("licenses", ActivityAudience.Customer, "Deleted a request.", "orders"),
         ["licenses.favourite.added"] = new("licenses", ActivityAudience.Administrator, "Added a license to personal favourites."),
         ["licenses.favourite.removed"] = new("licenses", ActivityAudience.Administrator, "Removed a license from personal favourites."),
+        ["licenses.end_of_term.checked"] = new("licenses", ActivityAudience.Administrator, "Checked what happens at the end of a subscription term.", "subscriptions"),
         ["licenses.sync.skipped"] = new("licenses", ActivityAudience.Customer, "Skipped a subscription sync.", "subscriptions"),
         ["licenses.sync.failed"] = new("licenses", ActivityAudience.Customer, "Could not sync subscriptions.", "subscriptions"),
         ["licenses.sync.completed"] = new("licenses", ActivityAudience.Customer, "Synced subscriptions.", "subscriptions"),
