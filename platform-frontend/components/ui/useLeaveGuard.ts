@@ -4,7 +4,10 @@ import { useLayoutEffect, useRef } from "react"
 import { flushSync } from "react-dom"
 import { watchLeave } from "@/lib/leave"
 
-/** close must unmount the form. Only an explicit discard runs the original navigation. */
+/**
+ * close must unmount the form. Only an explicit discard runs the original navigation. When the sign-in ends the form
+ * stays, because the page then asks the person to copy what they typed.
+ */
 export function useLeaveGuard(dirty: boolean, busy: boolean, close: () => void) {
   const dialog = useRef<HTMLDialogElement>(null)
   const pending = useRef<() => void>(undefined)
@@ -22,12 +25,10 @@ export function useLeaveGuard(dirty: boolean, busy: boolean, close: () => void) 
   useLayoutEffect(() => {
     const clear = () => flushSync(close)
     window.addEventListener("styrimp:signing-out", clear)
-    window.addEventListener("styrimp:sign-in-ended", clear)
     window.addEventListener("pagehide", clear)
     return () => {
       pending.current = undefined
       window.removeEventListener("styrimp:signing-out", clear)
-      window.removeEventListener("styrimp:sign-in-ended", clear)
       window.removeEventListener("pagehide", clear)
     }
   }, [close])

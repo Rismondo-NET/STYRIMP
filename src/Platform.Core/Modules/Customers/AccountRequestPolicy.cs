@@ -28,7 +28,9 @@ public static class AccountRequestPolicy
         {
             checks.Add(new("blocked", "The shared mailbox has sign-in blocked. I checked the 50 GB limit (100 GB with Exchange Online Plan 2) and licensing for archive and hold."));
             if (kind != "create_shared_mailbox")
-                checks.Add(new("delegate", "I verified the delegate and mailbox license. Only Full Access changed."));
+                checks.Add(new("delegate", kind == "add_mailbox_member"
+                    ? "I verified the delegate and mailbox license. Only Full Access changed."
+                    : "I verified the delegate. Only Full Access changed."));
         }
         if (kind.Contains("group", StringComparison.Ordinal))
             checks.Add(new("distribution", "I verified a static distribution group without security roles and an eligible recipient or owner."));

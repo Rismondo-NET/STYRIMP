@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { fileURLToPath } from "node:url"
+import { withPreview } from "./console-browser.mjs"
 
 // The preview sender answers like the API with fictional requests. Nothing leaves the browser.
 const field = (selector, value) => `(() => {
@@ -326,4 +328,9 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
   await wait('document.querySelector("dialog[open] article")')
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
   await wait('!document.querySelector("dialog[open]")')
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await withPreview(async open => { await checkChangeRequests(await open()) })
+  console.log("Change request checks passed in Chrome")
 }

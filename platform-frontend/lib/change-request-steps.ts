@@ -56,7 +56,7 @@ export const manualSteps: ManualSteps = {
     path: "Entra ID > Users > New user > Create new user.",
     fields: { subjectName: "Display name", subjectAddress: "User principal name" },
     before: address + " Arrange a secure handover with the person.",
-    change: "Enter the display name and the part before @ as the username. Select the matching domain. Auto-generate the password. Skip assignments. Choose Review + create, then Create.",
+    change: "Enter the display name and the part before @ as the username. Select the matching domain. Auto-generate the password and copy it before you choose Create. Skip assignments. Choose Review + create, then Create.",
     verify: "Check the sign-in address and that no license was assigned. Give the initial password securely to the verified person outside STYRIMP.",
     undo: "Block sign-in. Only with approval and after checking for data, select the new account in Users and choose Delete user.",
   },
@@ -92,7 +92,7 @@ export const manualSteps: ManualSteps = {
   },
   remove_mailbox_member: {
     ...delegation,
-    before: mailboxChecks + " Confirm a direct grant. Do not edit group access.",
+    before: "Confirm a direct grant. Do not edit group access.",
     change: "Select the delegate, remove only Full Access and save. " + permissions,
     verify: "Reopen Full Access. Check the direct grant is gone and look for access through groups. " + propagation,
     undo: "Under Full Access, choose Add permissions, select the delegate and save.",

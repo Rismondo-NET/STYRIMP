@@ -115,8 +115,9 @@ test("manual steps are staff only and start open only after approval", () => {
 test("manual changes preserve separate permissions, owners and account safeguards", () => {
   for (const kind of ["add_mailbox_member", "remove_mailbox_member"]) {
     assert.match(manualSteps[kind].change, /Full Access.*Send As.*unchanged/)
-    assert.match(manualSteps[kind].before, /sign-in is blocked/)
   }
+  assert.match(manualSteps.add_mailbox_member.before, /sign-in is blocked/)
+  assert.doesNotMatch(manualSteps.remove_mailbox_member.before, /license/)
   assert.match(manualSteps.remove_group_owner.before, /Stop.*last owner/)
   assert.match(manualSteps.remove_group_owner.verify, /other owner remains/)
   assert.match(manualSteps.disable_user.change, /Open sessions may continue/)

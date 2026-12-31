@@ -296,7 +296,6 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
 
   for (const end of [
     'document.querySelector(".portal-signout-button").click()',
-    'window.dispatchEvent(new Event("styrimp:sign-in-ended"))',
     'history.replaceState(null, "", "?state=other-staff")',
   ]) {
     await start("accepted")
@@ -308,6 +307,14 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
     await wait('!document.querySelector(".modal-card, dialog[role=alertdialog][open]")')
     assert.ok(await unload())
   }
+
+  // The sign-in dialog offers to copy the details first, so they must stay.
+  await start("accepted")
+  await paste(sample)
+  await wait(first + '.value === "EX-0001"')
+  await evaluate('window.dispatchEvent(new Event("styrimp:sign-in-ended"))')
+  await delay(100)
+  assert.equal(await evaluate(first + ".value"), "EX-0001")
 
   // A file can still be reading when the user leaves. Its late answer cannot fill a new editor.
   await start("accepted")
