@@ -110,7 +110,7 @@ public sealed class InvoiceReconciliationTests
         var check = Assert.Single(Compare(new("invoice", 1, [], false), Known, [new(Usage, 4)]));
         Assert.Null(check.Billed);
         Assert.Null(check.Delta);
-        Assert.Contains("not verified", check.Reason);
+        Assert.Contains("verified import", check.Reason);
     }
 
     [Fact]

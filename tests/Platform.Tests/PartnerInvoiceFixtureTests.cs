@@ -187,7 +187,7 @@ public sealed partial class PartnerInvoiceTests
                 Assert.Equal(price, check.GetProperty("expected").GetDecimal());
                 Assert.Equal(8.37m - price, check.GetProperty("delta").GetDecimal());
             }
-            else Assert.Equal("The stored invoice is not verified against the current listed amount.", check.GetProperty("reason").GetString());
+            else Assert.Equal("The comparison is waiting for a verified import of this invoice.", check.GetProperty("reason").GetString());
         }
         await Tick(fake, adapter);
         await Tick(fake, adapter);
@@ -418,10 +418,10 @@ public sealed partial class PartnerInvoiceTests
         using var correction = ExportFiles(number, 1, _ => new ByteArrayContent(Zip(Line(number, customer.TenantId, "USD",
             credit with { Subtotal = amount, Total = amount }))));
         await Tick(correction, updated);
-        await AssertStored(number, oldDate, "EUR", customer, previous, "The stored invoice is not verified against the current listed amount.", null);
+        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", null);
         await Tick(correction, updated);
         Assert.Equal("invalid:invoice-total.medium.one", (await ImportState()).Problem);
-        await AssertStored(number, oldDate, "EUR", customer, previous, "The stored invoice is not verified against the current listed amount.", null);
+        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", null);
 
         amount = -5m;
         await ConfigureImport(true);
