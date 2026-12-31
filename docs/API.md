@@ -2320,6 +2320,36 @@ partner Azure, customer license, partner license. Without a markup, prices are n
 breakdown line is the difference between consecutive rounded cumulative amounts in display
 order, so each breakdown adds up to the displayed total.
 
+Both reports support an optional `forecast` for the current unbilled UTC month.
+It follows `subscriptionId` when supplied. Subscription rows in scope also have
+`forecast` when the report has an amount. An absent or null object means no forecast
+applies. All amounts use the snapshot currency and the report's current pricing.
+
+| Forecast field | Meaning |
+| --- | --- |
+| `total` | Nullable customer price. Only partner reports can also include `cost` (Microsoft cost). |
+| `reason` | Null with an amount. Otherwise gives the reason the forecast is unavailable. |
+| `from`, `through` | Inclusive ISO dates in UTC, nullable. First usage in the sample (earliest across subscriptions) and the date three days before publication. |
+| `monthDays` | Number of days in the billing month (28–31). |
+| `missingDays` | Calendar days without rows from first usage through the cutoff, summed separately for each subscription. These count as zero in the average. |
+| `withoutProjection` | Number of subscriptions with fewer than seven calendar days from first usage through the cutoff, including those with no sample rows. Their recorded totals are included without extrapolation. |
+
+Reasons are `tooEarly` (before the update on the 10th), `unpriced` (customer only),
+`stale` (retained snapshot or snapshot over 48 hours old), `off` and `failed` (current
+period awaiting recovery). Customers receive `stale` for `off` and `failed`.
+The report's existing `stale` flag still tracks success across both periods.
+A failed previous period alone does not prevent a current forecast.
+
+Within each subscription, a service with positive daily totals on two or more
+sample days counts as recurring. Divide these positive totals by the calendar
+days from first usage in the month through the cutoff. Multiply by the days left
+in the month after the cutoff, then subtract positive amounts already reported
+for the same service after the cutoff in that month. Do this for each service and
+add only positive remainders to the full amount so far. This counts net credits and single-day
+purchases once. Combine subscriptions before rounding. Each displayed forecast
+is at least its corresponding amount so far, including any allocated cent.
+See [forecast limits](AZURE-COSTS.md#month-end-forecast).
+
 ## License quotations
 
 For one customer use `/api/v1/admin/customers/{customerId}/quotations` (exact

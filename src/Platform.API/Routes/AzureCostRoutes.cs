@@ -135,10 +135,12 @@ public static class AzureCostRoutes
             Enqueue(http);
             return Results.Accepted();
         });
-        admin.MapGet("/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, string? subscriptionId, PlatformDbContext db, CancellationToken token) =>
-            AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, true, token));
-        app.MapGet("/api/v1/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, string? subscriptionId, PlatformDbContext db, CancellationToken token) =>
-            AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, false, token))
+        admin.MapGet("/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, string? subscriptionId, PlatformDbContext db, HttpContext http, CancellationToken token) =>
+            AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, true,
+                (http.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow(), token));
+        app.MapGet("/api/v1/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, string? subscriptionId, PlatformDbContext db, HttpContext http, CancellationToken token) =>
+            AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, false,
+                (http.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow(), token))
             .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("azure-costs")
             .AddEndpointFilter(BillingRoutes.HandleAsync);
     }
