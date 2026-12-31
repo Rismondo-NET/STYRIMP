@@ -60,6 +60,28 @@ public sealed class ConnectionStatusEvidenceTests(DatabaseFactory host) : IClass
         Assert.Null(unreadable.ExpiresAt);
     }
 
+    [Fact]
+    public async Task An_unfinished_app_change_is_waiting_and_a_damaged_one_is_not()
+    {
+        using var fixture = new RotationFixture();
+        using var app = host.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton(fixture.Store)));
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = (await host.AddPartnerAsync()).DefaultRequestHeaders.Authorization;
+        const string partner = "Partner Center secret expiry";
+        await fixture.ReplaceAsync(ClientSecretKeys.PartnerCenter, "sensitive-value");
+        fixture.Configuration["PartnerCenter:ClientId"] = Guid.NewGuid().ToString();
+        var service = new ClientSecretRotationService(fixture.Store, fixture.Validator, fixture.Audit, new MspChecks());
+        var revision = (await service.GetMetadataAsync(Ct)).Credentials
+            .Single(c => c.Key == ClientSecretKeys.PartnerCenter).Revision!.Value;
+        fixture.Audit.FailPhase = "success";
+        await Assert.ThrowsAsync<ClientSecretException>(() => service.ChangeAppAsync(ClientSecretKeys.PartnerCenter,
+            "prepare", revision, Guid.NewGuid(), Ct, Guid.NewGuid(), "sensitive-next", DateTimeOffset.UtcNow.AddDays(90)));
+        Assert.True(File.Exists(Path.Combine(fixture.Root, "app-replacements.pending.json")));
+        Assert.Equal("Waiting", (await Read(client, partner)).Status.State);
+        File.WriteAllText(Path.Combine(fixture.Root, "app-replacements.pending.json"), "damaged");
+        Assert.Equal("Needs attention", (await Read(client, partner)).Status.State);
+    }
+
     private sealed class Listener(string path) : CertificateExchange(path, null)
     {
         internal ServedCertificate? Answer;
@@ -202,6 +224,12 @@ public sealed class ConnectionStatusEvidenceTests(DatabaseFactory host) : IClass
         await Change(async db => (await db.Webhooks.SingleAsync(h => h.Id == active.Id, Ct)).UpdatedAt = now);
         Assert.Equal("Not verified", (await Status()).State);
         await Change(db => db.AuditEvents.AddAsync(Test(now.AddMinutes(-3), """{"revision":1}"""), Ct).AsTask());
+        Assert.Equal("Working", (await Status()).State);
+        var failure = Test(now.AddMinutes(-2), """{"turnedOff":false,"revision":1}""");
+        failure.Result = "failure";
+        await Change(db => db.AuditEvents.AddAsync(failure, Ct).AsTask());
+        Assert.Contains("latest test failed", (await Status()).Affected![0].Reason);
+        await Change(db => db.AuditEvents.AddAsync(Test(now.AddMinutes(-1), """{"turnedOff":false,"revision":1}"""), Ct).AsTask());
         Assert.Equal("Working", (await Status()).State);
         await Change(async db =>
         {

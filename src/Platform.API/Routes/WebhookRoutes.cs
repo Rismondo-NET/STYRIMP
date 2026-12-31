@@ -140,7 +140,7 @@ internal static class WebhookRoutes
             if (off) await WebhookEvents.Drop(db.WebhookDeliveries.Where(d => d.WebhookId == id), token);
         }
         await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId, "webhook.test", "webhook", id,
-            test.Error == null ? "success" : "failure", new { turnedOff = off }, token);
+            test.Error == null ? "success" : "failure", new { turnedOff = off, revision = hook.Revision }, token);
         await tx.CommitAsync(token);
         return Results.Ok(new { id, error = test.Error });
     }

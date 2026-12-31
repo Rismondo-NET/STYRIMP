@@ -81,9 +81,9 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         await Add("Webhooks", "webhooks", Hooks, requiresJobs: true);
         await Add("Backups", "backups", () => Task.FromResult(Backups()));
         var staff = new Lazy<ClientSecretsMetadata?>(() => secrets.ReadSettled(now, false));
-        await Add("Staff sign-in secret expiry", "clientSecrets", () => Task.FromResult(Expiry(staff.Value, ClientSecretKeys.AzureAd)));
-        await Add("Partner Center secret expiry", "clientSecrets", () => Task.FromResult(Expiry(staff.Value, ClientSecretKeys.PartnerCenter)));
-        await Add("Customer sign-in secret expiry", "clientSecrets", () => Task.FromResult(Expiry(secrets.ReadSettled(now, true), ClientSecretKeys.Customer)));
+        await Add("Staff sign-in secret expiry", "clientSecrets", () => Task.FromResult(SecretExpiry(staff.Value, ClientSecretKeys.AzureAd)));
+        await Add("Partner Center secret expiry", "clientSecrets", () => Task.FromResult(SecretExpiry(staff.Value, ClientSecretKeys.PartnerCenter)));
+        await Add("Customer sign-in secret expiry", "clientSecrets", () => Task.FromResult(SecretExpiry(secrets.ReadSettled(now, true), ClientSecretKeys.Customer)));
         await Add("Console certificate", "certificate", () => certificate);
         return rows.OrderBy(r => Priority(r.Status.State)).ToArray();
     }
@@ -306,13 +306,14 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
             : new(Working, "The server accepted the latest batch for all recipients.", "Review recent deliveries in Notifications.", sent);
     }
 
-    private sealed record HookTest(Guid Receiver, DateTimeOffset? Success, bool TurnedOff);
+    private sealed record HookTest(Guid Receiver, DateTimeOffset? Success, DateTimeOffset? Failure, bool TurnedOff);
 
     private async Task<Reading> Hooks()
     {
         // Match WebhookRoutes.List for unresolved errors. A prior revision cannot prove today's receiver works.
         var tests = db.Database.SqlQueryRaw<HookTest>("""
             SELECT h.id AS "Receiver", max(e.created_at) FILTER (WHERE e.result = 'success') AS "Success",
+                max(e.created_at) FILTER (WHERE e.result = 'failure') AS "Failure",
                 bool_or(coalesce(e.detail->>'turnedOff' = 'true', false)) AS "TurnedOff"
             FROM webhooks h JOIN audit_events e ON e.target_id = h.id
             WHERE e.action = 'webhook.test' AND e.target_type = 'webhook'
@@ -325,7 +326,7 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
             db.Customers.Any(c => c.Id == h.CustomerId && c.Status == "active"))
             .LeftJoin(tests, h => h.Id, t => t.Receiver, (h, test) => new
         {
-            h.Enabled, TestSuccess = test!.Success, TurnedOff = (bool?)test.TurnedOff,
+            h.Enabled, TestSuccess = test!.Success, TestFailure = test.Failure, TurnedOff = (bool?)test.TurnedOff,
             Name = db.Customers.Where(c => c.Id == h.CustomerId).Select(c => c.Name).FirstOrDefault(),
             // A manual disable advances Revision. A 410 stops delivery without advancing it.
             Gone = !h.Enabled && db.WebhookDeliveries.Any(d => d.WebhookId == h.Id && d.Revision == h.Revision && d.FailedAt != null),
@@ -337,10 +338,12 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         }).ToListAsync(token);
         return Summary(data.Where(x => x.Enabled || x.Gone || x.TurnedOff == true).Select(x =>
         {
-            var sent = Confirmed(x.Success ?? x.TestSuccess);
+            var sent = new[] { Confirmed(x.Success), Confirmed(x.TestSuccess) }.Max();
             if (!x.Enabled) return new Item(x.Name, Attention, "The receiver stopped accepting events and was disabled.", sent);
             if (x.Expired) return new Item(x.Name, Attention, "The receiver expired.", sent);
             if (x.Failed) return new Item(x.Name, Attention, "A delivery failed and has not recovered.", sent);
+            if (Confirmed(x.TestFailure) is { } failed && (sent == null || failed > sent))
+                return new Item(x.Name, Attention, "The latest test failed.", sent);
             if (x.Pending) return new Item(x.Name, Waiting, "An event is queued.", sent);
             // The webhook worker normally removes completed deliveries after 30 days.
             if (sent < now.AddDays(-30)) return new Item(x.Name, Unknown, "No delivery in the last 30 days.", sent);
@@ -390,9 +393,10 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         return new(Working, "The local HTTPS listener served a matching certificate.", "Review renewal in Certificate.", now, ExpiresAt: expiry);
     }
 
-    private static Reading Expiry(ClientSecretsMetadata? snapshot, string key)
+    private Reading SecretExpiry(ClientSecretsMetadata? snapshot, string key)
     {
-        if (snapshot == null) return new(Waiting, "A credential change is pending.", "Refresh after the change finishes.");
+        if (snapshot == null || secrets.AppChangePending(key))
+            return new(Waiting, "A credential change is pending.", "Open App registrations to finish it, then refresh.");
         var app = snapshot.Credentials.Single(c => c.Key == key);
         if (app.Unreadable)
             return new(Attention, "The active credential could not be read.", "Check the credential store in App registrations.");

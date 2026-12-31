@@ -185,7 +185,7 @@ internal static class AccountingRoutes
         {
             LogFailure(http, null, AccountingFailure.Throttled);
             reads.Delay(later.Delay, state.Revision);
-            await RecordAsync("failure");
+            // The service answered. A limit says nothing about the address or token.
             throw;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
