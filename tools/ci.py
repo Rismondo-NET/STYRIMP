@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "platform-frontend"
@@ -84,31 +85,32 @@ def select():
 INSTALLER_TESTS = ("certificate", "client-secrets", "compose-environment", "images", "installer", "restore", "settings", "updater")
 
 
-def run_test(script, limit):
+def run_test(script, limit, deadline):
     """Exit code and output. A file keeps the output of a test that hangs, even if its children still hold it open."""
     with tempfile.TemporaryFile() as output:
         test = subprocess.Popen([sys.executable, script], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output,
                                 stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            code = test.wait(limit)
+            code = test.wait(max(1, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             os.killpg(test.pid, signal.SIGKILL)
             test.wait()
-            code = f"no result after {limit} seconds"
+            code = f"no result within {limit} seconds"
         output.seek(0)
         return code, output.read()
 
 
 def deploy_tests(folder=ROOT / "deploy/tests", expected=INSTALLER_TESTS, limit=720):
     """Run every installer test file in its own process, at the same time. Each uses its own temporary folders.
-    The limit stays below the 15 minutes of the job, so a hanging file still shows its output."""
+    One limit for all, waiting for a free processor included, stays below the 15 minutes of the job.
+    A hanging file therefore still shows its output."""
     scripts = sorted(folder.glob("*_test.py"))
     if missing := {f"{name}_test.py" for name in expected} - {script.name for script in scripts}:
         raise SystemExit("Installer tests not found: " + ", ".join(sorted(missing)))
     print("Running " + ", ".join(script.name for script in scripts), flush=True)
-    failed = []
+    failed, deadline = [], time.monotonic() + limit
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        running = {pool.submit(run_test, script, limit): script.name for script in scripts}
+        running = {pool.submit(run_test, script, limit, deadline): script.name for script in scripts}
         for done in as_completed(running):
             code, output = done.result()
             print(f"== {running[done]} (exit {code})", flush=True)

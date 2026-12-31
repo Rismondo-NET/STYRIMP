@@ -225,7 +225,7 @@ class ReleaseCheck(unittest.TestCase):
             output = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
             with redirect_stdout(output), self.assertRaises(SystemExit):
                 ci.deploy_tests(tests, ("a", "b"), 2)
-            self.assertIn("== b_test.py (exit no result after 2 seconds)\nstarted b", output.buffer.getvalue().decode())
+            self.assertIn("== b_test.py (exit no result within 2 seconds)\nstarted b", output.buffer.getvalue().decode())
             (tests / "b_test.py").write_text("")
             with redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
                 ci.deploy_tests(tests, ("a", "b"))
