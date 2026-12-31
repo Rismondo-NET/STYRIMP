@@ -3048,8 +3048,8 @@ address. Send a new bearer token of up to 4,096 characters to replace it.
 To remove it send `removeToken:true` and `enabled:false`. Enabling without
 an address and a usable token for it returns 400. Checks require an enabled
 connection. A completed check writes one administrator-only `accounting.check`
-event with result `success` or `failure` and empty detail. Local rate limits and
-replies superseded by a settings change do not record a check. Connection status
+event with result `success` or `failure` and empty detail. Rate limits, local or from
+the service, and replies superseded by a settings change do not record a check. Connection status
 uses the newest check or successful `accounting.download` since the last settings
 change. A success is current for 30 days.
 
