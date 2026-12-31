@@ -1,3 +1,5 @@
+import { formatDateTime } from "./datetime.ts"
+
 /** Change requests of customer people. The API contract is the section "Change requests" in docs/API.md. */
 export type ChangeKind =
   | "assign_license" | "remove_license" | "create_user" | "disable_user" | "enable_user"
@@ -43,7 +45,7 @@ type Field = {
   fresh?: boolean
   hint?: string
 }
-type Kind = { label: string; group: GroupKey; fields: Field[]; task: (row: ChangeRequest) => string; centre: "users" | "mailboxes" | "groups" }
+type Kind = { impact?: string; label: string; group: GroupKey; fields: Field[]; task: (row: ChangeRequest) => string; centre: "users" | "mailboxes" | "groups" }
 export type GroupKey = "licenses" | "people" | "mailboxes" | "groups"
 
 const person: Field = { key: "subjectAddress", label: "Email address of the person" }
@@ -54,13 +56,17 @@ const name = (row: ChangeRequest) => row.subjectName || row.subjectAddress
 
 export const kinds: Record<ChangeKind, Kind> = {
   assign_license: { label: "Give a person a license", group: "licenses", centre: "users", fields: [person, license],
+    impact: "The person would gain access to the services included in this license.",
     task: row => `Assign ${row.productTitle ?? "the license"} to ${row.subjectAddress}.` },
   remove_license: { label: "Take a license from a person", group: "licenses", centre: "users", fields: [person, license],
+    impact: "The person could lose access to services and data, including their mailbox and files.",
     task: row => `Remove ${row.productTitle ?? "the license"} from ${row.subjectAddress}.` },
   create_user: { label: "Add a new person", group: "people", centre: "users",
     fields: [{ key: "subjectAddress", label: "New email address", fresh: true }, { key: "subjectName", label: "Name of the person" }],
+    impact: "The person could sign in after receiving their password, without access to licensed services.",
     task: row => `Create the user ${name(row)} with the address ${row.subjectAddress}. Do not assign a license.` },
   disable_user: { label: "Block a person from signing in", group: "people", centre: "users", fields: [person],
+    impact: "The person could no longer sign in, but open sessions may continue for a while.",
     task: row => `Block sign-in for ${row.subjectAddress}.` },
   enable_user: { label: "Let a person sign in again", group: "people", centre: "users", fields: [person],
     task: row => `Allow ${row.subjectAddress} to sign in again.` },
@@ -189,31 +195,46 @@ export function toolRoot(variant: "customer" | "admin", customerId?: string) {
 export const adminAction = (row: Pick<ChangeRequest, "customerId" | "id">, action: "decision" | "complete" | "preview" | "") =>
   `/api/v1/admin/customers/${encodeURIComponent(row.customerId)}/change-requests/${encodeURIComponent(row.id)}${action ? "/" + action : ""}`
 
-export function canPreview(audience: "admin" | "customer", row: ChangeRequest) {
-  return audience === "admin" && isOpen(row) && ["assign_license", "remove_license", "create_user", "disable_user"].includes(row.kind)
+export function impactOf(audience: "admin" | "customer", row: ChangeRequest) {
+  return audience === "admin" && isOpen(row) ? kinds[row.kind].impact : undefined
 }
 
-export const previewStatus = {
-  passed: { label: "Passed", variant: "success" },
-  failed: { label: "Failed", variant: "destructive" },
-  unknown: { label: "Not checked", variant: "neutral" },
-} as const
-export type ChangePreview = {
-  impact: string
-  checks: { code: string; status: keyof typeof previewStatus; message: string }[]
-  manualStep: string
-  syncedAt: string | null
-}
+export const suspendedRequest = "This customer is suspended. Reactivate it before changing its requests."
+export type ImpactDetail = { message: string; warning?: boolean }
 
-export async function readPreview(row: ChangeRequest, send: (path: string, init?: RequestInit) => Promise<Response>, signal: AbortSignal) {
-  const response = await send(adminAction(row, "preview"), { cache: "no-store", signal })
-  if (!response.ok) return null
-  const result: ChangePreview = await response.json()
-  const text = (value: unknown) => typeof value === "string" && value.trim().length > 0
-  if (!text(result?.impact) || !text(result.manualStep) || !Array.isArray(result.checks) || !result.checks.length ||
-    !result.checks.every(check => text(check?.code) && text(check.message) && Object.hasOwn(previewStatus, check.status)) ||
-    (result.syncedAt !== null && (!text(result.syncedAt) || !Number.isFinite(Date.parse(result.syncedAt))))) return null
-  return result
+export async function readPreview(row: ChangeRequest, send: (path: string, init?: RequestInit) => Promise<Response>, signal: AbortSignal): Promise<ImpactDetail | null> {
+  if (!isOpen(row) || (row.kind !== "assign_license" && row.kind !== "disable_user")) return null
+  const unavailable = { message: "Could not read the saved details. Reopen this request to try again.", warning: true }
+  try {
+    const response = await send(adminAction(row, "preview"), { cache: "no-store", signal })
+    if (response.status === 403 && (await response.json())?.message === suspendedRequest)
+      return { message: suspendedRequest, warning: true }
+    if (response.status === 404 || response.status === 409)
+      return { message: "This request is no longer open. Refresh the list.", warning: true }
+    if (!response.ok) return unavailable
+    const data = await response.json()
+    if (row.kind === "assign_license") {
+      const { inventory, purchasedSeats, syncedAt } = data
+      if (inventory === "failed") return { message: "The last license sync failed. Retry the sync or check the subscription in Partner Center." }
+      if (inventory === "missing") return { message: "No seat count is available for this product. Sync licenses and check the subscription." }
+      if (inventory === "stale") return { message: "The license inventory is out of date. Sync licenses before checking seats." }
+      if (inventory !== "current" || !Number.isSafeInteger(purchasedSeats) || purchasedSeats < 1 ||
+        typeof syncedAt !== "string" || !formatDateTime(syncedAt, "")) return unavailable
+      return { message: `Partner Center showed ${purchasedSeats} purchased ${purchasedSeats === 1 ? "seat" : "seats"} on ${formatDateTime(syncedAt)}. Check how many seats are free in Microsoft 365.` }
+    }
+
+    const { matchesAuthor, administrator } = data
+    if (typeof matchesAuthor !== "boolean" || ![null, "last", "oneOfMany"].includes(administrator)) return unavailable
+    const who = matchesAuthor ? "the request author" : ""
+    const admin = administrator === "last" ? "the customer’s last approved STYRIMP administrator" :
+      administrator === "oneOfMany" ? "an approved STYRIMP administrator for this customer" : ""
+    if (!who && !admin) return null
+    const next = administrator === "last" ? "Do not block sign-in until another administrator has access." :
+      "Confirm the account with the customer before blocking sign-in."
+    return { message: `This address matches ${[who, admin].filter(Boolean).join(" and ")}. ${next}`, warning: true }
+  } catch {
+    return unavailable
+  }
 }
 
 export type View = { status: string; search: string; kind: string }

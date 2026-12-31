@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-  canPreview, previewStatus, readPreview, sentMessage, textProblem, addressProblem, adminCentre, allChecked, changeView, draftComplete, draftProblems, groups, keyFor, aboutOf, kindKeys, kinds, kindsOf, pageQuery, requestBody, subjectOf,
+  impactOf, readPreview, suspendedRequest, sentMessage, textProblem, addressProblem, adminCentre, allChecked, changeView, draftComplete, draftProblems, groups, keyFor, aboutOf, kindKeys, kinds, kindsOf, pageQuery, requestBody, subjectOf,
 } from "./change-requests.ts"
 
 const person = "ava@example.test"
@@ -118,36 +118,65 @@ test("retries report the current status", () => {
   assert.match(sentMessage("approved"), /Approved/)
 })
 
-test("only staff can preview the four supported changes while the request is open", () => {
+test("only staff see impact for the four supported changes while the request is open", () => {
   for (const kind of kindKeys) {
     for (const status of ["pending", "approved", "completed", "cancelled", "rejected"]) {
-      assert.equal(canPreview("customer", { kind, status }), false)
-      assert.equal(canPreview("admin", { kind, status }), ["pending", "approved"].includes(status) &&
+      assert.equal(impactOf("customer", { kind, status }), undefined)
+      assert.equal(Boolean(impactOf("admin", { kind, status })), ["pending", "approved"].includes(status) &&
         ["assign_license", "remove_license", "disable_user", "create_user"].includes(kind))
     }
   }
+  assert.match(kinds.remove_license.impact, /lose access.*data/)
+  assert.match(kinds.disable_user.impact, /open sessions/)
 })
 
-test("impact is a scoped, uncached read and an unknown check cannot look passed", async () => {
-  const signal = new AbortController().signal
-  const data = { impact: "Possible loss of access.", syncedAt: null, manualStep: "Verify the tenant.",
-    checks: [{ code: "assignment", status: "unknown", message: "Verify a direct assignment." }] }
-  const result = await readPreview({ id: "request 1", customerId: "customer 2" }, async (path, init) => {
+const signal = new AbortController().signal
+const assign = { kind: "assign_license", status: "approved", id: "request 1", customerId: "customer 2" }
+const block = { ...assign, kind: "disable_user" }
+const facts = (row, body) => readPreview(row, async () => Response.json(body), signal)
+
+test("only assignment and sign-in block need an additional read", async () => {
+  let calls = 0
+  for (const row of [{ ...assign, kind: "create_user" }, { ...assign, kind: "remove_license" },
+    ...["completed", "rejected", "cancelled"].map(status => ({ ...block, status }))])
+    assert.equal(await readPreview(row, () => { calls++ }, signal), null)
+  assert.equal(calls, 0)
+})
+
+test("purchased seats show the inventory time in Vienna and leave availability to Microsoft 365", async () => {
+  const result = await readPreview(assign, async (path, init) => {
     assert.equal(path, "/api/v1/admin/customers/customer%202/change-requests/request%201/preview")
     assert.deepEqual(init, { cache: "no-store", signal })
-    return Response.json(data)
+    return Response.json({ inventory: "current", purchasedSeats: 17, syncedAt: "2026-12-30T07:00:00Z" })
   }, signal)
-  assert.deepEqual(result, data)
-  assert.equal(previewStatus[result.checks[0].status].label, "Not checked")
-  assert.equal(previewStatus.failed.label, "Failed")
-  assert.equal(previewStatus.passed.label, "Passed")
+  assert.match(result.message, /17 purchased seats.*30.12.2026, 08:00.*how many seats are free/)
+  for (const [inventory, label] of [["missing", "No seat count"], ["stale", "out of date"], ["failed", "sync failed"]]) {
+    const { message } = await facts(assign, { inventory, purchasedSeats: 17 })
+    assert.ok(message.includes(label))
+    assert.doesNotMatch(message, /17|0 seats/)
+  }
 })
 
-test("refused, missing or malformed impact results are never displayed as successful checks", async () => {
-  const row = { id: "r", customerId: "c" }
-  const data = { impact: "Change", syncedAt: null, manualStep: "Check manually.", checks: [] }
-  for (const response of [new Response(null, { status: 403 }), Response.json({}), Response.json(data),
-    Response.json({ ...data, checks: [{ code: "assignment", status: "maybe", message: "Check it." }] })]) {
-    assert.equal(await readPreview(row, async () => response, new AbortController().signal), null)
+test("a block only warns about matching addresses and singles out the last approved administrator", async () => {
+  assert.equal(await facts(block, { matchesAuthor: false, administrator: null }), null)
+  const author = await facts(block, { matchesAuthor: true, administrator: null })
+  assert.equal(author.warning, true)
+  assert.match(author.message, /request author/)
+  const admin = await facts(block, { matchesAuthor: false, administrator: "oneOfMany" })
+  assert.match(admin.message, /approved STYRIMP administrator/)
+  assert.doesNotMatch(admin.message, /last|request author/)
+  const both = await facts(block, { matchesAuthor: true, administrator: "last" })
+  assert.match(both.message, /request author.*last approved STYRIMP administrator.*Do not block/)
+})
+
+test("refused, failed and malformed reads have a local message distinct from no match", async () => {
+  const denied = await readPreview(block, async () => Response.json({ message: suspendedRequest }, { status: 403 }), signal)
+  assert.match(denied.message, /Reactivate/)
+  for (const response of [new Response(null, { status: 403 }), Response.json({}), Response.json({ matchesAuthor: false })]) {
+    const result = await readPreview(block, async () => response, signal)
+    assert.equal(result.warning, true)
+    assert.match(result.message, /Could not read/)
+    assert.doesNotMatch(result.message, /permission|sign-in/)
   }
+  assert.equal((await facts(assign, { inventory: "current", purchasedSeats: null, syncedAt: null })).warning, true)
 })

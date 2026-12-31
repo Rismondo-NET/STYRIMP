@@ -192,17 +192,20 @@ product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Micros
   Each customer can have 100 open requests (pending and approved combined). At the limit
   new submissions return 409. Identical retries still return the existing request.
 - POST `C/{id}/withdraw` has no body. Only the author can withdraw a pending request.
-- GET `A/preview` returns the read-only impact of a pending or approved `assign_license`,
-  `remove_license`, `create_user` or `disable_user` request. It requires exact `Partner.Admin`.
-  The server looks up both IDs together. Unknown or suspended customer returns 403, missing
-  or mismatched request 404, closed request 409 and unsupported kind 400.
-  The response is `{impact,checks,manualStep,syncedAt}`. Each check has a `code`, a `status`
-  (`passed`, `failed` or `unknown`) and a plain-language `message`. An unknown check requires
-  manual verification. For licenses, `syncedAt` is the oldest contributing inventory timestamp
-  or null without a matching product. Other kinds return null. Purchased seats are shown only
-  for a matching successful sync within 48 hours. Missing or stale inventory gives an unknown
-  check. Directory state, assignments and free seats cannot be established from purchases.
-  The preview is never saved and does not change approvals or completion checks.
+- GET `A/preview` reads saved details for pending and approved requests. It requires exact
+  `Partner.Admin` and returns `Cache-Control: no-store`. The server looks up both IDs together.
+  An unknown or suspended customer returns 403, a missing or mismatched request 404, a closed
+  request 409 and any other kind than the two below 400. Nothing is saved.
+  - `assign_license` returns `{inventory,purchasedSeats,syncedAt}`. Only `current` includes the
+    purchased quantity and UTC inventory time. Every contributing subscription must match
+    the last successful sync, at most 48 hours old. `missing` (no usable count or sync),
+    `stale` (old or inconsistent inventory) and `failed` (last sync failed) return null for
+    both fields. The quantity says nothing about free seats.
+  - `disable_user` returns `{matchesAuthor,administrator}`. The boolean reports an address
+    match with the author. A match with an approved STYRIMP customer administrator gives
+    `last` for the only approved administrator or `oneOfMany` otherwise. Without a match
+    `administrator` is null. Comparisons use this customer's saved addresses, ignoring case.
+    They never establish identity or prove that blocking sign-in is safe.
 - POST `A/decision` takes `{"action":"approve","expectedStatus":"pending"}` or
   `{"action":"reject","expectedStatus":"pending","reason":"..."}`
   for pending requests. A partner administrator can also reject an approved request when

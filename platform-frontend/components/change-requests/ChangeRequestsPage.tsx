@@ -12,7 +12,7 @@ import { keepInAddress } from "@/lib/address"
 import { useBusy } from "@/lib/busy"
 import { formatDateTime } from "@/lib/datetime"
 import {
-  sentMessage, textProblem, adminAction, canPreview, adminCentre, aboutOf, allChecked, changeView, creatorOf, customerStatusLabels, customerStatusTabs, emptyCounts,
+  sentMessage, textProblem, adminAction, impactOf, adminCentre, aboutOf, allChecked, changeView, creatorOf, customerStatusLabels, customerStatusTabs, emptyCounts,
   isOpen, kindFilter, kinds, nextSteps, pageQuery, statusLabels, statusTabs, subjectOf, toolRoot, unchanged,
   type ChangeRequest, type ChangeStatus, type View,
 } from "@/lib/change-requests"
@@ -172,10 +172,12 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
 
   function details(row: ChangeRequest) {
     const centre = adminCentre(row.kind)
+    const impact = impactOf(audience, row)
     const ticks = ticked[row.id] ?? []
     const checklist = admin && row.status === "approved"
     return <>
       <div><span>Change</span><span className={`${styles.task} ${styles.value}`}>{kinds[row.kind].task(row)}</span></div>
+      {impact && <ImpactPreview key={`${row.customerId}:${row.id}:${row.updatedAt}`} row={row} impact={impact} send={send} />}
       {admin && isOpen(row) && <div><span>Do it in</span>
         <a className="summary-link" href={centre.href} target="_blank" rel="noopener noreferrer">{centre.label} <ExternalLink size={14} aria-hidden="true" /></a></div>}
       <Fact label={row.kind === "create_user" || row.kind === "create_shared_mailbox" ? "New address" : "Address"} value={row.subjectAddress} copy={row.subjectAddress} />
@@ -196,7 +198,6 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
       {admin && row.confirmed.length > 0 && <div><fieldset className={styles.checklist}><legend>Confirmed by staff</legend>
         {row.checklist.filter(item => row.confirmed.includes(item.code)).map(item => <span key={item.code}>{item.label}</span>)}</fieldset></div>}
       {!admin && <Fact label="Next step" value={nextSteps[row.status]} />}
-      {canPreview(audience, row) && <ImpactPreview key={`${row.customerId}:${row.id}:${row.updatedAt}`} row={row} read={read} />}
       {checklist && <div><fieldset className={styles.checklist}>
         <legend>Check every item, then mark the request completed</legend>
         {row.checklist.map(item => <label key={item.code} className={styles.check}>

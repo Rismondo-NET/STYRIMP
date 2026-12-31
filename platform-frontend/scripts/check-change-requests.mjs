@@ -25,20 +25,31 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
       assert.ok(await evaluate('document.body.innerText.includes("Change requests")'))
       await evaluate(first + ".click()")
       await wait('document.querySelector("dialog[open] article")')
-      const preview = 'document.querySelector(\'dialog[open] section[aria-label="Impact preview"]\')'
+      const preview = 'document.querySelector(\'dialog[open] section[aria-label="Impact"]\')'
       if (page === "customer-change-requests") {
         assert.equal(await evaluate(`Boolean(${preview})`), false)
       } else {
-        assert.equal(await evaluate(`${preview}.querySelector("button").getAttribute("aria-expanded")`), "false")
-        await evaluate(press("dialog[open] button", "Preview impact"))
-        await wait(`${preview}?.innerText.includes("Not checked")`)
-        assert.ok(await evaluate(`${preview}.innerText.includes("25 purchased seats")`))
+        await wait(`${preview}?.innerText.includes("25 purchased seats")`)
+        assert.equal(await evaluate(`${preview}.querySelectorAll("button, .ui-badge").length`), 0)
+        assert.ok(await evaluate(`${preview}.innerText.includes("30.12.2026, 08:00")`))
         assert.ok(await evaluate(`${preview}.closest("article").scrollWidth <= ${preview}.closest("article").clientWidth`))
       }
       await evaluate('document.querySelector(\'dialog[open] button[aria-label="Close"]\').click()')
     }
   }
   await resize(1440)
+
+  // The detail read can be refused after the administrator has started the checklist.
+  await visit("admin-change-requests?state=preview-suspended&status=approved")
+  await wait(first)
+  await evaluate(first + ".click()")
+  const tick = 'document.querySelector("dialog[open] fieldset input[type=checkbox]")'
+  await wait(tick)
+  await evaluate(tick + ".click()")
+  await wait('document.querySelector("dialog[open] section [role=alert]")?.innerText.includes("Reactivate")')
+  assert.ok(await evaluate(tick + ".checked"))
+  assert.ok(await evaluate('document.querySelectorAll("tbody tr").length > 0'))
+  await evaluate('document.querySelector(\'dialog[open] button[aria-label="Close"]\').click()')
 
   for (const state of ["default", "granted", "off"]) {
     await visit("customer-modules?state=" + state)

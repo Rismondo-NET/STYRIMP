@@ -35,11 +35,4 @@
   .actions button { min-height: 44px; }
 }
 .page :global(.license-pill) { white-space: normal; line-height: 1.35; max-width: 100%; }
-.preview { display: grid; gap: var(--space-3); padding-block: 12px; border-bottom: 1px solid var(--table-row-border); overflow-wrap: anywhere; }
-.preview button { justify-self: start; min-height: 44px; }
-.preview ul { margin: 0; padding: 0; display: grid; gap: var(--space-2); list-style: none; }
-.preview li { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: start; gap: var(--space-2); }
-.preview li > :first-child { justify-self: start; }
-@media (max-width: 420px) {
-  .preview li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-}
+.preview { display: grid; gap: var(--space-2); padding-block: 12px; border-bottom: 1px solid var(--table-row-border); overflow-wrap: anywhere; }

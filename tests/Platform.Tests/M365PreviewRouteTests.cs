@@ -1,10 +1,9 @@
 using System.Net.Http.Json;
 using System.Text.Json;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Platform.Core.Entities;
-using Platform.Core.Modules.M365;
+using Platform.Core.Modules.CustomerIdentity;
+using Platform.Core.Modules.Customers;
 using static System.Net.HttpStatusCode;
 
 namespace Platform.Tests;
@@ -34,168 +33,158 @@ public sealed class M365PreviewRouteTests(DatabaseFactory db) : IClassFixture<Da
         var response = await client.GetAsync(Path(row.CustomerId, row.Id), Token);
         Assert.Equal(OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
-        Assert.Equal(new[] { "checks", "impact", "manualStep", "syncedAt" }, body.EnumerateObject().Select(x => x.Name).Order());
-        Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("impact").GetString()));
-        Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("manualStep").GetString()));
-        return body;
-    }
-
-    private static string Check(JsonElement preview, string code, string expected)
-    {
-        var check = Assert.Single(preview.GetProperty("checks").EnumerateArray(), c => c.GetProperty("code").GetString() == code);
-        Assert.Equal(expected, check.GetProperty("status").GetString());
-        return check.GetProperty("message").GetString()!;
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Token);
     }
 
     [Fact]
-    public async Task Admin_only_and_scoped_before_reading_any_directory_data()
+    public async Task Only_exact_partner_admin_can_read_the_active_customers_own_details()
     {
         var person = await db.AddCustomerAsync(configure: c => c.AllowedModules = ["change-requests"]);
         var customer = person.Customer;
         var other = (await db.AddCustomerAsync()).Customer;
-        var row = await Request(customer, "create_user");
+        var row = await Request(customer, "disable_user");
         var path = Path(customer.Id, row.Id);
-        var provider = new FakeM365Provider();
-        using var app = db.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IM365Provider>(provider)));
-        using var client = app.CreateClient();
         foreach (var role in new[] { "Partner.DeviceOperator", "Partner.admin", "Partner.Other" })
         {
             using var refused = await db.AddPartnerAsync(role);
-            client.DefaultRequestHeaders.Authorization = refused.DefaultRequestHeaders.Authorization;
-            Assert.Equal(Forbidden, (await client.GetAsync(path, Token)).StatusCode);
+            Assert.Equal(Forbidden, (await refused.GetAsync(path, Token)).StatusCode);
         }
         await db.UseDatabaseAsync(d => d.CustomerIdentities.Where(i => i.CustomerId == customer.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token));
         Assert.Equal(Forbidden, (await person.Client.GetAsync(path, Token)).StatusCode);
         var portal = $"/api/v1/customers/{customer.Id}/change-requests";
+        await Request(customer, "assign_license");
         var list = await person.Client.GetFromJsonAsync<JsonElement>(portal, Token);
-        var item = Assert.Single(list.GetProperty("items").EnumerateArray());
-        Assert.False(item.TryGetProperty("impact", out _));
-        Assert.False(item.TryGetProperty("checks", out _));
+        Assert.Equal(2, list.GetProperty("items").GetArrayLength());
+        foreach (var item in list.GetProperty("items").EnumerateArray())
+            foreach (var field in new[] { "matchesAuthor", "administrator", "inventory", "purchasedSeats", "syncedAt", "preview" })
+                Assert.False(item.TryGetProperty(field, out _));
         Assert.False((await person.Client.GetAsync($"{portal}/{row.Id}/preview", Token)).IsSuccessStatusCode);
 
         using var staff = await db.AddPartnerAsync();
-        client.DefaultRequestHeaders.Authorization = staff.DefaultRequestHeaders.Authorization;
-        Assert.Equal(NotFound, (await client.GetAsync(Path(other.Id, row.Id), Token)).StatusCode);
-        Assert.Equal(BadRequest, (await client.GetAsync(Path(customer.Id, (await Request(customer, "enable_user")).Id), Token)).StatusCode);
-        Assert.Equal(Conflict, (await client.GetAsync(Path(customer.Id, (await Request(customer, "disable_user", "cancelled")).Id), Token)).StatusCode);
+        Assert.Equal(NotFound, (await staff.GetAsync(Path(other.Id, row.Id), Token)).StatusCode);
+        foreach (var kind in new[] { "enable_user", "remove_license", "create_user" })
+            Assert.Equal(BadRequest, (await staff.GetAsync(Path(customer.Id, (await Request(customer, kind)).Id), Token)).StatusCode);
         await db.UseDatabaseAsync(d => d.Customers.Where(c => c.Id == customer.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "suspended"), Token));
-        Assert.Equal(Forbidden, (await client.GetAsync(path, Token)).StatusCode);
-        Assert.Empty(provider.Calls);
+        var suspended = await staff.GetAsync(path, Token);
+        Assert.Equal(Forbidden, suspended.StatusCode);
+        Assert.Contains("Reactivate", await suspended.Content.ReadAsStringAsync(Token));
+    }
+
+    [Theory]
+    [InlineData("completed")]
+    [InlineData("rejected")]
+    [InlineData("cancelled")]
+    public async Task Closed_requests_have_no_current_details(string status)
+    {
+        using var staff = await db.AddPartnerAsync();
+        var customer = (await db.AddCustomerAsync()).Customer;
+        var row = await Request(customer, "disable_user", status == "cancelled" ? status : "pending");
+        var root = $"/api/v1/admin/customers/{customer.Id}/change-requests/{row.Id}";
+        if (status == "rejected")
+            Assert.Equal(NoContent, (await staff.PostAsJsonAsync(root + "/decision",
+                new { action = "reject", expectedStatus = "pending", reason = "Duplicate" }, Token)).StatusCode);
+        if (status == "completed")
+        {
+            Assert.Equal(NoContent, (await staff.PostAsJsonAsync(root + "/decision",
+                new { action = "approve", expectedStatus = "pending" }, Token)).StatusCode);
+            await Preview(staff, row);
+            Assert.Equal(NoContent, (await staff.PostAsJsonAsync(root + "/complete",
+                new { confirmed = AccountRequestPolicy.Checklist(row.Kind).Select(c => c.Code) }, Token)).StatusCode);
+        }
+        Assert.Equal(Conflict, (await staff.GetAsync(root + "/preview", Token)).StatusCode);
     }
 
     [Fact]
-    public async Task No_provider_uses_only_recent_matching_purchases_and_never_treats_them_as_free()
+    public async Task Block_matches_only_the_author_and_approved_administrators_of_this_customer()
     {
         using var staff = await db.AddPartnerAsync();
-        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var customer = (await db.AddCustomerAsync("Customer.Viewer")).Customer;
+        var row = await Request(customer, "disable_user");
+        var other = (await db.AddCustomerAsync()).Customer;
+        await db.UseDatabaseAsync(d => d.Users.Where(u => u.CustomerId == other.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.Email, row.SubjectAddress), Token));
+
+        async Task Expect(bool author, string? admin)
+        {
+            var facts = await Preview(staff, row);
+            Assert.Equal(new[] { "administrator", "matchesAuthor" }, facts.EnumerateObject().Select(x => x.Name).Order());
+            Assert.Equal(author, facts.GetProperty("matchesAuthor").GetBoolean());
+            Assert.Equal(admin, facts.GetProperty("administrator").GetString());
+        }
+
+        await Expect(false, null);
+        await db.UseDatabaseAsync(d => d.Users.Where(u => u.Id == row.CreatedByUserId)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.Email, row.SubjectAddress.ToUpperInvariant()), Token));
+        await Expect(true, null);
+        using var admin = await db.AddPortalUserAsync(customer, "Customer.Admin");
+        await db.UseDatabaseAsync(d => d.CustomerIdentities.Where(i => i.CustomerId == customer.Id && i.UserId != row.CreatedByUserId)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Email, row.SubjectAddress), Token));
+        await Expect(true, "last");
+        using var second = await db.AddPortalUserAsync(customer, "Customer.Admin");
+        await Expect(true, "oneOfMany");
+        await db.UseDatabaseAsync(d => d.CustomerIdentities.Where(i => i.CustomerId == customer.Id && i.Email == null && i.Role == "Customer.Admin")
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Status, IdentityState.Pending).SetProperty(i => i.Role, (string?)null), Token));
+        await Expect(true, "last");
+        await db.UseDatabaseAsync(d => d.CustomerIdentities.Where(i => i.CustomerId == customer.Id && i.Email == row.SubjectAddress)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Status, IdentityState.Suspended), Token));
+        await Expect(true, null);
+        Assert.DoesNotContain(db.Logs, line => line.Contains(row.SubjectAddress));
+    }
+
+    [Fact]
+    public async Task Assignment_requires_all_matching_purchases_from_the_last_successful_sync()
+    {
+        using var staff = await db.AddPartnerAsync();
+        var now = DateTimeOffset.UtcNow.AddMinutes(-2);
         var customer = (await db.AddCustomerAsync(configure: c =>
         {
             c.LicensesLastSyncStatus = "success";
             c.LicensesLastSyncAttemptAt = c.LicensesLastSyncSuccessAt = now;
+            c.AllowedModules = ["change-requests"];
         })).Customer;
         var other = (await db.AddCustomerAsync()).Customer;
         var assign = await Request(customer, "assign_license");
-        var remove = await Request(customer, "remove_license");
-        var decision = $"/api/v1/admin/customers/{customer.Id}/change-requests/{remove.Id}/decision";
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(decision, new { action = "approve", expectedStatus = "pending" }, Token)).StatusCode);
-        Task<int> Add(Guid id, int? seats, string currency) => db.UseDatabaseAsync(async d =>
+        Task<int> Add(Guid id, int? seats, string currency, DateTimeOffset seen) => db.UseDatabaseAsync(async d =>
         {
             d.LicenseSubscriptions.Add(new LicenseSubscription
             {
                 Id = Guid.NewGuid(), CustomerId = id, PartnerCenterSubscriptionId = Guid.NewGuid().ToString(),
                 OfferId = "P:01", FriendlyName = "Test product", Quantity = seats, Status = "active",
-                RawPayload = JsonSerializer.Serialize(new { currency }), LastSeenAt = now
+                RawPayload = JsonSerializer.Serialize(new { currency }), LastSeenAt = seen
             });
             return await d.SaveChangesAsync(Token);
         });
-        await Add(other.Id, 999, "USD");
-        var missing = await Preview(staff, assign);
-        Check(missing, "subscription", "unknown");
-        Assert.Equal(JsonValueKind.Null, missing.GetProperty("syncedAt").ValueKind);
-        await Add(customer.Id, 12, "EUR");
-        await Add(customer.Id, 5, "USD");
-        var current = await Preview(staff, assign);
-        Assert.Contains("17", Check(current, "subscription", "passed"));
-        Assert.DoesNotContain("USD", current.ToString());
-        Assert.DoesNotContain("EUR", current.ToString());
-        Check(current, "free_seat", "unknown");
-        Check(current, "assignment", "unknown");
-        Check(current, "account", "unknown");
-        var removal = await Preview(staff, remove);
-        Check(removal, "subscription", "passed");
-        Check(removal, "assignment", "unknown");
-        Assert.Contains("lose access", removal.GetProperty("impact").GetString());
+        async Task Expect(string inventory, int? seats = null)
+        {
+            var facts = await Preview(staff, assign);
+            Assert.Equal(new[] { "inventory", "purchasedSeats", "syncedAt" }, facts.EnumerateObject().Select(x => x.Name).Order());
+            Assert.Equal(inventory, facts.GetProperty("inventory").GetString());
+            Assert.Equal(seats, facts.GetProperty("purchasedSeats").Deserialize<int?>());
+            Assert.Equal(seats == null ? null : (long?)now.ToUnixTimeSeconds(),
+                facts.GetProperty("syncedAt").Deserialize<DateTimeOffset?>()?.ToUnixTimeSeconds());
+        }
+        await Add(other.Id, 999, "USD", now);
+        await Expect("missing");
+        await Add(customer.Id, 12, "EUR", now.AddMinutes(-1));
+        await Expect("stale");
+        await db.UseDatabaseAsync(d => d.LicenseSubscriptions.Where(s => s.CustomerId == customer.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeenAt, now), Token));
+        await Add(customer.Id, 5, "USD", now);
+        await Expect("current", 17);
+        await Add(customer.Id, 1, "EUR", now.AddMinutes(1));
+        await Expect("stale");
         await db.UseDatabaseAsync(d => d.Customers.Where(c => c.Id == customer.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.LicensesLastSyncStatus, "failed"), Token));
-        Assert.Contains("sync failed", Check(await Preview(staff, remove), "subscription", "unknown"));
+        await Expect("failed");
         var old = now.AddDays(-3);
         await db.UseDatabaseAsync(d => d.Customers.Where(c => c.Id == customer.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.LicensesLastSyncStatus, "success")
                 .SetProperty(c => c.LicensesLastSyncSuccessAt, old), Token));
         await db.UseDatabaseAsync(d => d.LicenseSubscriptions.Where(s => s.CustomerId == customer.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeenAt, old), Token));
-        var stale = await Preview(staff, assign);
-        Assert.DoesNotContain("17", Check(stale, "subscription", "unknown"));
-        Assert.Equal(old.ToUnixTimeSeconds(), stale.GetProperty("syncedAt").GetDateTimeOffset().ToUnixTimeSeconds());
-        await Add(customer.Id, null, "EUR");
-        Assert.Equal(JsonValueKind.Null, (await Preview(staff, assign)).GetProperty("syncedAt").ValueKind);
-
-        var creation = await Preview(staff, await Request(customer, "create_user"));
-        Check(creation, "reserved", "passed");
-        Check(creation, "address", "unknown");
-        Check(creation, "domain", "unknown");
-        var block = await Preview(staff, await Request(customer, "disable_user"));
-        Assert.All(block.GetProperty("checks").EnumerateArray(), c => Assert.Equal("unknown", c.GetProperty("status").GetString()));
-        Assert.Equal(1, await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(e => e.CustomerId == customer.Id && e.Action == "change_request.changed", Token)));
-    }
-
-    [Fact]
-    public async Task Directory_rules_are_scoped_and_never_return_raw_facts_or_infer_a_sku()
-    {
-        var customer = (await db.AddCustomerAsync()).Customer;
-        var tenant = customer.TenantId;
-        var author = await db.UseDatabaseAsync(d => d.CustomerIdentities.Where(i => i.CustomerId == customer.Id)
-            .Select(i => i.ObjectId).SingleAsync(Token));
-        var create = await Request(customer, "create_user");
-        var disable = await Request(customer, "disable_user");
-        var assign = await Request(customer, "assign_license");
-        var provider = new FakeM365Provider().AddTenant(tenant, "example.test")
-            .ScriptDuplicateAddress(tenant, create.SubjectAddress)
-            .AddUser(tenant, new(author, disable.SubjectAddress) { Roles = ["private-role-name"], Synced = null })
-            .AddUser(tenant, new(Guid.NewGuid(), assign.SubjectAddress) { Type = M365UserType.Guest })
-            .AddSku(tenant, new(Guid.NewGuid(), "P:1", "Test product", M365SkuStatus.Enabled, 5, 0, 0, 1));
-        using var app = db.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IM365Provider>(provider)));
-        using var client = app.CreateClient();
-        using var staff = await db.AddPartnerAsync();
-        client.DefaultRequestHeaders.Authorization = staff.DefaultRequestHeaders.Authorization;
-        var creation = await Preview(client, create);
-        Check(creation, "address", "failed");
-        Check(creation, "domain", "passed");
-        var block = await Preview(client, disable);
-        Check(block, "author", "failed");
-        Check(block, "administrator", "failed");
-        Check(block, "roles", "failed");
-        Check(block, "cloud", "unknown");
-        Check(block, "account", "passed");
-        Assert.DoesNotContain("private-role-name", block.ToString());
-        Assert.DoesNotContain(author.ToString(), block.ToString());
-        Assert.DoesNotContain(tenant, block.ToString());
-        var license = await Preview(client, assign);
-        Check(license, "member", "failed");
-        Check(license, "location", "passed");
-        Check(license, "free_seat", "unknown");
-        provider.ScriptTimeout(tenant);
-        var timeout = await Preview(client, create);
-        Check(timeout, "domain", "unknown");
-        Check(timeout, "directory", "unknown");
-        provider.ScriptAnswersFrom(tenant, Guid.NewGuid().ToString(), FakeOperation.Address);
-        var mixed = await Preview(client, create);
-        Check(mixed, "address", "unknown");
-        Check(mixed, "domain", "unknown");
-        Assert.All(provider.Calls, call => Assert.Equal(tenant, call.TenantId));
-        Assert.DoesNotContain(db.Logs, line => line.Contains("private-role-name") || line.Contains(disable.SubjectAddress));
+        await Expect("stale");
+        Assert.False(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.CustomerId == customer.Id && e.Action == "change_request.changed", Token)));
     }
 }

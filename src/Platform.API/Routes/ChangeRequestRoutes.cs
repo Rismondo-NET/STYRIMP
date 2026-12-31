@@ -9,7 +9,6 @@ using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Modules.Customers;
-using Platform.Core.Modules.M365;
 using Platform.Core.Services;
 
 namespace Platform.API.Routes;
@@ -71,18 +70,22 @@ internal static class ChangeRequestRoutes
         {
             var token = http.RequestAborted;
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-            var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(c => c.Id == customerId && c.Status == "active", token);
-            if (customer == null) return Denied();
+            var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(c => c.Id == customerId, token);
+            if (customer?.Status == "suspended")
+                return message(403, "This customer is suspended. Reactivate it before changing its requests.");
+            if (customer?.Status != "active") return Denied();
             var row = await db.ChangeRequests.AsNoTracking().SingleOrDefaultAsync(r => r.CustomerId == customerId && r.Id == id, token);
             if (row == null) return message(404, "Request not found. Refresh the list.");
             if (row.Status is not ("pending" or "approved"))
                 return message(409, "This request is closed. Refresh the list.");
-            if (row.Kind is not ("assign_license" or "remove_license" or "create_user" or "disable_user"))
-                return message(400, "There is no impact preview for this request. Review the request details.");
+            if (row.Kind is not ("assign_license" or "disable_user"))
+                return message(400, "There are no additional details for this kind of request.");
 
-            var preview = await ChangeRequestPreview.BuildAsync(db, customer, row, http.RequestServices.GetService<IM365Provider>(), token);
+            var preview = row.Kind == "assign_license"
+                ? Results.Ok(await ChangeRequestPreview.SeatsAsync(db, customer, row, token))
+                : Results.Ok(await ChangeRequestPreview.MatchesAsync(db, customer, row, token));
             await tx.CommitAsync(token);
-            return Results.Ok(preview);
+            return preview;
         }
 
         async Task<IResult> Page(Guid? customerId, HttpContext http, PlatformDbContext db)

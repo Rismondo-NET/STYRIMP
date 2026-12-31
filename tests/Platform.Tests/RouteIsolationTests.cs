@@ -70,7 +70,10 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
     public void Change_requests_require_the_dedicated_module_and_separate_staff_routes()
     {
         var routes = _endpoints.Where(e => RoutePattern(e).Contains("/change-requests")).ToArray();
-        Assert.Equal(8, routes.Length);
+        Assert.Equal(9, routes.Length);
+        var preview = Assert.Single(routes, route => RoutePattern(route).EndsWith("/preview", StringComparison.Ordinal));
+        Assert.Equal("GET /api/v1/admin/customers/{customerId:guid}/change-requests/{id:guid}/preview", Describe(preview));
+        Assert.NotNull(preview.Metadata.GetMetadata<IAuthorizeData>());
         foreach (var route in routes)
         {
             Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());

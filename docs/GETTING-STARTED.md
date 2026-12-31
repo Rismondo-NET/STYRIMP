@@ -368,17 +368,17 @@ If a check shows that an approved change cannot be made safely, reject the reque
 explain why. This frees the address or target for another request. Only confirm completion
 after verifying the result in Microsoft 365.
 
-In the partner console, open a pending or approved request and choose **Preview impact**.
-This is available for assigning or removing a license, creating a user and blocking sign-in.
-The preview explains what would change and what to check by hand. **Passed** applies only to
-the check beside it. Investigate **Failed** and verify **Not checked** in Microsoft 365.
-A recent license sync can show purchased seats. If the inventory is missing or out of date,
-sync licenses and reopen the preview. The preview never changes the request or ticks the checklist.
+Open a pending or approved request in the partner console to see how assigning or removing
+a license, creating a user or blocking sign-in could affect the person. For an assignment,
+the drawer shows purchased seats and the inventory time if the last sync is current.
+Check free seats in Microsoft 365. For a sign-in block, STYRIMP warns if the address matches
+the author or an approved customer administrator. If the last approved administrator matches,
+make sure another administrator has access first.
 
-Partner administrators should verify the tenant and addresses in Microsoft 365, check every
-safeguard for the requested change, make the change manually and verify the result before
-marking it complete. STYRIMP cannot verify directory accounts, permissions or free seats.
-The license list shows owned seats at the last sync. Never purchase seats to fulfil a request.
+**STYRIMP does not read the customer's directory.** A sign-in address can differ from an
+address saved in STYRIMP. Even without a warning, verify the tenant, accounts and permissions
+in Microsoft 365. Make the change manually and verify the result before marking it complete.
+Never purchase seats to fulfil a request.
 For a new account, arrange secure password handover separately. Keep shared mailbox sign-in
 blocked and check licensing for storage, archive and hold. Leave at least one group owner.
 
