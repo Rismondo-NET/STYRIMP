@@ -252,6 +252,20 @@ public sealed class InventoryRefreshTests(DatabaseFactory host) : IClassFixture<
             e.Action == prefix + "failed" && e.CreatedAt <= DateTimeOffset.UtcNow, Token)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_remembered_failure_ahead_of_a_corrected_clock_does_not_block_the_next_read(bool devices)
+    {
+        var c = await host.AddCustomerAsync();
+        host.PartnerCenter.Subscriptions[c.Customer.PartnerCenterId] = [];
+        // Only the process holds this time. It stays there when the server clock is set back.
+        var failures = (System.Collections.Concurrent.ConcurrentDictionary<(Guid, bool), DateTimeOffset>)typeof(InventoryRefresh)
+            .GetField("failures", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(Refresh)!;
+        failures[(c.Customer.Id, devices)] = DateTimeOffset.UtcNow.AddDays(2);
+        Assert.Equal("synced", (await Refresh.RunAsync(c.Customer.Id, devices, token: Token)).Outcome);
+    }
+
     [Fact]
     public async Task A_device_row_dated_in_the_future_does_not_hide_a_current_one()
     {

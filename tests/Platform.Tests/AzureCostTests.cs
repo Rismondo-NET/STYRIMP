@@ -665,6 +665,39 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     }
 
     [Fact]
+    public async Task Slow_answers_for_one_period_never_keep_the_other_from_its_turn()
+    {
+        await Start();
+        var turns = new List<string>();
+        var clock = new ManualClock();
+        using var fake = new Fake(async request =>
+        {
+            var period = request.Method == HttpMethod.Post
+                ? (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!
+                : request.RequestUri!.Segments.Last();
+            turns.Add(period);
+            // Each answer uses up the time of its run and asks to wait longer than the run may last.
+            clock.Advance(TimeSpan.FromSeconds(125));
+            var answer = request.Method == HttpMethod.Post ? Accepted(period) : Json(new { status = "running" });
+            answer.Headers.RetryAfter = new(TimeSpan.FromMinutes(3));
+            return answer;
+        });
+        for (var run = 0; run < 6; run++)
+        {
+            clock = new ManualClock();
+            await Run(fake, clock: clock);
+            // Let the waiting times pass without sleeping. Their order stays.
+            await host.UseDatabaseAsync(async db =>
+            {
+                await db.Set<AzureCostOperation>().Where(x => x.PollAt != null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, x => x.PollAt!.Value.AddMinutes(-5)));
+                return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+            });
+        }
+        Assert.Equal(["current", "last", "current", "last", "current", "last"], turns);
+    }
+
+    [Fact]
     public async Task Refused_local_access_is_a_storage_failure_without_a_path()
     {
         await Start();

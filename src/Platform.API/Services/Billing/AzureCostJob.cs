@@ -84,7 +84,10 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         var currency = await db.BillingSettings.Select(x => x.Currency).SingleAsync(token);
         var deadline = now.AddMinutes(2);
         string? left = null;
-        foreach (var period in new[] { "current", "last" })
+        // The period that has been due longest goes first, so a slow one cannot keep the other from its turn. "current" wins a tie.
+        var periods = (await db.Set<AzureCostOperation>().AsNoTracking().ToListAsync(token))
+            .OrderBy(DueAt).ThenBy(x => x.Period, StringComparer.Ordinal).Select(x => x.Period).ToArray();
+        foreach (var period in periods)
         {
             db.ChangeTracker.Clear();
             try
@@ -174,8 +177,10 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
     // Wake for the first period that may continue. A delay holds back only its own period.
     // The daily run counts from the start, so a run that passes 03:00 UTC does not skip it.
     internal static DateTimeOffset NextAttempt(IEnumerable<AzureCostOperation> pending, DateTimeOffset started, DateTimeOffset now) =>
-        pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
-            .Append(Daily(started)).Min();
+        pending.Select(x => DueAt(x) ?? now.AddMinutes(5)).Append(Daily(started)).Min();
+
+    // The later of both waiting times. Null when the period may continue at once, which sorts first.
+    private static DateTimeOffset? DueAt(AzureCostOperation x) => x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt;
 
     /// <summary>
     /// When the job continues a failed period: at RetryAt, but the daily run at 03:00 UTC clears RetryAt, and never before

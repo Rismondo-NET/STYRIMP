@@ -256,7 +256,7 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
 
             var now = DateTimeOffset.UtcNow;
             var retry = PauseUntil();
-            if (failures.TryGetValue((id, devices), out var recent) && (failed == null || recent > failed)) failed = recent;
+            if (failures.TryGetValue((id, devices), out var recent) && recent <= ahead && (failed == null || recent > failed)) failed = recent;
             if (failed is { } at && (last == null || last > ahead || at > last) && at.AddMinutes(5) > retry) retry = at.AddMinutes(5);
             if (retry > now) return new("waiting", last, retry);
             if (last > now - Limit(devices, reason) && last <= ahead) return new("current", last);
