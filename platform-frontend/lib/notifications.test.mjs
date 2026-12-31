@@ -20,7 +20,7 @@ test("only partner administrators see the notification command, activity link or
 })
 
 test("the proxy covers the settings and test URLs and requires an exact origin for both writes", () => {
-  for (const path of ["/api/v1/admin/webhooks", "/api/v1/admin/webhooks/id/rotate", notificationPath, notificationPath + "/test", notificationPath + "/preview", notificationPath + "/branding", "/api/v1/admin/NOTIFICATIONS/test?x=1", "/api/v1/admin/%6eotifications"]) {
+  for (const path of ["/api/v1/admin/webhooks", "/api/v1/admin/webhooks/id/rotate", notificationPath, notificationPath + "/test", notificationPath + "/license-reminders/customer/subscription", notificationPath + "/preview", notificationPath + "/branding", "/api/v1/admin/NOTIFICATIONS/test?x=1", "/api/v1/admin/%6eotifications"]) {
     const url = origin + path
     assert.ok(isNotificationPath(url))
     assert.ok(canProxyNotifications({ ...request, url }, "POST", admin.roles))
@@ -101,4 +101,17 @@ test("email branding sends no server credentials and customer-only delivery need
   assert.deepEqual(logoSize(2400, 400), [1200, 200])
   assert.deepEqual(logoSize(800, 1600), [200, 400])
   assert.deepEqual(logoSize(80, 60), [80, 60])
+})
+
+test("license reminders default off and the lead stays inside the planning window", () => {
+  const values = formValues({ enabled: true, recipients: [], host: "", from: "", username: "", port: 587, security: "starttls" })
+  assert.equal(values.renewalReminders, false)
+  assert.equal(values.returnWindowReminders, false)
+  assert.equal(values.renewalLeadDays, 30)
+  for (const days of [0, 7, 8.5, 61, NaN]) assert.match(serverError({ ...values, renewalLeadDays: days }), /8 to 60/)
+  for (const days of [8, 30, 60]) {
+    const changed = { ...values, renewalLeadDays: days, renewalReminders: true, returnWindowReminders: true }
+    assert.deepEqual(formValues(changed), changed)
+    assert.equal(serverError(changed), "")
+  }
 })

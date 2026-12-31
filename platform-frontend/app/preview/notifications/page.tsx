@@ -14,6 +14,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
   return <PortalShell {...previewScope(customerId)} preview previewClientSecrets={buildClientSecretsFixture()} variant="admin" active="settings"
     me={{ displayName: "Partner administrator", roles: ["Partner.Admin"] }}>
     <Notifications preview initial={{
+      renewalReminders: false, returnWindowReminders: false, renewalLeadDays: 30,
       customerEnabled: configured && state !== "off", logoPresent: false,
       brandName: state === "branded" ? "Example IT" : "", brandColor: state === "branded" ? "#164675" : "",
       brandFooter: state === "branded" ? "Contact your service desk for help with a request." : "",

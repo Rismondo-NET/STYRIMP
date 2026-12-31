@@ -35,7 +35,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 var due = await db.NotificationOutbox.FromSql($"""
                     SELECT * FROM notification_outbox
                     WHERE due_at <= {now} AND NOT (id = ANY({skipped.ToArray()})) AND status IN ('waiting', 'sending', 'typed_waiting', 'typed_sending')
-                    AND (kind IS NULL OR kind IN ('renewal_request','renewal_decision','renewal_reminder'))
+                    AND (kind IS NULL OR kind IN ('renewal_request','renewal_decision','renewal_reminder','license_notice'))
                     AND (decision IS NULL OR (NOT {held} AND EXISTS (
                         SELECT FROM license_commerce_actions a JOIN customers c ON c.id = a.customer_id
                         WHERE a.id = notification_outbox.request_id AND NOT c.access_hold)))
@@ -49,7 +49,33 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 settings = await db.NotificationSettings.FromSqlRaw("SELECT * FROM notification_settings FOR SHARE")
                     .AsNoTracking().SingleAsync(token);
                 var problem = mail.SetupMessage(settings);
-                if (row.Kind != null)
+                NotificationMessage? digest = null;
+                if (row.Kind == LicenseNoticeJob.Kind)
+                {
+                    if (row.Status == "typed_waiting")
+                    {
+                        var recipient = NotificationMail.ValidAddress(row.Recipient) &&
+                            settings.Recipients.Contains(row.Recipient, StringComparer.OrdinalIgnoreCase);
+                        var check = await LicenseNoticeDelivery.CheckAsync(db, row.BatchId, settings, now, token);
+                        if (check == null) { skipped.Add(row.Id); continue; }
+                        if (recipient && check.Deferred.Count > 0)
+                            await LicenseNoticeDelivery.DeferAsync(db, audit, row, check, now, token);
+                        var retire = !recipient || check.Ready.Count == 0 && check.Deferred.Count == 0;
+                        if (retire) db.NotificationOutbox.Remove(row);
+                        if (retire || check.Skipped > 0)
+                            await audit.WriteAsync(null, null, "notifications.skipped", "notification_delivery", row.Id,
+                                "success", new { row.BatchId, recipientRemoved = !recipient, skippedCount = check.Skipped }, token);
+                        if (!recipient || check.Ready.Count == 0)
+                        {
+                            await tx.CommitAsync(token);
+                            handled++;
+                            continue;
+                        }
+                        if (problem == null)
+                            digest = LicenseNoticeDigest.Compose(check.Ready, [row.Recipient], ConsoleAddress())[row.Recipient];
+                    }
+                }
+                else if (row.Kind != null)
                 {
                     // Delete holds the parent lock first and cascades to the outbox. Skip that
                     // claim instead of waiting for the parent while holding the delivery lock.
@@ -111,8 +137,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                     continue;
                 }
 
-                message = row.RequestId is Guid id ? await RequestMessageAsync(id, row, token)
-                    : await AccessOrTestMessageAsync(row.BatchId, token);
+                message = digest ?? (row.RequestId is Guid id ? await RequestMessageAsync(id, row, token)
+                    : await AccessOrTestMessageAsync(row.BatchId, token));
                 message = message.Branded(settings);
                 row.Status = row.Kind == null ? "sending" : "typed_sending";
                 row.Attempts++;

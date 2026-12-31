@@ -2068,10 +2068,10 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   `passwordPresent`, nullable `passwordChangedAt`, `configured`, nullable
   `setupMessage`, `jobsEnabled`, nullable `nextTestAt` and nullable `lastDelivery`.
   Configured means the saved settings are usable locally. The test checks SMTP.
-  The latest request or test reports `status` (waiting, sent or failed), nullable
+  The latest staff delivery or test reports `status` (waiting, sent or failed), nullable
   `reason`, `at` (UTC), `test` (boolean), `sent` and `total` recipient counts.
   Sent requires confirmed SMTP acceptance for all recipients. `requestDeliveries`
-  lists the five most recent customer request batches (access, license or Azure), newest first. Nullable
+  lists the five most recent staff batches (access, license, Azure or license reminders), newest first. Nullable
   `lastTest` reports the latest test separately. Both use the same delivery fields.
   These counts and `lastDelivery` exclude customer updates. Staff mail needs
   `enabled`, saved recipients, `configured` and `jobsEnabled`. Additional fields
@@ -2087,6 +2087,20 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   to remove it. Host, port, security and username changes require re-entry while
   a password is stored. Credentials require STARTTLS. This endpoint preserves
   customer mail and branding settings and returns the GET shape.
+  GET also returns `renewalReminders` and `returnWindowReminders` (booleans,
+  both initially false) and `renewalLeadDays` (integer 8–60, initially 30).
+  POST accepts these fields and preserves omitted settings. An out-of-range
+  lead returns 400 `INVALID_LEAD_DAYS`. Both reminders require `enabled`.
+- `GET /api/v1/admin/notifications/license-reminders/{customerId}/{subscriptionId}`
+  uses the local subscription row ID. It lists recorded deadlines matching the
+  current dates, one per occurrence, with `noticeId`, `returnWindow`, `occurrence`
+  (inclusive YYYY-MM-DD or exact UTC return deadline), nullable `dismissedAt`
+  and `canRestore`. No recorded deadline gives an empty array.
+- POST to the same URL with `{ noticeId, dismiss }` (UUID and boolean) dismisses
+  all stages for that occurrence for all staff or restores them within 30 days.
+  Returns the updated list. A missing or mismatched subscription or deadline
+  returns 404. A repeated change or expired restore returns 409. Both operations
+  require the exact role `Partner.Admin` and are audited.
 - `POST /api/v1/admin/notifications/branding` saves `customerEnabled` (boolean),
   `brandName` (up to 60 characters), `brandFooter` (up to 300) and `brandColor`
   (empty or `#RRGGBB`). All four are required. Text must have no controls or
@@ -2097,6 +2111,7 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
 - `POST /api/v1/admin/notifications/preview` accepts the same body and renders
   `{ subject, html }` with the proposed branding and an embedded image. The
   sandboxed preview saves nothing, queues nothing and does not contact SMTP.
+  Append `?sample=license` for a fictional license digest with both deadline types.
 - `POST /api/v1/admin/notifications/test` with `{}` queues a test for all saved
   recipients even when automatic notifications are off. Returns 202 with
   `nextTestAt` and the waiting `lastDelivery`. The limit is one accepted test per installation per 30 seconds.
@@ -2107,6 +2122,25 @@ rights 403, missing setup or required password re-entry 409, oversized settings
 Settings changes, tests and delivery outcomes are administrator-only activity
 with destination `notifications`. Audits use changed field names and counts.
 Neither password nor ciphertext is returned, logged or included in audit details.
+
+At minute 50 each hour UTC, staff license reminders queue up to 20 new
+deadlines per saved recipient in one digest across eligible customers. The earliest
+come first. Overflow remains unrecorded for the next check. One additional
+deferred batch can resume per check. The batch with the nearest ready deadline
+goes first. Term reminders use the lead setting,
+then 7, 1 and 0 Vienna calendar days before term end. Return reminders use 48
+and 24 elapsed hours. Only the most urgent current stage is queued. A changed
+action or lead does not repeat a stage. Open renewal requests have their own
+reminders and exclude the term from the digest. The sender checks each stage,
+inventory, dismissal, settings and recipient again on each attempt. A busy customer
+leaves the digest queued for the next worker run. Failed or stale inventory, a
+disabled reminder or a shorter lead can defer some or all deadlines. Deferred
+deliveries report `waiting` with a reason. The reason indicates when staff
+notifications or the relevant reminders are off. Deferred deliveries keep the
+remaining recipients and SMTP attempt counts. The verified part goes out
+separately. STYRIMP audits skips, deferrals and resumptions. It retires obsolete
+deliveries without counting them as sent, failed or a test. No prices or request
+notes appear in the digest.
 
 Customer license and Azure requests snapshot enabled recipients in the request
 transaction. Partner requests never queue mail. The separate `customerEnabled`

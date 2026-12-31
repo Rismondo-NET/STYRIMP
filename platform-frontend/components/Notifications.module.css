@@ -59,3 +59,7 @@
 @media (max-width: 500px) {
   .sample iframe { height: 500px; }
 }
+.sample iframe[data-license="true"] { height: 720px; }
+@media (max-width: 500px) {
+  .sample iframe[data-license="true"] { height: 960px; }
+}
