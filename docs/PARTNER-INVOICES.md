@@ -185,7 +185,7 @@ name. Keep the invoice, customer information and download links private.
 | Saving | Check disk space and the database. If the message names duplicate tenant records, review the customer records. |
 
 Microsoft describes [invoice-only tax and differences caused by rounding](https://learn.microsoft.com/en-us/partner-center/billing/read-your-bill).
-For example, two lines can add up to 20.00 before tax and 22.01 with line taxes.
+As a made-up example, two lines add up to 20.00 before tax and 22.01 with line taxes.
 A listed amount of 20.00 verifies the subtotal. A listed amount of 22.00 matches
 neither sum, so the import stops even though the difference is only 0.01.
 Check the [charges and credits](https://learn.microsoft.com/en-us/partner-center/billing/recon-file-charge-types)
@@ -199,7 +199,8 @@ the problem, choose **Check now** to include those invoices again. STYRIMP reads
 list and retries eligible invoices one at a time, keeping the usual pauses and any
 wait Microsoft requested. If a repeat import fails, the comparison for that invoice
 waits. When **Import one invoice** succeeds with a verified amount, the comparison
-is available again immediately. Other skipped invoices stay skipped. Earlier failures
+is available again immediately. The daily reset and **Check now** also make it available
+if the stored invoice still matches the list. Other skipped invoices stay skipped. Earlier failures
 are recorded in **Activity**.
 
 | Status or symptom | What to do |

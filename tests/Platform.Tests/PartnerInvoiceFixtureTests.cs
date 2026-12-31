@@ -187,7 +187,7 @@ public sealed partial class PartnerInvoiceTests
                 Assert.Equal(price, check.GetProperty("expected").GetDecimal());
                 Assert.Equal(8.37m - price, check.GetProperty("delta").GetDecimal());
             }
-            else Assert.Equal("The invoice export is partial.", check.GetProperty("reason").GetString());
+            else Assert.Equal("The stored invoice is not verified against the current listed amount.", check.GetProperty("reason").GetString());
         }
         await Tick(fake, adapter);
         await Tick(fake, adapter);
@@ -418,10 +418,10 @@ public sealed partial class PartnerInvoiceTests
         using var correction = ExportFiles(number, 1, _ => new ByteArrayContent(Zip(Line(number, customer.TenantId, "USD",
             credit with { Subtotal = amount, Total = amount }))));
         await Tick(correction, updated);
-        await AssertStored(number, oldDate, "EUR", customer, previous, "The invoice export is partial.", null);
+        await AssertStored(number, oldDate, "EUR", customer, previous, "The stored invoice is not verified against the current listed amount.", null);
         await Tick(correction, updated);
         Assert.Equal("invalid:invoice-total.medium.one", (await ImportState()).Problem);
-        await AssertStored(number, oldDate, "EUR", customer, previous, "The invoice export is partial.", null);
+        await AssertStored(number, oldDate, "EUR", customer, previous, "The stored invoice is not verified against the current listed amount.", null);
 
         amount = -5m;
         await ConfigureImport(true);
@@ -432,6 +432,89 @@ public sealed partial class PartnerInvoiceTests
         await Tick(correction, updated);
         await Tick(correction, updated);
         await AssertStored(number, newDate, "USD", customer, [credit], Adjustment);
+        await ConfigureImport(false);
+    }
+
+    [Fact]
+    public async Task Daily_reset_during_a_download_is_not_undone_by_the_verified_import()
+    {
+        const string number = "RACE";
+        var day = Regions.Month;
+        var customer = (await host.AddCustomerAsync()).Customer;
+        Charge[] lines = [new(5, 1, 6)];
+        var bytes = Zip(Line(number, customer.TenantId, "EUR", lines[0]));
+        using var adapter = Listed(number, day, "EUR", 6);
+        var reset = false;
+        Fake? holder = null;
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Post) return new(HttpStatusCode.Accepted)
+                { Headers = { Location = new Uri("https://graph.microsoft.com/v1.0/reports/partners/billing/operations/op") } };
+            if (request.RequestUri!.Host == "graph.microsoft.com")
+                return Json(new { status = "succeeded", resourceLocation = new { partnerTenantId = partner,
+                    rootDirectory = "https://example.blob.core.windows.net/test", sasToken = "sig=x", dataFormat = "compressedJSONLines",
+                    blobCount = 1, blobs = new[] { new { name = "0.gz" } } } });
+            if (reset)
+            {
+                await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s =>
+                    s.SetProperty(x => x.LastMaintenance, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1)), Token));
+                await Run(holder!, adapter);
+                Assert.Empty((await ImportState()).FailedInvoices);
+            }
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        });
+        holder = fake;
+        await ConfigureImport(true);
+        await Tick(fake, adapter);
+        await Tick(fake, adapter);
+        await Requeue(number);
+        await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s =>
+            s.SetProperty(x => x.FailedInvoices, new[] { number, "OTHER" }), Token));
+        await Tick(fake, adapter);
+        reset = true;
+        await Tick(fake, adapter);
+        var state = await ImportState();
+        await ConfigureImport(false);
+        Assert.Null(state.InvoiceNumber);
+        Assert.Empty(state.FailedInvoices);
+    }
+
+    [Fact]
+    public async Task Unverified_single_import_keeps_the_failure_and_is_not_exported_again_that_day()
+    {
+        const string number = "WORKAROUND";
+        var day = Regions.Month;
+        var customer = (await host.AddCustomerAsync()).Customer;
+        using var adapter = Listed(number, day, "EUR", 22m);
+        using var fake = ExportFiles(number, 1, _ => new ByteArrayContent(Zip(Line(number, customer.TenantId, "EUR", new(20, 0, 20)))));
+        await ConfigureImport(true);
+        await Tick(fake, adapter);
+        await Tick(fake, adapter);
+        Assert.Equal("invalid:invoice-total.large.one", (await ImportState()).Problem);
+        await AssertAbsent(number);
+        using var original = await host.AddPartnerAsync();
+        await using var api = host.Factory.WithWebHostBuilder(_ => { });
+        api.Services.GetRequiredService<IConfiguration>()["Hangfire:ServerEnabled"] = "true";
+        using var admin = api.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = original.DefaultRequestHeaders.Authorization;
+        await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s =>
+            s.SetProperty(x => x.LastAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-2)), Token));
+        Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsJsonAsync(Root + "/sync/run",
+            new { revision = (await ImportState()).Revision, invoiceNumber = number, invoiceDate = day }, Token)).StatusCode);
+        await Tick(fake, adapter);
+        await Tick(fake, adapter);
+        var state = await ImportState();
+        Assert.Null(state.Problem);
+        Assert.Equal(number, Assert.Single(state.FailedInvoices));
+        var stored = await host.UseDatabaseAsync(db => db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == number, Token));
+        Assert.False(stored.Complete);
+        await Tick(fake, adapter);
+        Assert.Equal("incomplete", (await ImportState()).Problem);
+        await ConfigureImport(true);
+        await Tick(fake, adapter);
+        await Tick(fake, adapter);
+        Assert.Equal("invalid:invoice-total.large.one", (await ImportState()).Problem);
+        Assert.Equal(1, await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceLine>().CountAsync(x => x.InvoiceNumber == number, Token)));
         await ConfigureImport(false);
     }
 }
