@@ -31,7 +31,7 @@ internal sealed record SalesCustomer(Guid Id, string Name, bool MarkupMissing, D
     public bool Incomplete => InventoryStale || Unpriced > 0;
 }
 
-internal sealed record RecurringSales(DateTimeOffset AsOf, SalesCustomer[] Customers, SalesTotal[] Totals)
+internal sealed record RecurringSales(DateTimeOffset AsOf, SalesCustomer[] Customers, SalesTotal[] Totals, int NotIncluded)
 {
     public bool Incomplete => Customers.Any(c => c.Incomplete);
     public int Unpriced => Totals.Sum(t => t.Unpriced);
@@ -45,12 +45,14 @@ internal sealed partial class EstimateService
         var day = DateOnly.FromDateTime(now.UtcDateTime);
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
         var settings = await db.BillingSettings.AsNoTracking().SingleAsync(token);
-        // A customer without Licenses and without stored subscriptions is not billed here. It must not keep the report incomplete.
-        var customers = await db.Customers.AsNoTracking().Where(c => c.Status == "active" &&
-                (c.AllowedModules.Contains("licenses") || ActiveSubscriptions().Any(s => s.CustomerId == c.Id))).OrderBy(c => c.Name).ThenBy(c => c.Id)
+        // Without the Licenses module no scheduled read fills in subscriptions. Such a customer would keep the report
+        // incomplete forever, so it is counted apart until something is stored.
+        var active = await db.Customers.AsNoTracking().Where(c => c.Status == "active").OrderBy(c => c.Name).ThenBy(c => c.Id)
             .Select(c => new { c.Id, c.Name, Market = c.BillingMarket ?? settings.Market,
-                Markup = c.BillingMarkupPercent ?? settings.MarkupPercent, c.LicensesLastSyncSuccessAt, c.LicensesLastSyncStatus })
+                Markup = c.BillingMarkupPercent ?? settings.MarkupPercent, c.LicensesLastSyncSuccessAt, c.LicensesLastSyncStatus,
+                Listed = c.AllowedModules.Contains("licenses") || ActiveSubscriptions().Any(s => s.CustomerId == c.Id) })
             .ToListAsync(token);
+        var customers = active.Where(c => c.Listed).ToList();
         var ids = customers.Select(c => c.Id).ToArray();
         var subscriptions = await ActiveSubscriptions().Where(s => ids.Contains(s.CustomerId)).ToListAsync(token);
         var identified = subscriptions.Select(s => (Sub: s, Key: Pricing.Identify(s))).ToLookup(pair => pair.Sub.CustomerId);
@@ -81,6 +83,6 @@ internal sealed partial class EstimateService
             return new SalesCustomer(customer.Id, customer.Name, customer.Markup == null, read, customer.LicensesLastSyncStatus,
                 stale, SalesTotal.Group(lines));
         }).ToArray();
-        return new(now, result, SalesTotal.Group(all));
+        return new(now, result, SalesTotal.Group(all), active.Count(c => !c.Listed && c.LicensesLastSyncSuccessAt == null));
     }
 }

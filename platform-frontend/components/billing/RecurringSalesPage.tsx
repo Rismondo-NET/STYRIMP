@@ -92,11 +92,14 @@ function SalesInventory({ report }: { report: RecurringSales }) {
 
 export default function RecurringSalesPage({ report }: { report: RecurringSales | null }) {
   const stale = report?.customers.filter(c => c.inventoryStale).length ?? 0
+  const omitted = report?.notIncluded ? <p className="notice-banner notice-banner-info">
+    {count(report.notIncluded)} active {report.notIncluded === 1 ? "customer is" : "customers are"} not included. Licenses is off and no subscriptions have been read.
+  </p> : null
   return <section className="billing-page">
     <h1 className="page-heading">Billing</h1>
     <BillingTabs tab="recurring-sales" />
     {!report ? <div role="alert" className="empty-panel">Recurring sales could not be loaded. Reload the page to try again.</div>
-      : !report.customers.length ? <div className="empty-panel">No active customers with licenses. Turn on Licenses for a customer and sync to see estimates.</div> : <>
+      : !report.customers.length ? <><div className="empty-panel">No active customers with licenses. Turn on Licenses for a customer and sync to see estimates.</div>{omitted}</> : <>
         <div className="billing-heading">
           <h2>Active customers with licenses · {count(report.customers.length)}</h2>
           <p>Calculated {date(report.asOf, true)} Vienna time</p>
@@ -107,6 +110,7 @@ export default function RecurringSalesPage({ report }: { report: RecurringSales 
           {stale > 0 && `Inventory is missing or may be out of date for ${count(stale)} ${stale === 1 ? "customer" : "customers"}. `}
           Open a customer to check the details.
         </p>}
+        {omitted}
         {report.totals.length ? <>
           <p className="billing-note">Totals cover all these customers, regardless of filters. Only subscriptions with both prices count. Margin % is margin divided by selling price.</p>
           {report.totals.map(total => summary(total, stale > 0))}

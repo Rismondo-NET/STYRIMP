@@ -46,6 +46,10 @@ check the last successful read, missing markup and any known cost excluded
 from the estimate. Choose **Open estimate** to check the subscriptions.
 Sync licenses or check the current price list and markup as needed.
 
+A customer with the Licenses module off appears only while active
+subscriptions are stored. If its licenses were never read, a note counts it
+as not included. Turn on Licenses and sync to add it.
+
 Search, filter by billing cycle or select **Incomplete** to narrow the rows.
 The totals still cover all listed customers. **Export CSV** includes all
 matching rows in the selected order, with the chosen columns, currency,

@@ -8,7 +8,7 @@ export function sampleSales(customers: { id: string; name: string }[], state?: s
   const annual: SalesTotal = { ...monthly, billingCycle: "ANNUAL", subscriptions: 1, unpriced: 0, sellingPrice: 810, partnerCost: 720, margin: 90 }
   const totals = customers.length && state !== "unsynced" ? [annual, monthly] : []
   return {
-    asOf, unpriced: totals.length ? 1 : 0, incomplete: !!customers.length, totals,
+    asOf, notIncluded: state === "not-included" ? 3 : 0, unpriced: totals.length ? 1 : 0, incomplete: !!customers.length, totals,
     customers: customers.map(({ id, name }, index) => ({
       id, name, totals: index ? [] : totals, markupMissing: false, incomplete: !index || !totals.length || state === "failed",
       unpriced: index || !totals.length ? 0 : 1, inventoryStale: !totals.length || state === "failed",

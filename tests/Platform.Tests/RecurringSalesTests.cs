@@ -64,6 +64,7 @@ public sealed class RecurringSalesTests(DatabaseFactory host) : IClassFixture<Da
         var never = await host.AddCustomerAsync();
         var future = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = DateTimeOffset.UtcNow.AddHours(3));
         var devicesOnly = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["autopilot"]);
+        await host.AddCustomerAsync(configure: c => { c.AllowedModules = ["autopilot"]; c.LicensesLastSyncSuccessAt = read; });
         var suspended = await host.AddCustomerAsync(configure: c => c.Status = "suspended");
         await BillingDatabaseTests.Import(admin, BillingTests.Header + BillingTests.Row +
             BillingTests.Row.Replace("Monthly", "Annual") + BillingTests.Row.Replace("EUR,120.06", "GBP,999"));
@@ -89,6 +90,7 @@ public sealed class RecurringSalesTests(DatabaseFactory host) : IClassFixture<Da
         SalesCustomer Customer(SignedInCustomer owner) => report.Customers.Single(c => c.Id == owner.Customer.Id);
         Assert.DoesNotContain(report.Customers, c => c.Id == suspended.Customer.Id);
         Assert.DoesNotContain(report.Customers, c => c.Id == devicesOnly.Customer.Id);
+        Assert.Equal(1, report.NotIncluded);
         Assert.True(Customer(future).InventoryStale);
         Assert.True(Customer(first).Incomplete);
         Assert.False(Customer(first).InventoryStale);
