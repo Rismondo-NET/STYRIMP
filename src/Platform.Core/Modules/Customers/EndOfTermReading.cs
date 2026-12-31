@@ -241,7 +241,9 @@ public sealed record EndOfTermStored(EndOfTermReading? Reading = null, DateTimeO
         var failed = FailedAt <= limit ? FailedAt : null;
         attemptedAt = EndOfTermReading.Microseconds(attemptedAt);
         if (fresh == null) return this with { FailedAt = failed > attemptedAt ? failed : attemptedAt };
-        if (Reading is { } kept && kept.ReadAt <= limit && kept.ReadAt >= fresh.ReadAt) return this;
+        // At the same time an answer that names no instruction wins, whichever was stored first.
+        if (Reading is { } kept && kept.ReadAt <= limit && (kept.ReadAt > fresh.ReadAt ||
+            kept.ReadAt == fresh.ReadAt && (fresh.Action != "unknown" || kept.Action == "unknown"))) return this;
         return new(fresh, failed >= fresh.ReadAt ? failed : null, UnsavedAt > fresh.ReadAt ? UnsavedAt : null);
     }
 }

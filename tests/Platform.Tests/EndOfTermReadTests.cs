@@ -456,6 +456,26 @@ public sealed class EndOfTermReadTests
     }
 
     [Fact]
+    public void An_answer_without_an_instruction_wins_on_equal_times_in_either_order()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var read = new EndOfTermRead(item.CustomerId, "customer", item.Id, Guid.NewGuid(), Today.AddDays(20));
+        var at = Now.AddHours(-1);
+        var known = new EndOfTermReading("cancel", Today.AddDays(20), null, at);
+        var unknown = known with { Action = "unknown" };
+
+        foreach (var (first, second) in new[] { (known, unknown), (unknown, known) })
+        {
+            var stored = new EndOfTermStored(first);
+            Assert.Equal("unknown", stored.Apply(new(read, EndOfTermResult.Read, at, second), Now).View(item, Now)!.State);
+            Assert.Equal("unknown", stored.Displayed(item, new(null, new(second.Action), null, End(20)), at, Now).State);
+        }
+        // Two known answers of the same time: the stored one stays.
+        Assert.Equal("cancel", new EndOfTermStored(known)
+            .Apply(new(read, EndOfTermResult.Read, at, known with { Action = "renew" }), Now).View(item, Now)!.State);
+    }
+
+    [Fact]
     public void An_unsaved_failure_at_the_time_of_the_stored_value_is_unknown()
     {
         var item = Candidate(Customer(), 20).Subscription;
