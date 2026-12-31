@@ -277,6 +277,13 @@ public sealed class AzureRouteTests(DatabaseFactory host) : IClassFixture<Databa
                 .SetProperty(c => c.LicensesLastSyncSuccessAt, DateTimeOffset.UtcNow.AddHours(-hours)), Token));
             Assert.Equal(stale, (await viewer.Client.GetFromJsonAsync<JsonElement>(PathFor(customer), Token)).GetProperty("inventoryStale").GetBoolean());
         }
+        // A time ahead of the clock proves nothing about the inventory. A little clock drift is accepted.
+        foreach (var (minutes, stale) in new[] { (1, false), (60, true) })
+        {
+            await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == customer.Id).ExecuteUpdateAsync(
+                set => set.SetProperty(c => c.LicensesLastSyncSuccessAt, DateTimeOffset.UtcNow.AddMinutes(minutes)), Token));
+            Assert.Equal(stale, (await viewer.Client.GetFromJsonAsync<JsonElement>(PathFor(customer), Token)).GetProperty("inventoryStale").GetBoolean());
+        }
         Assert.Equal("suspended", response.GetProperty("plans")[0].GetProperty("status").GetString());
         Assert.DoesNotContain("internal-only", response.GetRawText());
     }

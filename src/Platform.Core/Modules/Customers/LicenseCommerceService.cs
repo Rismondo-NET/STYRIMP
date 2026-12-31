@@ -105,6 +105,9 @@ public sealed partial class LicenseCommerceService(
         if (!Eligible()) return new CustomerLicenseSubscriptionsSummary { Outcome = "disabled" };
         var now = DateTimeOffset.UtcNow;
         now = now.AddTicks(-(now.Ticks % 10)); // Use PostgreSQL precision in the request metadata too.
+        // An attempt dated further ahead than clocks drift did not start after this one and must not block it.
+        bool StartedLater() => customer.LicensesLastSyncAttemptAt > now &&
+            customer.LicensesLastSyncAttemptAt <= DateTimeOffset.UtcNow.AddMinutes(5);
 
         IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions;
         HashSet<string> returnedIds;
@@ -117,7 +120,7 @@ public sealed partial class LicenseCommerceService(
         {
             refresh.Record(customerId, false, false, ex);
             await using var failure = await LockCustomerAsync(customer, cancellationToken);
-            if (!Eligible() || customer.LicensesLastSyncAttemptAt > now)
+            if (!Eligible() || StartedLater())
             {
                 throw;
             }
@@ -140,7 +143,7 @@ public sealed partial class LicenseCommerceService(
         var readAt = (clock ?? TimeProvider.System).GetUtcNow();
         await using var transaction = await LockCustomerAsync(customer, cancellationToken);
         if (!Eligible()) return new CustomerLicenseSubscriptionsSummary { Outcome = "disabled" };
-        if (customer.LicensesLastSyncAttemptAt > now)
+        if (StartedLater())
         {
             // A sync that started later has finished. This answer is older and must not replace it.
             if (actor != null) await auditService.WriteAsync(customer.Id, actor.UserId, "licenses.sync.skipped", "customer", customer.Id, "success", new

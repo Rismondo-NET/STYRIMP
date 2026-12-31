@@ -10,6 +10,7 @@ test("every page names itself in the browser tab", () => {
     "app/(admin)/msp/settings/customer-sign-in/guests/page.tsx", "app/(customer)/devices/autopilot/page.tsx"]
   const unnamed = pages.filter(path => {
     const source = readFileSync(path, "utf8")
+    if (path === "app/(admin)/msp/customer/report/page.tsx") return !source.includes("export async function generateMetadata(")
     return !redirects.includes(path) && !/^export const metadata = \{ title: "[^"·]+" \}$/m.test(source)
   })
   assert.deepEqual(unnamed, [])

@@ -237,7 +237,7 @@ function CatalogRows({ items, loaded, search, terms, setTerms, quantities, setQu
   return <>
     {pages.map(({ path }, index) => path && <PriceBatch key={index} path={path} index={index} setQuotes={setQuotes} />)}
     <InventoryBody rows={rows} bounded height={80} span={canRequest ? 4 : 2}>{({ offer, id, key, term, quantity }, index) => {
-      const subject = subjectOf(offer)
+      const subject = subjectOf(offer, index + 2)
       const page = Math.floor(index / pageSize)
       const { path, preview } = pages[page]
       const prices = preview ?? (currentPrices(quotes[page], path))

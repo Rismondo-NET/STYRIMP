@@ -97,7 +97,7 @@ internal static class InvoiceReconciliation
                 : estimates.Select(e => e.Problem).FirstOrDefault(p => p != null);
             decimal? amount = problem != null || estimates.Any(e => e.Amount == null)
                 ? null : estimates.Sum(e => e.Amount);
-            if (!invoice.Complete) problem = "The invoice export is partial.";
+            if (!invoice.Complete) problem = "The comparison is waiting for a verified import of this invoice.";
             if (problem != null || amount == null)
             {
                 yield return new(key, Comparison.CannotCheck, amount, billed, null, tax, tolerance,

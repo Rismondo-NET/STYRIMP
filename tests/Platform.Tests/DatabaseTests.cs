@@ -509,14 +509,15 @@ public sealed class DatabaseTests(DatabaseFactory host) : IClassFixture<Database
     }
 
     [Theory]
-    [InlineData(1, "superseded")]
-    [InlineData(-1, "synced")]
-    public async Task Manual_sync_works_with_auto_sync_off_and_respects_newer_results(int hours, string expected)
+    [InlineData(2, "superseded")]
+    [InlineData(-60, "synced")]
+    [InlineData(60, "synced")] // Too far ahead to be a newer result: the clock was wrong.
+    public async Task Manual_sync_works_with_auto_sync_off_and_respects_newer_results(int minutes, string expected)
     {
         var customer = await host.AddCustomerAsync(configure: customer =>
         {
             customer.LicensesSyncEnabled = false;
-            customer.LicensesLastSyncAttemptAt = customer.LicensesLastSyncSuccessAt = DateTimeOffset.UtcNow.AddHours(hours);
+            customer.LicensesLastSyncAttemptAt = customer.LicensesLastSyncSuccessAt = DateTimeOffset.UtcNow.AddMinutes(minutes);
             customer.LicensesLastSyncStatus = "success";
         });
 

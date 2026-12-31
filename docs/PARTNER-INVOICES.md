@@ -61,6 +61,10 @@ and a state. Invoices in different currencies are never added up.
 | Checked against Microsoft's list | The lines add up exactly to the total (or the subtotal) that Microsoft's list shows for this invoice, with the same date and currency. |
 | Not verified | The lines are shown as imported, but they were not matched to a listed amount. The comparison cannot rely on them. |
 
+STYRIMP keeps each occurrence of an identical line, including zero amounts and negative
+refunds. Importing the same invoice again replaces its lines together. It never adds
+another copy of those lines. A zero total still needs at least one line.
+
 Open an invoice for its lines. The first 50 load with the page and the next 50 load when you
 scroll down. If an import replaces the invoice while you scroll, the page restarts
 at the first 50 lines with your filters. If loading fails, use **Retry loading lines**.
@@ -174,23 +178,33 @@ name. Keep the invoice, customer information and download links private.
 | Where it stopped | What to check |
 | --- | --- |
 | File list or download | Microsoft may have reported no data, omitted the file list, supplied an unsupported address or interrupted the transfer. Wait for the next attempt. |
+| Slow download | Each file may take three minutes and all files of one invoice 15 minutes. If the connection was too slow for the export (`download-too-slow`), check how fast this server downloads from Microsoft storage and whether a proxy or firewall slows HTTPS down. The running export tries again by itself once the connection is better. **Check now** is for after it has finished or expired; until then STYRIMP refuses it. |
 | File check | STYRIMP needs every file. An empty, damaged or oversized part stops the import, even when the other files are readable. |
 | Invoice line | Check the named field in the billed invoice reconciliation file in Partner Center. A line can also have dates in the wrong order or a total more than 0.02 away from its subtotal plus tax. |
 | Listed amount | Compare the invoice and reconciliation file, including tax and adjustments. Neither sum matched exactly. The message gives only the closer difference by range in invoice currency and whether the file had one line or several. |
 | Replacement | Check the issue date, currency, verification and number of lines against the previous import. The earlier lines remain available. |
 | Saving | Check disk space and the database. If the message names duplicate tenant records, review the customer records. |
 
-Microsoft documents [regions where tax appears only on the invoice](https://learn.microsoft.com/en-us/partner-center/billing/read-your-bill).
-This can explain a difference if the listed amount includes that tax. A small difference
-alone cannot establish that the file is complete.
+Microsoft describes [invoice-only tax and differences caused by rounding](https://learn.microsoft.com/en-us/partner-center/billing/read-your-bill).
+As a made-up example, two lines add up to 20.00 before tax and 22.01 with line taxes.
+A listed amount of 20.00 verifies the subtotal. A listed amount of 22.00 matches
+neither sum, so the import stops even though the difference is only 0.01.
+Check the [charges and credits](https://learn.microsoft.com/en-us/partner-center/billing/recon-file-charge-types)
+and any [adjustments in the listed amount](https://learn.microsoft.com/en-us/partner-center/developer/invoice-resources).
+STYRIMP does not infer a missing tax or adjustment from the difference.
 
 After a failure the worker normally continues in 15 minutes. A wait requested by
 Microsoft takes precedence. A temporary failure with an active export can resume it.
 Automatic checks skip other failed invoices for the rest of the UTC day. After fixing
 the problem, choose **Check now** to include those invoices again. STYRIMP reads the
 list and retries eligible invoices one at a time, keeping the usual pauses and any
-wait Microsoft requested. **Import one invoice** leaves the other skipped invoices
-alone. Earlier failures are recorded in **Activity**.
+wait Microsoft requested. If a repeat import fails and STYRIMP skips the invoice, the
+comparison waits. During a temporary interruption the previous comparison can stay
+available while STYRIMP retries the export, as long as the stored invoice still matches
+the listed date, currency and amount. When **Import one invoice** succeeds with a
+verified amount, the comparison for that invoice is available again immediately. Other
+skipped invoices stay skipped. The daily reset and **Check now** clear the whole list
+of skipped invoices. Earlier failures are recorded in **Activity**.
 
 | Status or symptom | What to do |
 | --- | --- |

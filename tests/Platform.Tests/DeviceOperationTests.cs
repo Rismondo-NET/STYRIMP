@@ -828,6 +828,27 @@ public sealed partial class DeviceOperationTests(DatabaseFactory host) : IClassF
         Assert.All(rows, r => Assert.Equal(DeviceOperations.Unknown, r.UserErrorReason));
     }
 
+    [Fact]
+    public void A_mixed_answer_reports_each_device_and_ignores_devices_that_are_not_ours()
+    {
+        AutopilotDevice[] rows = [new() { Serial = "accepted" }, new() { Serial = "refused" }, new() { Serial = "code" },
+            new() { Serial = "silent" }, new() { Serial = "repeated" }];
+        var repeated = new PartnerCenterJobDevice("r", "repeated", null, "finished", null, "");
+        DeviceOperationJob.ApplyResults(rows, new("finished_with_errors", [
+            new("a", "accepted", null, "finished", null, ""),
+            new("b", "refused", null, "finished_with_errors", "808", "raw-private"),
+            new("c", "code", null, "finished_with_errors", "private-code", "raw-private"),
+            new("x", "foreign", null, "finished", null, ""), repeated, repeated
+        ], null), DateTimeOffset.UtcNow);
+        Assert.Equal(["success", "failed", "failed", "failed", "failed"], rows.Select(r => r.ImportStatus));
+        Assert.Null(rows[0].UserErrorReason);
+        Assert.Contains("another tenant", rows[1].UserErrorReason);
+        Assert.Contains("refused this device", rows[2].UserErrorReason);
+        Assert.DoesNotContain("private", rows[2].UserErrorReason);
+        Assert.Equal(DeviceOperations.Unknown, rows[3].UserErrorReason);
+        Assert.Equal(DeviceOperations.Unknown, rows[4].UserErrorReason);
+    }
+
     private sealed class NoBackgroundJobs : Hangfire.IBackgroundJobClient
     {
         public string Create(Hangfire.Common.Job job, Hangfire.States.IState state) => throw new InvalidOperationException();

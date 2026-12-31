@@ -193,8 +193,52 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual(set(ci.PATHS), ci.selected(["docs/INSTALL.md", "unknown/input"]))
         self.assertEqual(set(), ci.selected(["docs/INSTALL.md", ".github/ISSUE_TEMPLATE/bug.yml"]))
         self.assertEqual(set(), ci.selected(["tools/image_sources.py", "tools/image-sources.lock"]))
+        # The repository job runs the tests that read these two, so they need no build.
+        self.assertEqual(set(), ci.selected(["README.md", "docs/DESIGN.md"]))
+        workflow = (r.ROOT / ".github/workflows/repository.yml").read_text()
+        for test in ("repository-names.test.mjs", "design-tokens.test.mjs"):
+            self.assertIn("platform-frontend/scripts/" + test, workflow)
         for name in (".gitattributes", "nested/.gitattributes", "tools/release_check.py"):
             self.assertIn("images", ci.selected([name]))
+
+    def test_installer_tests_all_run_and_any_failure_fails(self):
+        self.assertIn("python3 tools/ci.py deploy\n", (r.ROOT / ".github/workflows/deploy.yml").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            tests = Path(folder)
+            with self.assertRaises(SystemExit) as missing:
+                ci.deploy_tests(tests, ("a", "b"))
+            self.assertEqual("Installer tests not found: a_test.py, b_test.py", str(missing.exception))
+            (tests / "a_test.py").write_text("print('ran a')")
+            (tests / "b_test.py").write_text("raise SystemExit(1)")
+            (tests / "c_test.py").write_text("print('ran c')")
+            (tests / "fixture.py").write_text("raise SystemExit(1)")
+            output = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with redirect_stdout(output), self.assertRaises(SystemExit) as failure:
+                ci.deploy_tests(tests, ("a", "b"))
+            self.assertEqual("Installer tests failed: b_test.py", str(failure.exception))
+            text = output.buffer.getvalue().decode()
+            for expected in ("ran a", "ran c", "== b_test.py (exit 1)"):
+                self.assertIn(expected, text)
+            # The child process keeps the output open after its parent is gone.
+            (tests / "b_test.py").write_text("import subprocess, time\nprint('started b', flush=True)\n"
+                                             "subprocess.Popen(['sleep', '30'])\ntime.sleep(30)")
+            output = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with redirect_stdout(output), self.assertRaises(SystemExit):
+                ci.deploy_tests(tests, ("a", "b"), 2)
+            self.assertIn("== b_test.py (exit no result within 2 seconds)\nstarted b", output.buffer.getvalue().decode())
+            # With one processor c still waits when the time is over. It must not start late and pass.
+            output = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with redirect_stdout(output), patch.object(ci.os, "cpu_count", return_value=1), self.assertRaises(SystemExit) as late:
+                ci.deploy_tests(tests, ("a", "b"), 2)
+            self.assertEqual("Installer tests failed: b_test.py, c_test.py", str(late.exception))
+            self.assertIn("== c_test.py (exit not started within 2 seconds)", output.buffer.getvalue().decode())
+            (tests / "b_test.py").write_text("")
+            with redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+                ci.deploy_tests(tests, ("a", "b"))
+
+    def test_the_named_installer_tests_are_the_ones_in_the_folder(self):
+        self.assertEqual({p.name for p in (r.ROOT / "deploy/tests").glob("*_test.py")},
+                         {f"{name}_test.py" for name in ci.INSTALLER_TESTS})
 
     def test_summary_requires_jobs_selections_and_results(self):
         choices = {name: "true" for name in ci.PATHS}

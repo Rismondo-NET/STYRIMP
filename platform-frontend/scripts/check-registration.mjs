@@ -95,6 +95,13 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   await click("Close draft")
   await visit("admin-devices?tab=groups")
   await wait(button("Add devices"))
+  const tabs = 'document.querySelectorAll("[role=tab]")'
+  assert.ok(await evaluate(`[...${tabs}].every(tab => document.getElementById(tab.getAttribute("aria-controls"))?.getAttribute("aria-labelledby") === tab.id)`), "every tab has its panel")
+  await evaluate('document.querySelector("[role=tab][aria-selected=true]").focus()')
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 })
+  await wait('document.activeElement.id === "autopilot-tab-devices" && document.activeElement.ariaSelected === "true"')
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 })
+  await wait('document.activeElement.id === "autopilot-tab-groups"')
   await capture("groups")
   await click("Add devices")
   await wait(group + '.value === "preview-field"')

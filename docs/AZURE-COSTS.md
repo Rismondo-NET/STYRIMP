@@ -98,6 +98,16 @@ and each row shows when it was updated.
 **While a sync is queued or running,** the last stored failures stay visible, each with its own time
 and version, until the new result replaces them. The page explains when a pending Microsoft invoice has to finish first.
 
+**Download limits.** Each file of an export may take three minutes, counted from the request, and
+all its files together 15 minutes. Past either limit nothing of that month is stored and STYRIMP
+tries again. A file over its own limit counts as an interrupted download. When all files together
+take too long, the page says that the connection was too slow for this export
+(`download-too-slow`): check how fast this server downloads from Microsoft storage and whether a
+proxy or firewall slows HTTPS down, then choose **Sync now**. Microsoft invoices have the same limits.
+
+A run starts the second period only within its first two minutes. Otherwise that period follows at
+the next check, unless Microsoft asked to wait.
+
 **Timing information.** The API logs one timing summary per usage run. It gives elapsed
 milliseconds for requests, polling waits inside the worker, downloads, publication and
 the whole run, plus file counts and compressed bytes for completed downloads. Publication
@@ -149,6 +159,49 @@ request. The [API contract](API.md#azure-usage-estimates) explains rounding.
 STYRIMP matches tenant IDs on every sync and stores aggregated amounts only for known
 customers. Newly added customers appear after the next sync that includes their usage.
 Older periods that Microsoft no longer returns cannot be reconstructed.
+
+## Month-end forecast
+
+For the current billing month, compare **so far** with the **month-end** forecast.
+**Subscriptions** shows each forecast beside that subscription's figures. Select a
+subscription to see its calculation in the summary. Customers see their own price
+only. A partner administrator can still see the Microsoft forecast when a customer
+price is unavailable. The CSV continues to show recorded usage only.
+
+The first forecast is available after the update on the 10th of the month (UTC).
+The page shows update times in Vienna time. An update on 10 March UTC uses usage
+through 7 March for the daily average. It leaves out the update day and the two
+preceding days because usage can arrive late.
+
+For each subscription, STYRIMP starts with **everything reported so far**, including
+recent purchases and credits. It adds only the expected recurring charges still
+to come. The forecast never falls below the amount already shown.
+
+- The average starts on the first recorded usage day of the month. Later days
+  without recorded usage count as zero through the cutoff. The report tells you how
+  many such days there are, counted separately for each subscription.
+- With fewer than seven calendar days from first usage this month through the cutoff, the
+  subscription contributes only its amount so far. Other subscriptions still get
+  their forecasts.
+- A service with positive charges on at least two days in the sample counts as
+  recurring. A service charged on only one sample day counts as a one-off.
+  Credits also count once. The stored service totals have no purchase type.
+  A second purchase under the same service can look like recurring usage, and a
+  service charged only once so far could recur.
+- For each recurring service, STYRIMP multiplies the daily average by the days
+  after the cutoff. It subtracts that service's charges already reported for these
+  days and adds the difference only if positive. A sudden high charge in one
+  service does not reduce the forecast of the others. For example, €2 per day for the first
+  nine days of March and a separate €5 credit give €13 so far. Using 1 to 7 March,
+  STYRIMP expects €48 for the remaining 24 days. It already has €4 for 8 and
+  9 March, so the forecast is €13 + €44 = €57 before markup.
+
+The forecast assumes steady usage. New services, stopped subscriptions and late
+reports can make it less reliable. A failed previous-month export alone does not
+block a fresh current-month forecast. There is no forecast while sync is off, after
+a failed current-month export, when an earlier snapshot was kept or when the
+current snapshot is over 48 hours old. Customers see a general notice about
+outdated usage when the sync is off or has failed.
 
 ## Customer users
 

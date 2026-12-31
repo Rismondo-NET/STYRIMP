@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef } from "react"
+import { Fragment, useRef } from "react"
 import { Search, X } from "lucide-react"
 
 /** Keep the text cursor in the search field after clearing, including with a keyboard. */
@@ -27,7 +27,10 @@ export function SearchField({ label, placeholder, value, onChange, className }: 
 
 export function Match({ text, query }: { text: string; query: string }) {
   const words = query.trim().split(/\s+/).filter(Boolean).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-  if (!words.length) return text
+  // A long address or product code may wrap after a dot or underscore and before the at sign, not inside a word.
+  const long = /\S{16}/.test(text)
+  const wrap = (part: string) => long ? part.split(/(?<=[._])|(?=@)/).map((piece, index) => <Fragment key={index}>{index > 0 && <wbr />}{piece}</Fragment>) : part
+  if (!words.length) return wrap(text)
   const parts = text.split(new RegExp(`(${words.join("|")})`, "gi"))
-  return <>{parts.map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : part)}</>
+  return <>{parts.map((part, index) => index % 2 ? <mark key={index}>{wrap(part)}</mark> : <Fragment key={index}>{wrap(part)}</Fragment>)}</>
 }

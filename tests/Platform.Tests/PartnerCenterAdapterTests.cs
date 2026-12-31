@@ -334,6 +334,8 @@ public sealed class PartnerCenterAdapterTests
     [InlineData("""{"status":"finished","devicesStatus":[{"status":"finished","serialNumber":3}]}""")]
     [InlineData("""{"status":"finished","devicesStatus":[{"deviceId":"id","status":"finished","errorCode":"812"}]}""")]
     [InlineData("""{"status":"finished","devicesStatus":[{"deviceId":"id","status":"in-progress"}]}""")]
+    [InlineData("""{"status":"cancelled","devicesStatus":[{"deviceId":"id","status":"finished"}]}""")]
+    [InlineData("""{"status":"finished","devicesStatus":[{"deviceId":"a","status":"finished"},{"deviceId":"b","status":"skipped"}]}""")]
     public async Task Broken_status_is_not_a_success(string body)
     {
         using var adapter = Create(() => Json(body));

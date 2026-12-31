@@ -64,18 +64,22 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         });
 
     private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null,
-        long file = 96 << 20, long all = 512 << 20) =>
+        long file = 96 << 20, long all = 512 << 20,
+        ManualClock? clock = null) =>
         new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache)
-        { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1), MaxFile = file, MaxTotal = all };
+        {
+            BodyTimeout = timeout ?? TimeSpan.FromMinutes(1), MaxFile = file, MaxTotal = all,
+            Clock = (TimeProvider?)clock ?? TimeProvider.System
+        };
 
-    private Task Run(Fake fake, TimeSpan pause = default) => host.UseDatabaseAsync(async db =>
+    private Task Run(Fake fake, TimeSpan pause = default, ManualClock? clock = null) => host.UseDatabaseAsync(async db =>
     {
         using var http = new HttpClient(fake, false);
         using var cache = new PartnerCenterTokenCache();
         using var logging = LoggerFactory.Create(x => x.AddProvider(new QueueLoggerProvider(host.Logs)));
         var logger = logging.CreateLogger<AzureCostJob>();
-        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db), logger, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["STYRIMP_VERSION"] = "0.4.20" }).Build()) { MinimumDelay = pause }.RunAsync(Token);
+        await new AzureCostJob(db, Client(http, fake, cache, clock: clock), new AuditService(db), logger, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["STYRIMP_VERSION"] = "0.4.20" }).Build()) { MinimumDelay = pause }.RunAsync(Token);
         return true;
     });
 
@@ -415,6 +419,307 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         var client = Client(http, fake, cache, TimeSpan.FromMilliseconds(50));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             client.Step("current", "EUR", "test", Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
+    }
+
+    // Moves the clock on while a file arrives and ignores the token, like bytes that were already on the way.
+    private sealed class Arriving(byte[] body, Action<bool> read) : MemoryStream(body)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            var count = Read(buffer.Span);
+            read(count == 0);
+            return ValueTask.FromResult(count);
+        }
+    }
+
+    private static HttpResponseMessage File(Stream body)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) };
+        response.Content.Headers.ContentLength = body.Length;
+        return response;
+    }
+
+    private byte[] Usage() => Zip(Row(Guid.NewGuid().ToString(), 2, "1"));
+
+    private async Task<(Exception? Error, int Files)> Fetch(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
+        ManualClock clock, CancellationToken token, JsonElement? manifest = null, Func<Task>? check = null)
+    {
+        using var handler = new Transport(send);
+        using var fake = new Fake(_ => throw new InvalidOperationException());
+        using var http = new HttpClient(handler);
+        using var cache = new PartnerCenterTokenCache();
+        var parts = new List<FileStream>();
+        try
+        {
+            var client = Client(http, fake, cache, clock: clock);
+            if (check != null) client.CheckEnabled = check;
+            var error = await Record.ExceptionAsync(() => client.Download(manifest ?? Manifest(), parts, token));
+            return (error, parts.Count);
+        }
+        finally { foreach (var part in parts) await part.DisposeAsync(); }
+    }
+
+    private sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => send(request, token);
+    }
+
+    private static void Ends(Exception? error, string reason)
+    {
+        var problem = Assert.IsType<SyncProblem>(error);
+        Assert.Equal("temporary", problem.Code);
+        Assert.Equal(reason, problem.Reason);
+    }
+
+    [Fact]
+    public async Task The_file_limit_counts_the_wait_for_the_headers()
+    {
+        var clock = new ManualClock();
+        var (error, _) = await Fetch(async (_, token) =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(3));
+            // Asked before waiting, because the 100 seconds of HttpClient would end the wait as well.
+            Assert.True(token.IsCancellationRequested);
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException();
+        }, clock, Token);
+        Ends(error, "download-interrupted");
+    }
+
+    [Theory]
+    // The limit passes before the end of the file is seen, or while its last bytes arrive.
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_late_answer_is_not_a_success(bool atEnd)
+    {
+        var clock = new ManualClock();
+        var body = Usage();
+        var (error, _) = await Fetch((request, _) => Task.FromResult(File(new Arriving(body, end =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/b.gz") && end == atEnd) clock.Advance(TimeSpan.FromMinutes(3));
+        }))), clock, Token);
+        Ends(error, "download-interrupted");
+    }
+
+    private JsonElement Parts(int count) => JsonSerializer.SerializeToElement(new
+    {
+        dataFormat = "compressedJSON", partnerTenantId = partner, rootDirectory = "https://store.blob.core.windows.net/usage",
+        sasToken = "?sig=sas-marker", blobCount = count, blobs = Enumerable.Range(1, count).Select(i => new { name = $"{i}.gz" })
+    });
+
+    [Fact]
+    public async Task The_shared_limit_counts_all_files_together()
+    {
+        var clock = new ManualClock();
+        var body = Usage();
+        var requested = 0;
+        // Each file stays within its own three minutes. Only together do they pass 15 minutes, at the sixth.
+        var (error, files) = await Fetch((_, _) =>
+        {
+            requested++;
+            clock.Advance(TimeSpan.FromSeconds(155));
+            return Task.FromResult(File(new MemoryStream(body)));
+        }, clock, Token, Parts(6));
+        Ends(error, "download-too-slow");
+        Assert.Equal(6, requested);
+        Assert.Equal(5, files);
+    }
+
+    [Fact]
+    public async Task A_limit_passing_before_a_request_sends_none()
+    {
+        var clock = new ManualClock();
+        var body = Usage();
+        var (requested, checks) = (0, 0);
+        var (error, _) = await Fetch((_, _) =>
+        {
+            requested++;
+            return Task.FromResult(File(new MemoryStream(body)));
+        }, clock, Token, check: () =>
+        {
+            if (++checks == 2) clock.Advance(TimeSpan.FromMinutes(15));
+            return Task.CompletedTask;
+        });
+        Ends(error, "download-too-slow");
+        Assert.Equal(1, requested);
+    }
+
+    [Theory]
+    [InlineData(403, "expired", "download-refused")]
+    [InlineData(410, "expired", "download-refused")]
+    [InlineData(429, "temporary", "download-interrupted")]
+    public async Task A_late_refusal_keeps_its_reason_and_waiting_time(int status, string code, string reason)
+    {
+        var clock = new ManualClock();
+        var (error, _) = await Fetch((_, _) =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(3));
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(8)) } });
+        }, clock, Token);
+        var problem = Assert.IsType<SyncProblem>(error);
+        Assert.Equal((code, reason, TimeSpan.FromMinutes(8)), (problem.Code, problem.Reason, problem.Retry!.Value));
+    }
+
+    [Fact]
+    public async Task A_caller_who_cancels_as_a_refusal_arrives_gets_a_cancellation()
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var (error, _) = await Fetch((_, _) =>
+        {
+            caller.Cancel();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        }, new ManualClock(), caller.Token);
+        Assert.IsAssignableFrom<OperationCanceledException>(error);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_caller_who_cancels_gets_a_cancellation(bool atEnd)
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var body = Usage();
+        var (error, _) = await Fetch((request, _) => Task.FromResult(File(new Arriving(body, end =>
+        {
+            if (end == atEnd) caller.Cancel();
+        }))), new ManualClock(), caller.Token);
+        Assert.IsAssignableFrom<OperationCanceledException>(error);
+    }
+
+    [Fact]
+    public async Task A_slow_export_is_stored_for_a_retry_of_the_same_export()
+    {
+        await Start();
+        var clock = new ManualClock();
+        using var fake = new Fake(request =>
+        {
+            var uri = request.RequestUri!;
+            if (request.Method == HttpMethod.Post) return Task.FromResult(Accepted("test"));
+            if (uri.Host == "graph.microsoft.com")
+                return Task.FromResult(Json(new { status = "succeeded", resourceLocation = Manifest() }));
+            clock.Advance(TimeSpan.FromMinutes(15));
+            return Task.FromResult(File(new MemoryStream(Usage())));
+        });
+        await Run(fake);
+        await Due();
+        var before = await host.UseDatabaseAsync(db => db.AzureCostSnapshots.CountAsync());
+        // The first run stored both periods. Its downloads moved the old clock on.
+        clock = new ManualClock();
+        await Run(fake, clock: clock);
+        var operations = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().OrderBy(x => x.Period).ToArrayAsync());
+        var op = operations.Single(x => x.Period == "current");
+        Assert.Equal("test", op.OperationId);
+        Assert.NotNull(op.StartedAt);
+        Assert.StartsWith("temporary:download-too-slow@", op.Problem);
+        Assert.True(op.RetryAt > DateTimeOffset.UtcNow.AddMinutes(4));
+        Assert.False(op.Completed);
+        // The slow download used up the run, so the other period waits for the next check.
+        var other = operations.Single(x => x.Period == "last");
+        Assert.False(other.Completed);
+        Assert.Null(other.Problem);
+        Assert.Equal(before, await host.UseDatabaseAsync(db => db.AzureCostSnapshots.CountAsync()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_second_period_starts_only_while_the_run_has_time(bool slow)
+    {
+        await Start();
+        var clock = new ManualClock();
+        var posts = new List<string>();
+        var downloads = new List<string>();
+        var tenant = Guid.NewGuid().ToString();
+        using var fake = new Fake(async request =>
+        {
+            var uri = request.RequestUri!;
+            if (request.Method == HttpMethod.Post)
+            {
+                var period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+                posts.Add(period);
+                return Accepted(period);
+            }
+            if (uri.Host == "graph.microsoft.com")
+                return Json(new { status = "succeeded", resourceLocation = new {
+                    dataFormat = "compressedJSON", partnerTenantId = partner, rootDirectory = "https://store.blob.core.windows.net/usage",
+                    sasToken = "?sig=sas-marker", blobCount = 1, blobs = new[] { new { name = uri.Segments.Last() + ".gz" } } } });
+            downloads.Add(uri.Segments.Last());
+            if (slow && uri.Segments.Last() == "current.gz") clock.Advance(TimeSpan.FromMinutes(2));
+            return File(new MemoryStream(Zip(Row(tenant, uri.Segments.Last() == "last.gz" ? 1 : 2, "1"))));
+        });
+        await Run(fake, clock: clock);
+        Task<AzureCostOperation[]> Operations() => host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().OrderBy(x => x.Period).ToArrayAsync());
+        if (slow)
+        {
+            Assert.Equal(["current"], posts);
+            var operations = await Operations();
+            Assert.True(operations.Single(x => x.Period == "current").Completed);
+            Assert.False(operations.Single(x => x.Period == "last").Completed);
+            // Due at the next check, without any help.
+            Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().AnyAsync(x => x.NextAttemptAt <= DateTimeOffset.UtcNow)));
+            await Run(fake);
+        }
+        Assert.Equal(["current", "last"], posts);
+        // Also after the second run the finished period was fetched once only.
+        Assert.Equal(["current.gz", "last.gz"], downloads);
+    }
+
+    [Fact]
+    public async Task Slow_answers_for_one_period_never_keep_the_other_from_its_turn()
+    {
+        await Start();
+        var turns = new List<string>();
+        var clock = new ManualClock();
+        using var fake = new Fake(async request =>
+        {
+            var period = request.Method == HttpMethod.Post
+                ? (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!
+                : request.RequestUri!.Segments.Last();
+            turns.Add(period);
+            // Each answer uses up the time of its run and asks to wait longer than the run may last.
+            clock.Advance(TimeSpan.FromSeconds(125));
+            var answer = request.Method == HttpMethod.Post ? Accepted(period) : Json(new { status = "running" });
+            answer.Headers.RetryAfter = new(TimeSpan.FromMinutes(3));
+            return answer;
+        });
+        for (var run = 0; run < 6; run++)
+        {
+            clock = new ManualClock();
+            await Run(fake, clock: clock);
+            // Let the waiting times pass without sleeping. Their order stays.
+            await host.UseDatabaseAsync(async db =>
+            {
+                await db.Set<AzureCostOperation>().Where(x => x.PollAt != null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, x => x.PollAt!.Value.AddMinutes(-5)));
+                return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+            });
+        }
+        Assert.Equal(["current", "last", "current", "last", "current", "last"], turns);
+    }
+
+    [Fact]
+    public async Task Refused_local_access_is_a_storage_failure_without_a_path()
+    {
+        await Start();
+        using var fake = new Fake(_ => throw new UnauthorizedAccessException("Access to the path '/private-marker/part' is denied."));
+        await Run(fake);
+        var operations = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ToArrayAsync());
+        Assert.All(operations, op => Assert.StartsWith("storing:@", op.Problem));
+        var status = await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().SingleAsync());
+        Assert.Equal("storing", status.Problem);
+        Assert.DoesNotContain("private-marker", status.UserErrorReason);
+        Assert.DoesNotContain(host.Logs, x => x.ToString()!.Contains("private-marker"));
+    }
+
+    [Fact]
+    public async Task A_throttled_file_keeps_the_waiting_time()
+    {
+        using var fake = new Fake(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            { Headers = { RetryAfter = new(TimeSpan.FromMinutes(20)) } }));
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var error = await Assert.ThrowsAsync<SyncProblem>(() => Client(http, fake, cache).Download(Manifest(), [], Token));
+        Assert.Equal(TimeSpan.FromMinutes(20), error.Retry);
     }
 
     [Fact]

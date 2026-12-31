@@ -5,8 +5,12 @@ export function draftKeys(audience: "admin" | "customer", tenantId: string, user
   return { legacy, owned: userId && tenantId ? `${legacy}:${userId}` : null }
 }
 
-export function readDrafts(storage: Storage, keys: ReturnType<typeof draftKeys>): LicenseBasketDraft[] {
+/** Carts saved without an owner are never read. */
+export function dropLegacyDrafts(storage: Storage, keys: ReturnType<typeof draftKeys>) {
   storage.removeItem(keys.legacy)
+}
+
+export function readDrafts(storage: Storage, keys: ReturnType<typeof draftKeys>): LicenseBasketDraft[] {
   const saved = keys.owned && storage.getItem(keys.owned)
   if (!saved) return []
   const rows = JSON.parse(saved)

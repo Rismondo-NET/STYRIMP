@@ -203,9 +203,9 @@ export const windowSubscriptions: LicenseSubscriptionSummaryItem[] = [
 
 /** The return windows that the alert summary of one customer reports in the preview, read at the preview time. */
 export function previewReturnWindows(state?: string | null) {
-  if (state === "windows") return { syncNeeded: false, count: 2, syncedAt: "2026-04-20T17:23:00Z", readAt: "2026-04-20T18:00:00Z",
+  if (state === "windows" || state === "windows-stale") return { syncNeeded: false, count: 2,
+    syncedAt: state === "windows-stale" ? "2026-04-17T10:00:00Z" : "2026-04-20T17:23:00Z", readAt: "2026-04-20T18:00:00Z",
     closing: [{ id: "pc-window-standard", until: iso(5), name: "Microsoft 365 Business Standard" }, { id: "pc-window-exchange", until: iso(30), name: "Exchange Online (Plan 1)" }] }
-  if (state === "windows-stale") return { syncNeeded: true, count: 2, syncedAt: "2026-04-17T10:00:00Z", readAt: "2026-04-20T18:00:00Z", closing: [] }
   return null
 }
 

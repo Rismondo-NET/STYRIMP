@@ -155,15 +155,15 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
 
   // The row offers the next step only. The drawer offers all of them.
   const subject = rowSubjects(rows, row => `${subjectOf(row)}, ${kinds[row.kind].label}`)
-  function buttons(row: ChangeRequest, close?: () => void) {
+  function buttons(row: ChangeRequest, close?: () => void, position?: number) {
     if (busy.includes(row.id)) return <span role="status">Saving request...</span>
-    if (!admin) return row.status === "pending" && mine(row) ? <Button size="sm" variant="outline" aria-label={`Withdraw... ${subject(row)}`} onClick={() => ask(row, "withdraw", close)}>Withdraw...</Button> : null
+    if (!admin) return row.status === "pending" && mine(row) ? <Button size="sm" variant="outline" aria-label={`Withdraw... ${subject(row, position)}`} onClick={() => ask(row, "withdraw", close)}>Withdraw...</Button> : null
     return <>
       {(row.status === "pending" || (close && row.status === "approved")) &&
-        <Button size="sm" variant="outline" aria-label={`Reject... ${subject(row)}`} onClick={() => ask(row, "reject", close)}>Reject...</Button>}
+        <Button size="sm" variant="outline" aria-label={`Reject... ${subject(row, position)}`} onClick={() => ask(row, "reject", close)}>Reject...</Button>}
       {/* The drawer warns that the author lost the right, so approval happens only there. */}
       {!close && row.status === "pending" && row.authorCanRequest === false && <span className={styles.muted}>Open to review</span>}
-      {row.status === "pending" && (close || row.authorCanRequest !== false) && <Button size="sm" variant={close ? "default" : "outline"} aria-label={`Approve ${subject(row)}`} onClick={() => { close?.(); void run(row, "approve") }}>Approve</Button>}
+      {row.status === "pending" && (close || row.authorCanRequest !== false) && <Button size="sm" variant={close ? "default" : "outline"} aria-label={`Approve ${subject(row, position)}`} onClick={() => { close?.(); void run(row, "approve") }}>Approve</Button>}
       {close && row.status === "approved" && <Button size="sm" disabled={!allChecked(row, ticked[row.id])}
         onClick={() => { close(); void run(row, "complete") }}>Mark completed</Button>}
     </>
@@ -219,8 +219,8 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
     { key: "created", label: "Requested", width: 140, min: 110, max: 300, sortable: false as const, text: row => formatDateTime(row.createdAt) },
     { key: "actions", label: "Actions", width: 180, min: 130, max: 420, sortable: false as const,
       text: row => row.status === "pending" ? admin ? row.authorCanRequest === false ? "Open to review" : "Approve or reject" : mine(row) ? "Withdraw" : "" : row.status === "approved" && admin ? "Open to complete" : "",
-      cell: row => {
-        const content = buttons(row)
+      cell: (row, position) => {
+        const content = buttons(row, undefined, position)
         return content ? <div className={styles.actions}>{content}</div> : row.status === "approved" && admin ? <span className={styles.muted}>Open to complete</span> : "—"
       } },
   ]

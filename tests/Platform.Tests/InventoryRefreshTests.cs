@@ -1,3 +1,4 @@
+using Platform.Core.Entities;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -189,6 +190,110 @@ public sealed class InventoryRefreshTests(DatabaseFactory host) : IClassFixture<
         Assert.Equal(suspended ? "disabled" : "synced", (await view).Outcome);
         Assert.Equal(suspended ? HttpStatusCode.Forbidden : HttpStatusCode.OK, (await manual).StatusCode);
         Assert.Equal(suspended ? 1 : 2, Reads());
+    }
+
+    [Theory]
+    [InlineData(false, "success")]
+    [InlineData(false, "failed")]
+    [InlineData(true, "success")]
+    public async Task Times_ahead_of_the_clock_neither_count_as_current_nor_block_a_read(bool devices, string status)
+    {
+        var c = await host.AddCustomerAsync();
+        var id = c.Customer.Id;
+        host.PartnerCenter.Subscriptions[c.Customer.PartnerCenterId] = [];
+        var future = DateTimeOffset.UtcNow.AddDays(2);
+        await host.UseDatabaseAsync(async db =>
+        {
+            if (devices) db.AuditEvents.Add(new AuditEvent { Id = Guid.NewGuid(), CustomerId = id, CreatedAt = future,
+                Action = "autopilot.partner_center_sync.completed", TargetType = "customer", Result = "success" });
+            await db.SaveChangesAsync(Token);
+            return await db.Customers.Where(x => x.Id == id).ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.LicensesLastSyncStatus, status)
+                .SetProperty(x => x.LicensesLastSyncAttemptAt, future)
+                .SetProperty(x => x.LicensesLastSyncSuccessAt, status == "success" ? future : null), Token);
+        });
+        Assert.Equal("synced", (await Refresh.RunAsync(id, devices, token: Token)).Outcome);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    // The database never learns of this failure, so only the process remembers it.
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Times_ahead_of_the_clock_do_not_hide_a_new_failure(bool devices, bool stored)
+    {
+        var c = await host.AddCustomerAsync();
+        var id = c.Customer.Id;
+        var key = c.Customer.PartnerCenterId;
+        var future = DateTimeOffset.UtcNow.AddDays(2);
+        var prefix = devices ? "autopilot.partner_center_sync." : "licenses.sync.";
+        await host.UseDatabaseAsync(async db =>
+        {
+            foreach (var outcome in new[] { "completed", "failed" })
+                db.AuditEvents.Add(new AuditEvent { Id = Guid.NewGuid(), CustomerId = id, TargetType = "customer",
+                    CreatedAt = outcome == "failed" ? future : future.AddDays(-4), Action = prefix + outcome, Result = "success" });
+            await db.SaveChangesAsync(Token);
+            return await db.Customers.Where(x => x.Id == id).ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.LicensesLastSyncStatus, "failed")
+                .SetProperty(x => x.LicensesLastSyncAttemptAt, future)
+                .SetProperty(x => x.LicensesLastSyncSuccessAt, future), Token);
+        });
+        Exception Down() => stored ? new PartnerCenterApiException("test", null, System.Net.HttpStatusCode.BadGateway)
+            : new InvalidOperationException("test");
+        if (devices) host.PartnerCenter.OnDeviceBatches[key] = () => throw Down();
+        else host.PartnerCenter.OnSubscriptions[key] = () => throw Down();
+
+        Assert.Equal("failed", (await Refresh.RunAsync(id, devices, token: Token)).Outcome);
+        Assert.Equal("waiting", (await Refresh.RunAsync(id, devices, token: Token)).Outcome);
+
+        lock (host.PartnerCenter.Calls) Assert.Single(host.PartnerCenter.Calls, x => x.CustomerId == key);
+        // The new failure is recorded although an entry dated ahead says "failed" already.
+        if (stored) Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.CustomerId == id &&
+            e.Action == prefix + "failed" && e.CreatedAt <= DateTimeOffset.UtcNow, Token)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_remembered_failure_ahead_of_a_corrected_clock_does_not_block_the_next_read(bool devices)
+    {
+        var c = await host.AddCustomerAsync();
+        host.PartnerCenter.Subscriptions[c.Customer.PartnerCenterId] = [];
+        // Only the process holds this time. It stays there when the server clock is set back.
+        var failures = (System.Collections.Concurrent.ConcurrentDictionary<(Guid, bool), DateTimeOffset>)typeof(InventoryRefresh)
+            .GetField("failures", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(Refresh)!;
+        failures[(c.Customer.Id, devices)] = DateTimeOffset.UtcNow.AddDays(2);
+        Assert.Equal("synced", (await Refresh.RunAsync(c.Customer.Id, devices, token: Token)).Outcome);
+    }
+
+    [Fact]
+    public async Task A_device_row_dated_in_the_future_does_not_hide_a_current_one()
+    {
+        var c = await host.AddCustomerAsync();
+        var id = c.Customer.Id;
+        await host.UseDatabaseAsync(db =>
+        {
+            foreach (var at in new[] { DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(2) })
+                db.AutopilotPartnerCenterDevices.Add(new AutopilotPartnerCenterDevice { Id = Guid.NewGuid(), CustomerId = id,
+                    PartnerCenterDeviceId = Guid.NewGuid().ToString(), DeviceGroupId = "g", DeviceGroupName = "g", SyncedAt = at });
+            return db.SaveChangesAsync(Token);
+        });
+        Assert.Equal("current", (await Refresh.RunAsync(id, true, token: Token)).Outcome);
+    }
+
+    [Fact]
+    public async Task A_manual_sync_replaces_an_attempt_dated_in_the_future()
+    {
+        var c = await host.AddCustomerAsync();
+        var id = c.Customer.Id;
+        host.PartnerCenter.Subscriptions[c.Customer.PartnerCenterId] = [];
+        await host.UseDatabaseAsync(db => db.Customers.Where(x => x.Id == id).ExecuteUpdateAsync(
+            set => set.SetProperty(x => x.LicensesLastSyncAttemptAt, DateTimeOffset.UtcNow.AddDays(2)), Token));
+        var admin = await host.AddPartnerAsync();
+        (await admin.PostAsync($"/api/v1/admin/customers/{id}/licenses/sync/run", null, Token)).EnsureSuccessStatusCode();
+        var stored = await host.UseDatabaseAsync(db => db.Customers.AsNoTracking().SingleAsync(x => x.Id == id, Token));
+        Assert.Equal("success", stored.LicensesLastSyncStatus);
+        Assert.True(stored.LicensesLastSyncAttemptAt < DateTimeOffset.UtcNow.AddMinutes(1));
     }
 
     [Fact]
