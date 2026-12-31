@@ -93,6 +93,24 @@ public sealed class MspReplacementTests : IDisposable
     }
 
     [Fact]
+    public async Task A_finished_replacement_refuses_the_original_app_as_a_new_one()
+    {
+        await Prepare(next, await Revision());
+        await Prove();
+        await Change("switch", await Revision());
+        await Service.ConfirmMspAsync(f.Store.Msp(), user, Token);
+        await Change("finish", await Revision());
+        var revision = await Revision();
+        var error = await Assert.ThrowsAsync<ClientSecretException>(() => Prepare(initial, revision));
+        Assert.Equal("CREDENTIAL_CLIENT_ID_INVALID", error.Code);
+        Assert.Contains("original app", error.Message);
+        Assert.Equal(revision, await Revision());
+        Assert.Equal(next, f.Store.Msp().ClientId);
+        // Any other app is still welcome.
+        await Prepare(Guid.NewGuid(), revision);
+    }
+
+    [Fact]
     public async Task Replaced_preparation_cancellation_expiry_and_concurrent_writers_cannot_keep_a_proof()
     {
         var revision = await Revision();

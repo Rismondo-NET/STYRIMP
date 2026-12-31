@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -562,26 +563,41 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
     [Fact]
     public async Task The_whole_read_has_one_deadline_and_keeps_the_last_report()
     {
-        // No request timeout here, so only the deadline of the read can end it.
+        // No request timeout here, so only the deadline of the read can end it. Time moves only when this test says so.
+        var clock = new ManualClock();
         await Setup(configure: services =>
         {
             services.AddHttpClient("Flytimp", client => client.Timeout = Timeout.InfiniteTimeSpan);
             services.AddSingleton(provider => new FlytimpClient(provider.GetRequiredService<IHttpClientFactory>())
-                { Deadline = TimeSpan.FromSeconds(2) });
+                { Clock = clock });
         });
         Task<string?> Saved() => host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
             .Select(l => l.Summary).SingleAsync(Token));
         var summary = await Saved();
         var before = await admin.GetFromJsonAsync<JsonElement>(path, Token);
-        fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        try
+        var waiting = Channel.CreateUnbounded<TaskCompletionSource>();
+        fake.Gate = async token =>
         {
-            var after = await Read(reader.PostAsync(path + "/refresh", null, Token).WaitAsync(TimeSpan.FromSeconds(8), Token));
-            Assert.True(after.GetProperty("unavailable").GetBoolean());
-            Assert.Equal(before.GetProperty("summaryAt").GetString(), after.GetProperty("summaryAt").GetString());
-            Assert.Equal(summary, await Saved());
-        }
-        finally { fake.Pause.TrySetResult(); }
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            waiting.Writer.TryWrite(gate);
+            await gate.Task.WaitAsync(token);
+        };
+        // These limits only stop a broken test from hanging. They do not decide the result.
+        async Task<TaskCompletionSource> Request() =>
+            await waiting.Reader.ReadAsync(Token).AsTask().WaitAsync(TimeSpan.FromSeconds(30), Token);
+        var refresh = reader.PostAsync(path + "/refresh", null, Token);
+        var directory = await Request();
+        clock.Advance(TimeSpan.FromSeconds(6));
+        directory.SetResult();
+        var reporting = await Request();
+        // 12 seconds for the read, but only 6 for this request.
+        clock.Advance(TimeSpan.FromSeconds(6));
+        fake.Gate = null;
+        reporting.TrySetResult();
+        var after = await Read(refresh.WaitAsync(TimeSpan.FromSeconds(30), Token));
+        Assert.True(after.GetProperty("unavailable").GetBoolean());
+        Assert.Equal(before.GetProperty("summaryAt").GetString(), after.GetProperty("summaryAt").GetString());
+        Assert.Equal(summary, await Saved());
     }
 
     [Theory]
@@ -638,6 +654,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         private object? Value(string field, object? value) => Change?.Field == field ? Change.Value.Value : value;
         public int ReportingCalls;
         public TaskCompletionSource? Pause;
+        public Func<CancellationToken, Task>? Gate;
         public TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -645,6 +662,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
                 throw new InvalidOperationException();
             const string root = "/api/automation/v1/customers";
             Requests.Enqueue(request.RequestUri!.AbsolutePath);
+            if (Gate is { } gate) await gate(token);
             switch (request.RequestUri!.AbsolutePath)
             {
                 case root:

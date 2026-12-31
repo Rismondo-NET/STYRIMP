@@ -142,6 +142,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             MailResult.Unconfirmed => Unconfirmed,
             MailResult.TemporaryFailure when retry => "The mail server is temporarily unavailable. Delivery will be retried.",
             MailResult.TemporaryFailure => "The mail server was unavailable after three attempts. Check the server settings.",
+            MailResult.RecipientRefused => NotificationMail.RecipientRefused,
             _ => "The mail server refused the message. Check the address and server settings."
         };
 

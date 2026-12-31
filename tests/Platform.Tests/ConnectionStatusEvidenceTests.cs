@@ -334,6 +334,44 @@ public sealed class ConnectionStatusEvidenceTests(DatabaseFactory host) : IClass
             return Task.CompletedTask;
         });
         Assert.Equal("Working", (await Status()).State);
+
+        // One address the server refuses says nothing bad about the connection. The report never names it.
+        Task Batch(int order, params string?[] failures) => Change(db =>
+        {
+            var at = now.AddMilliseconds(order);
+            var rows = NotificationDelivery.CreateBatch([.. failures.Select((_, i) => $"sensitive{i}@example.test")],
+                Guid.NewGuid(), at).ToArray();
+            for (var i = 0; i < rows.Length; i++)
+            {
+                rows[i].Status = failures[i] == null ? "sent" : "failed";
+                rows[i].UserErrorReason = failures[i];
+                rows[i].Attempts = 1;
+            }
+            db.NotificationOutbox.AddRange(rows);
+            return Task.CompletedTask;
+        });
+        const string refused = NotificationMail.RecipientRefused;
+        foreach (var (order, failures) in new[] { (1, new[] { null, refused }), (2, new[] { refused }) })
+        {
+            await Batch(order, failures);
+            var working = await Status();
+            Assert.Equal("Working", working.State);
+            Assert.Contains("refused a recipient address", working.Reason);
+            Assert.NotNull(working.LastSuccessAt);
+        }
+        await Batch(3, refused, "The mail server was unavailable after three attempts. Check the server settings.");
+        var broken = await Status();
+        Assert.Equal("Needs attention", broken.State);
+        Assert.Equal("The latest delivery failed.", broken.Reason);
+
+        // Since the last settings change nothing was accepted, so a refused address proves no working delivery.
+        await Change(db => db.AuditEvents.AddAsync(new AuditEvent { Action = "notifications.changed", Result = "success",
+            CreatedAt = now.AddMilliseconds(4), Detail = """{"fields":["host"]}""" }, Ct).AsTask());
+        await Batch(5, refused);
+        var unconfirmed = await Status();
+        Assert.Equal("Needs attention", unconfirmed.State);
+        Assert.Contains("no delivery is confirmed", unconfirmed.Reason);
+        Assert.Null(unconfirmed.LastSuccessAt);
     }
 
     [Fact]
