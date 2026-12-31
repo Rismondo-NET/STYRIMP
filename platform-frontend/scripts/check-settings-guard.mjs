@@ -498,6 +498,14 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
     }
     assert.equal(await free(), false)
   }
+  // A real click. Chrome treats Back differently after one.
+  const press = async target => {
+    await wait(target + " && !" + target + ".disabled")
+    await evaluate(target + '.scrollIntoView({ block: "center", behavior: "instant" })')
+    await delay(100)
+    const at = await evaluate(`(() => { const box = ${target}.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 } })()`)
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 })
+  }
   // The first fieldset on the page belongs to the theme switch.
   const brandingBlocked = 'document.querySelector("#branding-title").closest("section").querySelector("fieldset").disabled'
   const cases = [
@@ -660,17 +668,13 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
       await wait("!" + field(number))
       assert.ok(!await evaluate(question))
     }]),
-    ...["sign-out", "page hide", "the form going away", "an ended sign-in"].map(way => ["no password is sent after " + way + " while the settings are read", async () => {
+    ...["sign-out", "page hide", "an ended sign-in"].map(way => ["no password is sent after " + way + " while the settings are read", async () => {
       await withPassword()
       await type(smtp, "draft.example.test")
       await evaluate(`window.fake.holdRead = true; ${saveButton}.click()`)
       await wait("window.fake.heldReads.length")
       if (way === "sign-out") await evaluate('document.querySelector(".portal-signout-button").click()')
       if (way === "page hide") await evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))')
-      if (way === "the form going away") {
-        await evaluate('window.next.router.push("/preview/general")')
-        await wait('location.pathname.endsWith("/general") && document.querySelector("h1")?.textContent === "General"')
-      }
       if (way === "an ended sign-in") {
         await evaluate('window.dispatchEvent(new Event("styrimp:sign-in-ended"))')
         await endSession()
@@ -685,14 +689,6 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
         assert.equal(await free(), false)
       }
     }]),
-    ["the password is taken when it is sent", async () => {
-      await withPassword()
-      await evaluate(`window.fake.holdRead = true; ${saveButton}.click()`)
-      await wait("window.fake.heldReads.length")
-      await evaluate(`${field(password)}.value = "synthetic-later"; window.fake.holdRead = false; window.fake.heldReads.forEach(done => done())`)
-      await wait("window.fake.posts.length === 1")
-      assert.equal((await posts())[0].password, "synthetic-later")
-    }],
     ["a mail save that was left sends no branding and changes nothing", async () => {
       await live("notifications")
       const from = 'input[placeholder="notifications@example.test"]'
@@ -873,6 +869,34 @@ export async function checkSettingsGuard({ send, evaluate, wait, visit, resize, 
       assert.deepEqual([sent.length, sent[0].from, sent[1].brandFooter], [2, "relay@example.test", "Typed footer"])
       await clean()
     }]),
+    // Chrome lets a second Back through whatever the page answers. The save was asked for and still arrives in full.
+    ...["the settings are read", "the mail server is saved"].flatMap(moment => [false, true].map(out =>
+      [`leaving with Back twice while ${moment}${out ? " and signing out sends nothing more" : " saves everything"}`, async () => {
+        await live("general")
+        await evaluate('window.next.router.push("/preview/notifications?state=live")')
+        await wait('location.pathname.endsWith("/notifications") && ' + field(footer))
+        await delay(500)
+        await click("Replace password")
+        await type(password, secret)
+        await type(footer, "Typed footer")
+        const reading = moment === "the settings are read"
+        await evaluate(reading ? "window.fake.holdRead = true" : 'window.fake.answer = "held"')
+        await press(saveButton)
+        await wait(reading ? "window.fake.heldReads.length" : "window.fake.posts.length === 1")
+        for (let i = 0; i < 4 && await evaluate('location.pathname.endsWith("/notifications")'); i++) {
+          const { entries, currentIndex } = await send("Page.getNavigationHistory")
+          await send("Page.navigateToHistoryEntry", { entryId: entries[currentIndex - 1].id })
+          await delay(500)
+        }
+        await wait('location.pathname.endsWith("/general") && !' + field(footer))
+        if (out) await evaluate('window.dispatchEvent(new Event("styrimp:signing-out"))')
+        await evaluate('window.fake.holdRead = false; window.fake.answer = "ok"; window.fake.heldReads.forEach(done => done()); window.fake.release()')
+        await delay(500)
+        const sent = await posts()
+        assert.equal(sent.length, out ? reading ? 0 : 1 : 2)
+        if (!out) assert.deepEqual([sent[0].password, sent[1].brandFooter], [secret, "Typed footer"])
+        await noSecret()
+      }])),
     ["sign-out ends the hold at once and nothing is sent", async () => {
       await withPassword()
       await again("notifications")

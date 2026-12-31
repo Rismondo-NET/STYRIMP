@@ -162,6 +162,8 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
       return
     }
     const signal = start()
+    // Taken now, because the field is cleared when the form goes away. Every request checks the signal first.
+    const secret = passwordAction === "replace" ? password.current?.value : undefined
     setBusy(action)
     const test = action === "test"
     let serverSaved = false
@@ -190,7 +192,7 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
           setError("Enter the password again to change the server, port, security or username. To stop using a password, remove it before changing these fields.")
           return
         }
-        if (passwordAction === "replace" && (!draft.username.trim() || !password.current?.value.trim())) {
+        if (passwordAction === "replace" && (!draft.username.trim() || !secret?.trim())) {
           setError("Enter both the username and the new password.")
           return
         }
@@ -232,9 +234,8 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
           next = { ...saved, nextTestAt: data.nextTestAt, lastDelivery: data.lastDelivery }
         } else {
           if (passwordAction !== "keep" || formDiffers(draft, formValues(current))) {
-            // The password is read only here, as the request is built.
             next = await post("", { ...draft, revision: current.revision,
-              password: passwordAction === "replace" ? password.current?.value : undefined, removePassword: passwordAction === "remove" })
+              password: secret, removePassword: passwordAction === "remove" })
             if (!next) return
             serverSaved = true
             draftBrand = rebase(draftBrand, brandValues(current), brandValues(next))

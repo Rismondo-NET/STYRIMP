@@ -1,13 +1,14 @@
 "use client"
 
-import { useCallback, useLayoutEffect, useRef } from "react"
+import { useCallback, useRef } from "react"
 
 const ends = ["styrimp:signing-out", "styrimp:sign-in-ended", "pagehide"]
 
 /**
- * One abort signal for each save. Sign-out, an ended sign-in, leaving the page and unmount cancel it, and a form
- * calls cancel when its input is discarded. Check the signal after every await: a cancelled save sends nothing more
- * and changes nothing. A request that already left still finishes. release frees the form and must keep its identity.
+ * One abort signal for each save. Sign-out, an ended sign-in and closing the page cancel it, and a form calls cancel
+ * when its input is discarded. Check the signal after every await: a cancelled save sends nothing more and changes
+ * nothing. A request that already left still finishes. The browser can always leave with Back pressed twice. The
+ * save was asked for, so it then finishes without its form. release frees the form and must keep its identity.
  */
 export function useSaveRun(release: () => void) {
   const run = useRef<AbortController>(undefined)
@@ -19,20 +20,12 @@ export function useSaveRun(release: () => void) {
     release()
   }, [release])
 
-  useLayoutEffect(() => {
-    ends.forEach(name => window.addEventListener(name, cancel))
-    return () => {
-      ends.forEach(name => window.removeEventListener(name, cancel))
-      run.current?.abort()
-      run.current = undefined
-    }
-  }, [cancel])
-
   const start = useCallback(() => {
     run.current?.abort()
-    run.current = new AbortController()
-    return run.current.signal
-  }, [])
+    const { signal } = run.current = new AbortController()
+    ends.forEach(name => window.addEventListener(name, cancel, { signal }))
+    return signal
+  }, [cancel])
 
   return { start, cancel }
 }
