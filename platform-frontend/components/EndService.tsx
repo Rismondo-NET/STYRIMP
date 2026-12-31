@@ -143,7 +143,7 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
                 {subscriptions.active.map((item, index) => <p className={styles.line} key={index}><span>{item.name}</span><span>{termEnd(item.commitmentEndAt)}</span></p>)}
               </details>}
             </>)}
-          {row("Microsoft invoices", links.billing + "&tab=invoices&view=history", data?.invoices != null ? data.invoices ? `${data.invoices} matched` : "None saved in STYRIMP" : null)}
+          {row("Microsoft invoices", links.billing + "&tab=invoices&view=history", data?.invoices != null ? data.invoices ? `${data.invoices} matched` : "None verified in STYRIMP" : null)}
           {row("Azure costs", links.billing + "&tab=azure", suspended ? "Report locked" : data?.azureCostMonths === 0 ? "None saved in STYRIMP" : data?.azureCostMonths != null
             ? `${data.azureCostMonths} ${data.azureCostMonths === 1 ? "month" : "months"} on file` : null)}
           {row("Customer invoices", links.billing + "&tab=customer-invoices", suspended ? "Invoices locked" :

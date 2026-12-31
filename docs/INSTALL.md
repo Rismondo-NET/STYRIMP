@@ -632,7 +632,9 @@ listener. It does not contact providers, start jobs or send test messages.
 **Needs attention** comes first. **Waiting** means work is pending or paused.
 **Off** means the feature is disabled or no active customer uses it. **Not verified**
 means there is no reliable result. If a source could not be read, refresh the list
-and check that source on its own page.
+and check that source on its own page. Microsoft invoices also show **Not verified**
+when [the lines do not add up](PARTNER-INVOICES.md#when-the-lines-do-not-add-up) to
+the listed amount, with the difference.
 
 - Background jobs use the job server heartbeat. Inventory syncs go out of date
   after 6 hours for licenses and 48 hours for devices. The limit is 48 hours for

@@ -627,8 +627,12 @@ or a missing amendment prevents a complete monthly comparison.
 
 The [reconciliation fields](https://learn.microsoft.com/partner-center/billing/modern-invoice-reconciliation-file)
 include credits and repeated charges. STYRIMP checks all files and totals before
-replacement. The listed amount must exactly match the exported total or
-subtotal. Microsoft’s line amounts are preserved when subtotal plus tax
+replacement. An invoice is verified only when the listed amount exactly matches
+the exported total or subtotal. If only the amounts differ, STYRIMP can store the
+invoice as **Not verified** and shows the difference. It replaces stored lines only
+with lines that add up to the listed amount. See
+[When the lines do not add up](PARTNER-INVOICES.md#when-the-lines-do-not-add-up).
+Microsoft’s line amounts are preserved when subtotal plus tax
 differs from total by at most 0.02. An empty, damaged, shorter or inconsistent
 export leaves the previous data intact. Review failures in Partner Center.
 Daily cleanup runs even with import disabled. It catches up one expired

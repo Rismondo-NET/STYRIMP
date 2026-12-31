@@ -87,10 +87,10 @@ public sealed partial class PartnerInvoiceTests
     });
 
     private Task AssertStored(string number, DateOnly day, string currency, Customer customer, Charge[] lines,
-        string reason, string? matched = "total") => host.UseDatabaseAsync(async db =>
+        string reason, string? matched = "total", bool listChanged = false) => host.UseDatabaseAsync(async db =>
     {
         var invoice = await db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == number, Token);
-        Assert.Equal((day, currency, lines.Length, matched != null, matched),
+        Assert.Equal((day, currency, lines.Length, matched != null && !listChanged, matched),
             (invoice.InvoiceDate, invoice.Currency, invoice.LineCount, invoice.Complete, invoice.MatchedAmount));
         var subtotal = lines.Sum(x => x.Subtotal);
         var tax = lines.Sum(x => x.Tax);
@@ -267,9 +267,6 @@ public sealed partial class PartnerInvoiceTests
     }
 
     [Theory]
-    [InlineData("rounding", "invoice", "invoice-total.small.several")]
-    [InlineData("invoice-tax", "invoice", "invoice-total.large.several")]
-    [InlineData("invoice-adjustment", "invoice", "invoice-total.medium.several")]
     [InlineData("currency", "rows", "currency-mismatch.Currency")]
     [InlineData("missing-tax", "rows", "amount.TaxTotal")]
     [InlineData("malformed", "rows", "row-json")]
@@ -285,17 +282,11 @@ public sealed partial class PartnerInvoiceTests
         string Encode(Charge item, string currency = "EUR") => Line(number, customer.TenantId, currency, item);
         Charge[] valid = [new(9.75m, 0, 9.75m), new(10.25m, 0, 10.25m)];
         var good = new[] { Encode(valid[0]), Encode(valid[1]) };
-        // Hypothetical listed amounts. The invoice resource gives no rule to infer missing tax or adjustments.
-        var listed = fault switch
-        {
-            "rounding" or "invoice-tax" => 22m, "invoice-adjustment" => 19.50m,
-            "no-files" or "empty" => 0m, _ => 20m
-        };
+        var listed = fault is "no-files" or "empty" ? 0m : 20m;
         var missingTax = JsonNode.Parse(good[1])!.AsObject();
         missingTax.Remove("TaxTotal");
         string[] files = fault switch
         {
-            "rounding" => [Encode(new(9.75m, .98m, 10.73m)), Encode(new(10.25m, 1.03m, 11.28m))],
             "currency" => [good[0], Encode(valid[1], "USD")],
             "missing-tax" => [good[0], missingTax.ToJsonString()],
             "malformed" => [good[0], "{\n" + good[1]],
@@ -423,10 +414,11 @@ public sealed partial class PartnerInvoiceTests
         using var correction = ExportFiles(number, 1, _ => new ByteArrayContent(Zip(Line(number, customer.TenantId, "USD",
             credit with { Subtotal = amount, Total = amount }))));
         await Tick(correction, updated);
-        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", null);
+        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", listChanged: true);
         await Tick(correction, updated);
-        Assert.Equal("invalid:invoice-total.medium.one", (await ImportState()).Problem);
-        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", null);
+        // An export that does not add up is not a failure here: the stored lines simply stay.
+        Assert.Null((await ImportState()).Problem);
+        await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", listChanged: true);
 
         amount = -5m;
         await ConfigureImport(true);
@@ -562,7 +554,7 @@ public sealed partial class PartnerInvoiceTests
     }
 
     [Fact]
-    public async Task Unverified_single_import_keeps_the_failure_and_is_not_exported_again_that_day()
+    public async Task A_listed_mismatch_imported_again_by_number_is_still_compared_and_not_exported_again_that_day()
     {
         const string number = "WORKAROUND";
         var day = Regions.Month;
@@ -572,8 +564,8 @@ public sealed partial class PartnerInvoiceTests
         await ConfigureImport(true);
         await Tick(fake, adapter);
         await Tick(fake, adapter);
-        Assert.Equal("invalid:invoice-total.large.one", (await ImportState()).Problem);
-        await AssertAbsent(number);
+        Assert.Null((await ImportState()).Problem);
+        Assert.Equal(22m, (await host.UseDatabaseAsync(db => db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == number, Token))).ListedAmount);
         using var original = await host.AddPartnerAsync();
         await using var api = host.Factory.WithWebHostBuilder(_ => { });
         api.Services.GetRequiredService<IConfiguration>()["Hangfire:ServerEnabled"] = "true";
@@ -587,16 +579,19 @@ public sealed partial class PartnerInvoiceTests
         await Tick(fake, adapter);
         var state = await ImportState();
         Assert.Null(state.Problem);
-        Assert.Equal(number, Assert.Single(state.FailedInvoices));
+        Assert.Equal("~" + number, Assert.Single(state.FailedInvoices));
         var stored = await host.UseDatabaseAsync(db => db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == number, Token));
         Assert.False(stored.Complete);
+        Assert.Equal("2", stored.Difference);
         await Tick(fake, adapter);
-        Assert.Equal("incomplete", (await ImportState()).Problem);
+        Assert.Null((await ImportState()).Problem);
         await ConfigureImport(true);
         await Tick(fake, adapter);
         await Tick(fake, adapter);
-        Assert.Equal("invalid:invoice-total.large.one", (await ImportState()).Problem);
+        Assert.Null((await ImportState()).Problem);
         Assert.Equal(1, await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceLine>().CountAsync(x => x.InvoiceNumber == number, Token)));
         await ConfigureImport(false);
+        await host.UseDatabaseAsync(db => db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == number)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ListedAmount, (decimal?)null), Token));
     }
 }
