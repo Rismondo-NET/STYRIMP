@@ -48,6 +48,9 @@ public static class BillingRoutes
                 return Error(403, "You do not have permission to manage billing.");
             return await HandleAsync(context, next);
         });
+        admin.MapGet("/customers/{customerId:guid}/requests/{requestId:guid}/estimate",
+            async (Guid customerId, Guid requestId, EstimateService estimates, LicenseCatalog catalog, CancellationToken token) =>
+                Results.Ok(await estimates.RequestAsync(customerId, requestId, catalog, token)));
         admin.MapGet("/lists", ListsAsync);
         admin.MapGet("/lists/{id:guid}/changes", async (Guid id, Guid? against, string? kind, string? search,
             int? page, PlatformDbContext db, LicenseCatalog catalog, CancellationToken token) =>
@@ -126,6 +129,17 @@ public static class BillingRoutes
         var store = app.MapGroup("/api/v1/customers/{customerId:guid}/billing")
             .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("prices");
         store.AddEndpointFilter(HandleAsync);
+        store.MapPost("/seat-prices", async (Guid customerId, HttpContext http, EstimateService estimates, CancellationToken token) =>
+        {
+            var user = http.GetRequiredResolvedRequestContext();
+            if (!user.CanOpen("licenses") || user.IsPartnerUser && !user.Roles.Contains("Partner.Admin", StringComparer.Ordinal))
+                return Error(403, "You do not have permission to view subscription prices.");
+            var items = await ReadAsync<SeatSelection[]>(http, token, 32 * 1024);
+            if (items.Length is 0 or > 100 || items.Any(i => i == null || i.SubscriptionId == Guid.Empty ||
+                i.CurrentQuantity < 1 || i.Quantity <= i.CurrentQuantity))
+                return Error(400, "Provide 1 to 100 subscriptions with a current seat count and a higher total.");
+            return Results.Ok(await estimates.SeatPricesAsync(customerId, items, token));
+        });
         store.MapGet("/price", async (Guid customerId, string? productId, string? skuId, string? termDuration,
             string? billingPlan, string? segment, int? quantity, EstimateService estimates, CancellationToken token) =>
         {

@@ -768,6 +768,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "POST /api/v1/customer-sign-in/",
             "POST /api/v1/customers/{customerId:guid}/azure/actions",
             "POST /api/v1/customers/{customerId:guid}/azure/actions/{actionId:guid}/cancel",
+            "POST /api/v1/customers/{customerId:guid}/billing/seat-prices",
             "POST /api/v1/customers/{customerId:guid}/change-requests/",
             "POST /api/v1/customers/{customerId:guid}/change-requests/{id:guid}/withdraw",
             "POST /api/v1/customers/{customerId:guid}/devices/autopilot/batches",

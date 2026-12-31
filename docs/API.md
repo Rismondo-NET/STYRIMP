@@ -2354,6 +2354,7 @@ the license rate.
 | POST | `/lists/{id}/activate` | Confirm a held list or restore a previous completed list with the reviewed `activeId`. Returns `id`. The switch and audit are atomic. Missing candidate returns 404, ineligible candidate, mismatched market or month, or a changed active list returns 409 |
 | GET | `/recurring-sales` | Current list estimates for all active customers, grouped by currency and billing cycle. Read-only with `Cache-Control: no-store`. See below |
 | GET | `/customers/{customerId}/estimate` | As below with each subscription wrapped under `subscription`, plus nullable `daysToRenewal` (auto-renew only, Vienna dates) and `pricing` (unit cost, markupPercent, sellingPrice, erpPrice, total and aboveErp) |
+| GET | `/customers/{customerId}/requests/{requestId}/estimate` | Exact Partner.Admin. Read today's estimate for a license purchase or seat change of an active customer. Returns 404 for another customer's request or an unsupported action |
 | GET | `/customers/{customerId}/estimate-options` | Required positive integer `quantity`, optional `search` (up to 100 characters, literal name or product/SKU match). Returns `currency`, `more` and up to 50 priced `options` with `name`, `unitPrice` and an `item` ready for the PDF request. Refine the search when `more` is true |
 | POST | `/customers/{customerId}/estimate-pdf` | Download a non-binding estimate as an `application/pdf` attachment with `Cache-Control: no-store`. See below |
 
@@ -2384,6 +2385,18 @@ price less partner cost). These values are null without a priced line.
 rounded to two decimal places, or null for zero or unknown sales.
 `costWithoutSellingPrice` separately sums known costs on excluded lines,
 or is null when none are known.
+
+**Request estimates.** The response contains `isEstimate: true`, `currency` and
+nullable `listMonth`, `billingCycle`, `seats`, `total` (selling price) and
+`partnerCost`. Both amounts exclude VAT and cover one billing period. A
+purchase needs an unambiguous product, SKU, term and billing plan. For an
+existing subscription, the requested total selects the tier. Only seats
+above the current synced count contribute. For a relative change the target
+comes from the request's recorded expected total. An unknown target, an
+unmatched offer, a reduction or a renewal has no monetary estimate. Zero
+`seats` means no additional seats are needed. A missing markup leaves
+`total` null. The response uses `Cache-Control: no-store`. Requests,
+notifications, audit events and webhooks receive no estimate.
 
 **Price estimate PDFs.** Send a JSON body up to 128 KiB with `items` (1–50),
 `validDays` (1–30, defaults to 14) optional `note` (up to 500 characters) and optional `currency`.
@@ -2455,6 +2468,16 @@ ID returns 403. Only active non-Azure license subscriptions are included.
   and `items` (`product` as sent, `quantity` and nullable `unitPrice` per
   license per billing period for that tier). Identical pairs appear once.
   Only current-month prices are eligible.
+- `POST /seat-prices` is a read for the license cart. Customers need both
+  `prices` and `licenses`. Staff need exact Partner.Admin. Send a JSON array
+  of 1–100 items (32 KiB maximum), each with `subscriptionId` (local GUID),
+  `currentQuantity` (positive integer) and `quantity` (higher resulting total).
+  Invalid input returns 400. Returns `isEstimate: true`, `currency`, nullable
+  `listMonth` and `items` in input order with `subscriptionId`, `quantity`,
+  nullable `billingCycle` and nullable selling `unitPrice`. An unknown or
+  foreign subscription, a changed current count or an unavailable price
+  leaves the amount null. Multiply by `quantity - currentQuantity` only.
+  No partner figures are returned. The response uses `Cache-Control: no-store`.
 - `GET /price?productId=FICT-1&skuId=0001&termDuration=P1Y&billingPlan=Monthly&segment=Commercial&quantity=1`
   requires product and SKU. Optional fields default to the values shown.
   Returns `isEstimate: true`, nullable `unitPrice`, `currency`, `billingCycle`

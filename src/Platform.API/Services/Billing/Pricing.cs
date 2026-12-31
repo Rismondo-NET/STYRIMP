@@ -184,11 +184,11 @@ internal sealed partial class EstimateService(PlatformDbContext db)
     {
         var wanted = keys.OfType<ProductKey>().ToArray();
         var products = wanted.Select(k => k.Product).Distinct().ToArray();
-        // Large searches also filter by SKU and quantity tier, because one product can hold thousands of rows.
-        var skus = quantity == null ? [] : wanted.Select(k => k.Sku).Distinct().ToArray();
+        // One product can hold thousands of SKUs, even for a single requested seat change.
+        var skus = wanted.Select(k => k.Sku).Distinct().ToArray();
         List<PriceListItem> rows = list == null || products.Length == 0 ? [] :
             await EffectiveRows(currency, day, products).Where(i => i.UploadId == list.Id && i.Market == list.Market &&
-                (quantity == null || (skus.Contains(i.SkuId) && (i.TierMin == null || i.TierMin <= quantity) &&
+                skus.Contains(i.SkuId) && (quantity == null || ((i.TierMin == null || i.TierMin <= quantity) &&
                     (i.TierMax == null || i.TierMax >= quantity)))).ToListAsync(token);
         return rows.ToLookup(RowKey);
     }

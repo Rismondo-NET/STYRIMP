@@ -39,6 +39,16 @@ export function commercePreview(rows: RequestItem[], customerId: string, admin: 
   let failNext = state === "partial" || state === "expired"
   const records = new Map(rows.map(row => [row.id, row]))
   return async (path, init) => {
+    if (path.endsWith("/estimate")) {
+      const row = records.get(path.split("/").at(-2)!)
+      if (!admin || !row || state === "estimate-error") return new Response(null, { status: 503 })
+      const buy = row.actionType === "buy"
+      const seats = buy ? row.requestedQuantity : row.requestedSeatDelta
+      const priced = seats && seats > 0 && state !== "no-prices"
+      return Response.json({ currency: "EUR", listMonth: "2026-04-01", seats: seats == null ? null : Math.max(0, seats),
+        billingCycle: buy ? "MONTHLY" : "ANNUAL", total: priced ? seats * (buy ? 10 : 120) : null,
+        partnerCost: priced ? seats * (buy ? 8 : 96) : null })
+    }
     if (path.startsWith("/api/v1/admin/requests/") || path.includes("/actions/page?") || path.includes("/actions/export?")) {
       performance.mark(path)
       const query = new URLSearchParams(path.split("?")[1])

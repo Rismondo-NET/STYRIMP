@@ -34,7 +34,11 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     await wait('document.querySelector("#request-cart .license-console-quantity-stepper input")')
     // The same number of seats offers no choice, because nothing is reduced.
     assert.equal(await evaluate(`document.querySelectorAll('${radios}').length`), 0)
+    await type("#request-cart .license-console-quantity-stepper input", "70")
+    await wait('document.querySelector("#request-cart")?.innerText.includes("2 added seats")')
+    assert.match(await evaluate(text("#request-cart")), /per month/)
     await type("#request-cart .license-console-quantity-stepper input", "60")
+    assert.doesNotMatch(await evaluate(text("#request-cart")), /per month/)
     await wait(`document.querySelectorAll('${radios}').length === 2`)
     assert.ok((await evaluate(checked)).startsWith("At renewal on 09.05.2026"), "fewer seats go to the renewal")
     assert.ok((await evaluate(text("#request-cart fieldset"))).includes(audience === "admin"
@@ -472,6 +476,11 @@ export async function checkReopen({ visit, resize, scheme, evaluate, wait, send 
   await visit("admin-orders?customerId=cust-1")
   const purchase = `[...document.querySelectorAll("tbody tr")].find(r => r.innerText.includes("Microsoft Teams Premium"))`
   await wait(purchase)
+  // The estimate is in the details. Approving in the list stays one click.
+  await evaluate(`${purchase}.querySelector("button[aria-haspopup=dialog]").click()`)
+  await wait(`${drawer}?.innerText.includes("Price list 04.2026")`)
+  assert.match(await evaluate(drawer + ".innerText"), /Estimated today[\s\S]*300,00 per month/)
+  await evaluate(`${drawer}.close()`)
   await evaluate(`[...${purchase}.querySelectorAll('button')].find(b => b.innerText === "Approve").click()`)
   await wait('document.body.innerText.includes("Request approved.")')
   await evaluate(`[...${purchase}.querySelectorAll('button')].find(b => b.innerText === "Mark completed...").click()`)
