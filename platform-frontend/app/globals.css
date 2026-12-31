@@ -1396,13 +1396,14 @@ body:has(dialog:modal) { overflow: hidden; }
 .attention-header h2 { font-size: var(--font-size-dialog); line-height: 1.3; }
 .attention-header p, .attention-footer p { color: var(--muted-foreground); font-size: var(--font-size-label); }
 .attention-body { overflow-y: auto; overscroll-behavior: contain; }
-.attention-body h3 { padding: 10px 20px; background: var(--table-header-background); border-bottom: 1px solid var(--border); font-size: var(--font-size-body); }
-.attention-body h3 span { color: var(--muted-foreground); font-weight: var(--weight-regular); }
+.attention-body h3, .overview-panel .attention-group h3 { margin: 0; overflow-wrap: anywhere; padding: 10px 20px; background: var(--table-header-background); border-bottom: 1px solid var(--border); font-size: var(--font-size-body); }
+.attention-body h3 span, .attention-group h3 span { color: var(--muted-foreground); font-weight: var(--weight-regular); }
 .attention-body > p { display: flex; align-items: center; gap: 8px; padding: 20px; }
 .attention-body ul { border-top: 0; }
 .attention-rows > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .attention-rows .overview-row-link { color: var(--foreground); }
 .attention-rows .overview-row-link > span { display: grid; flex: 1; gap: 2px; }
+.attention-rows .overview-row-link > span > small { color: var(--muted-foreground); font-size: var(--font-size-label); }
 .attention-rows .overview-row-link > span > span { color: var(--primary-strong); font-size: var(--font-size-label); }
 .attention-silence { display: grid; place-items: center; width: 44px; border: 0; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .attention-silence:hover, .attention-silence[aria-expanded="true"] { background: var(--table-row-hover); color: var(--foreground); }

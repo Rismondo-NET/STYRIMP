@@ -167,7 +167,8 @@ says which entry is active.
   customers. Beside it, show the selected customer in the portal and the customer switcher on scoped partner pages.
   Settings and Billing’s Azure sync show “MSP settings · All customers”. Keep the chosen customer in navigation links.
 - **Top bar, right:** the bell opens a right-hand panel with the same attention rules as Overview. It counts
-  current issues and groups them by urgency. Show the scope, read time, recovery links and any unavailable data.
+  visible conditions once. In All customers, group by customer and put the most urgent remaining alert first
+  within each group and across groups. Show the scope, read time, recovery links and any unavailable data.
   Partner admins reach Settings under Administration. The account menu holds the name, role, Microsoft Entra,
   appearance control and Sign out.
 - **Partner console and customer portal** differ in the sidebar tint, the customer context and the entries.
@@ -199,7 +200,7 @@ Overview (`OverviewView`, data in `lib/overview.ts`) is the same page for custom
 partners (`/msp/overview`): title and “New order...”; one strip with Licenses, Azure, Autopilot and Orders; “Needs your
 attention”; Your services and Recent activity; Quick actions. It shows only what was loaded. Green means loaded completely
 and in order. Failed data says “Unavailable” and an incomplete inventory says how many devices were loaded, never a total.
-Show urgent failures first, include software issues in the alerts and list upcoming deadlines separately.
+Show urgent failures first and include software issues in the alerts. For a single customer, list upcoming deadlines separately.
 If a device sync fails, show the last known total and how many customers are out of date. Without a saved count for
 each eligible customer the total is unavailable.
 Orders are “recorded”, never placed or delivered, while provider writes are off.

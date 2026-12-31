@@ -1,5 +1,5 @@
 import { matchesRenewal, termKey } from "./subscription-dates.ts"
-import { buildAttention, overviewDate, staleSync, recoveryAttention, updateAttention, type AttentionItem, type LicenseSync, type ReturnWindows } from "./overview-attention.ts"
+import { buildAttention, overviewDate, staleSync, recoveryAttention, updateAttention, type AttentionItem, type AttentionLicenses, type LicenseSync, type ReturnWindows } from "./overview-attention.ts"
 import { findCatalogOfferByAction, isAzurePlanSubscription } from "../components/licenses/catalog.ts"
 import type { OverviewDevices } from "../types/autopilot"
 import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "../types/customers"
@@ -38,6 +38,7 @@ export type OverviewInput = {
   updateVersion?: string | null
   customerStatus?: string | null
   licenseSync?: LicenseSync | null
+  alertLicenses?: AttentionLicenses | null
   /** Return windows of this customer. Only partner administrators receive them, from the scoped alert summary. */
   returnWindows?: ReturnWindows | null
   readAt?: string
@@ -155,7 +156,8 @@ export function buildOverview(input: OverviewInput): Overview {
   const sync = input.licenseSync && { ...input.licenseSync, syncPaused: inactive || (!input.licensesEnabled && !input.moduleError) }
   const syncedAt = sync?.licensesLastSyncSuccessAt
   const syncOff = sync?.licensesSyncEnabled === false
-  const neverSynced = Boolean(all && !all.length && !syncedAt)
+  const dated = syncedAt && Date.parse(syncedAt) <= (input.readAt ? Date.parse(input.readAt) : Date.now())
+  const neverSynced = Boolean(all && !all.length && !dated)
   // Figures are only in order when the last sync worked and the next one will run.
   const current = Boolean(syncedAt) && !syncOff && !sync?.syncPaused && !staleSync(sync, input.readAt) && status(sync?.licensesLastSyncStatus) === "success"
 
@@ -168,12 +170,16 @@ export function buildOverview(input: OverviewInput): Overview {
   const approved = partner ? open.filter(isApprovedRequest).length : 0
   // An approved request at renewal waits for its date. The renewal alerts speak for it, so it is not "to order".
   const toOrder = partnerAdmin ? open.filter(item => status(item.status) === "approved").length : 0
+  const differing = partnerAdmin ? requests?.filter(row => row.status === "executed" && row.verification?.state === "differs") : undefined
+  const differenceDates = differing?.map(row => Date.parse(row.verification?.readAt ?? "")) ?? []
+  const oldest = differenceDates.reduce((earliest, value) => Math.min(earliest, value), Infinity)
   const requestCounts = { waiting: inactive ? 0 : input.requests.data && !input.requests.error ? waiting : null,
     toOrder, approved,
     newestWaitingAt: newest(open.filter(awaitsApproval).map(item => item.createdAt)),
     newestApprovedAt: newest(open.filter(item => status(item.status) === "approved").map(item => item.updatedAt)),
     ...(partnerAdmin && !inactive && {
-      differingRequestIds: requests?.filter(row => row.status === "executed" && row.verification?.state === "differs").map(row => row.id),
+      differingRequestIds: differing?.map(row => row.id),
+      oldestDifferenceAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null,
       renewals: renewalFacts(open, input.readAt ? Date.parse(input.readAt) : Date.now()),
     }) }
 
@@ -188,11 +194,13 @@ export function buildOverview(input: OverviewInput): Overview {
   const unavailable = { headline: "Unavailable", proof: "Could not be loaded", state: "error" as const }
   const licensesOff = input.moduleError ? unavailable : off("Licenses", "licenses")
   const unsynced = { headline: "Not synced yet", proof: partner ? "Open Licenses to run the first sync" : "Your partner has not synced licenses yet", state: "neutral" as const, href: links.subscriptions }
+  const inventoryDate = dated && syncedAt ? `${current ? "synced" : "saved"} ${overviewDate(syncedAt)} Vienna time` : "inventory not checked"
   const topics: Overview["standing"] = [
     { topic: "Licenses", ...(!licensesEnabled || (neverSynced && !input.licensesEnabled) ? licensesOff : !all ? { ...unavailable, href: links.subscriptions } : neverSynced ? unsynced : {
       headline: seated.length && !counted.length ? "Seats unavailable" : `${unknownSeats ? "At least " : ""}${count(seats, "seat")}`, href: links.subscriptions,
-      proof: [`in ${count(seated.length, "active subscription")}`, suspendedSeated ? `${suspendedSeated} suspended` : "", unknownSeats ? `${unknownSeats} without a seat count` : ""].filter(Boolean).join(", "),
-      state: suspendedSeated ? "attention" as const : seated.length && !unknownSeats && current ? "ok" as const : "neutral" as const,
+      proof: [`in ${count(seated.length, "active subscription")}`, suspendedSeated ? `${suspendedSeated} suspended` : "", unknownSeats ? `${unknownSeats} without a seat count` : "",
+        partnerAdmin ? inventoryDate : ""].filter(Boolean).join(", "),
+      state: suspendedSeated && current ? "attention" as const : seated.length && !unknownSeats && current ? "ok" as const : "neutral" as const,
     }) },
     // Subscriptions below the plan are not read yet, so their number is unknown and never shown as zero.
     { topic: "Azure", ...(!azureEnabled || (neverSynced && !input.azureEnabled) ? input.moduleError ? unavailable : off("Azure", "azure") : !licensesEnabled ? {
@@ -225,18 +233,20 @@ export function buildOverview(input: OverviewInput): Overview {
   const dueKeys = (filter: "ending" | "renewing") => inactive || input.subscriptions.error ? [] :
     active.filter(item => matchesRenewal(item, filter, now)).map(termKey)
   const attention = buildAttention({
-    status: input.customerStatus, moduleError: input.moduleError,
-    licenses: licensesEnabled ? {
+    status: partner && !views.licenses ? undefined : input.customerStatus, moduleError: input.moduleError,
+    licenses: !licensesEnabled ? null : partnerAdmin && input.alertLicenses !== undefined ? input.alertLicenses : {
       ...sync, hasSubscriptions: Boolean(all?.length),
       suspended: all && !input.subscriptions.error ? suspended.length : null,
       endingKeys: dueKeys("ending"), renewingKeys: dueKeys("renewing"), returnWindows: input.returnWindows,
       suspendedIds: suspended.map((item) => item.partnerCenterSubscriptionId),
       names: suspended.slice(0, 2).map((item) => item.friendlyName || item.skuPartNumber || "unnamed"),
       ...requestCounts,
-    } : null,
+    },
     azureRequests: !licensesEnabled && azureEnabled ? requestCounts : null,
     devices: autopilotEnabled ? { unidentified: devices ? unidentified : null, syncedAt: devices?.syncedAt, partial: partialDevices, savedAt } : null,
   }, links, partnerAdmin, input.readAt, input.scopeId ? { idPrefix: `${input.scopeId}:` } : undefined)
+  if (partnerAdmin && input.alertLicenses === null) attention.push({ id: "alerts-unavailable", state: "error", transient: true,
+    text: "License and request alerts could not be loaded. Reload Overview to try again.", href: links.overview, action: "Reload Overview" })
   if (partnerAdmin && input.accessPaused !== undefined && input.accessPaused !== false) attention.unshift(recoveryAttention(links, input.accessPaused))
   if (partner && input.updateVersion) attention.push(updateAttention(input.updateVersion, links))
 
@@ -256,7 +266,7 @@ export function buildOverview(input: OverviewInput): Overview {
       : !licensesEnabled ? "Licenses are not enabled, so no services are shown."
       : !all ? "Subscriptions could not be loaded."
       : neverSynced ? "Subscriptions have not been synced yet." : "No active subscriptions in the last sync.",
-    licensesAsOf: licensesEnabled && syncedAt ? overviewDate(syncedAt) : null,
+    licensesAsOf: licensesEnabled && dated && syncedAt ? overviewDate(syncedAt) : null,
     activity: buildActivity({ ...input, licensesEnabled, azureEnabled, requests: { ...input.requests, data: requests }, subscriptions: { ...input.subscriptions, data: all }, devices: { ...input.devices, data: devices } }),
     activityEmpty: !activitySources.some(Boolean) ? "No module is enabled, so no activity is shown."
       : activitySources.every((used, index) => !used || activityMissing[index]) ? "Recent activity could not be loaded."

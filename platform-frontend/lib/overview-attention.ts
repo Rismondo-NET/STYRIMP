@@ -1,7 +1,8 @@
 import { formatDateTime } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
 
-export type LicenseSync = { licensesSyncEnabled: boolean; licensesLastSyncSuccessAt?: string | null; licensesLastSyncStatus?: string | null
+type InventoryState = "current" | "stale" | "failed" | "off" | "unchecked" | "paused"
+export type LicenseSync = { inventoryState?: InventoryState; licensesSyncEnabled: boolean; licensesLastSyncSuccessAt?: string | null; licensesLastSyncStatus?: string | null
   /** The worker leaves this customer out because Licenses is off or the customer is not active. */
   syncPaused?: boolean }
 type Links = Pick<ReturnType<typeof buildLinks>, "orders" | "azure" | "subscriptions" | "devices" | "overview" | "customer" | "updates">
@@ -18,8 +19,9 @@ export type AttentionItem = {
   transient?: true
   /** The instant a deadline passes. Alerts with one are listed with the earliest first. */
   until?: string
-  /** Alerts about the sync of licenses and their return windows come from `licenseAlerts`. The browser builds them again from these facts as time passes. */
-  live?: { kind: "window" | "sync"; facts: LiveLicenses }
+  inventoryNote?: string
+  /** The browser ages subscriptions and deadlines against the same snapshot as the sync alert. */
+  live?: { kind: "window" | "sync" | "inventory" | "request"; facts: LiveLicenses }
 }
 
 /** Everything `licenseAlerts` needs. It is the snapshot of the server, so the same facts give the same alerts at any time. */
@@ -46,12 +48,12 @@ export type ReturnWindows = { syncNeeded: boolean; count: number; closing: { id:
   /** When the answer was read, if it is not the time of the page. */
   readAt?: string }
 
-/** The same limit as the server: data from a sync older than this cannot say that a window is open. */
-export const windowFreshness = 48 * 3_600_000
+const inventoryFreshness = 6 * 3_600_000
 
 /** The newest times tell a new request from the one it replaced, although the count is the same. */
 export type RequestFacts = { waiting: number | null; toOrder?: number; newestWaitingAt?: string | null; newestApprovedAt?: string | null
   differingRequestIds?: string[] | null
+  oldestDifferenceAt?: string | null
   /** Open requests at renewal that staff have to schedule or check. Only partner administrators receive them. */
   renewals?: { dueSoon: number; due: number; needsReview: number; newestAt?: string | null; nextDate?: string | null } }
 
@@ -73,6 +75,7 @@ type Facts = {
   devices: { unidentified: number | null; partial?: boolean; savedAt?: string[]; syncedAt?: string | null; automatic?: boolean } | null
 }
 
+export type AttentionLicenses = NonNullable<Facts["licenses"]>
 export const overviewDate = formatDateTime
 
 const windowCount = (n: number) => `${n} return ${n === 1 ? "window" : "windows"}`
@@ -88,16 +91,32 @@ export function windowText(closing: ReturnWindows["closing"], syncedAt?: string 
 
 const byDeadline = (left: { until: string }, right: { until: string }) => Date.parse(left.until) - Date.parse(right.until)
 
-/**
- * The alerts about the license sync and the return windows of one customer as they hold at `now` (milliseconds since 1970, in the
- * server's time). Page load and every later tick call this, so both give the same alerts and the same ids.
- * A window that has closed is gone. Once the sync it was read from is older than 48 hours, or the answer said so, no window counts as
- * open: they are then part of the one alert about the sync, which keeps its severity.
- */
+/** A future timestamp cannot become trustworthy just because the page stayed open. */
+function inventoryState({ sync, inactive, readAt }: LiveLicenses, now: number): InventoryState {
+  if (inactive || sync.syncPaused || sync.inventoryState === "paused") return "paused"
+  if (sync.inventoryState === "failed" || ["failed", "error"].includes(status(sync.licensesLastSyncStatus))) return "failed"
+  if (sync.licensesSyncEnabled === false) return "off"
+  const at = Date.parse(sync.licensesLastSyncSuccessAt ?? "")
+  if (!Number.isFinite(at) || at > Date.parse(readAt)) return "unchecked"
+  return now - at > inventoryFreshness ? "stale" : sync.inventoryState ?? "current"
+}
+
+function inventoryNote(facts: LiveLicenses, now: number) {
+  const at = facts.sync.licensesLastSyncSuccessAt
+  if (!at || !(Date.parse(at) <= Date.parse(facts.readAt))) return "License inventory not checked."
+  const current = inventoryState(facts, now) === "current"
+  return `${current ? "License inventory" : "Last saved inventory"} from ${when(at)}.${current ? "" : " Current seats and terms not checked."}`
+}
+
+/** One alert for all the checks that need the same sync. */
 export function licenseAlerts(facts: LiveLicenses, now: number): AttentionItem[] {
-  const { sync, returnWindows, partnerAdmin, inactive, links, scope } = facts
-  const synced = returnWindows?.syncedAt ?? sync.licensesLastSyncSuccessAt ?? null
-  const fresh = Boolean(returnWindows) && !returnWindows!.syncNeeded && Number.isFinite(Date.parse(synced ?? "")) && now - Date.parse(synced!) <= windowFreshness
+  const { sync, returnWindows, partnerAdmin, links, scope } = facts
+  const state = inventoryState(facts, now)
+  if (state === "paused") return []
+  const last = sync.licensesLastSyncSuccessAt
+  const synced = returnWindows?.syncedAt ?? last
+  const sameSync = Date.parse(synced ?? "") === Date.parse(last ?? "")
+  const fresh = state === "current" && sameSync && !returnWindows?.syncNeeded
   const ahead = (returnWindows && !returnWindows.syncNeeded && Array.isArray(returnWindows.closing) ? returnWindows.closing : [])
     .filter(window => Date.parse(window.until) > now).sort(byDeadline)
   const closing = fresh ? ahead : []
@@ -110,15 +129,18 @@ export function licenseAlerts(facts: LiveLicenses, now: number): AttentionItem[]
     add("window", { id: `window:${closing.length}:${closing.map(window => `${window.id}@${window.until}`).sort().join()}`, state: "attention", until: closing[0].until,
       text: windowText(closing, synced), href: `${links.subscriptions}&renewal=window`, action: "Review return windows" })
   // Only the partner can start a manual sync, so a customer reads how old the figures are and nothing else.
-  // While the sync is paused nobody can clear an alert about it, so there is none. The figures keep their date.
-  const failed = ["failed", "error"].includes(status(sync.licensesLastSyncStatus))
-  const off = sync.licensesSyncEnabled === false && sync.hasSubscriptions
-  const last = sync.licensesLastSyncSuccessAt
-  if (!sync.syncPaused && !inactive && (failed || off || unchecked || staleSync(sync, new Date(now).toISOString()))) {
-    const cause = !partnerAdmin ? " The figures can be out of date." : failed ? " The latest attempt failed." : off ? " The automatic sync is turned off." : " No automatic sync has succeeded since. Sync now, or check background jobs in Settings."
+  const failed = state === "failed"
+  const off = state === "off"
+  const dated = last && Date.parse(last) <= Date.parse(facts.readAt)
+  if (state !== "current" || unchecked) {
+    const cause = !partnerAdmin ? " The figures can be out of date."
+      : failed ? " The latest attempt failed. Sync licenses to check seats and renewals."
+      : off ? " The automatic sync is turned off."
+      : !dated ? " Sync licenses to check seats and renewals."
+      : " No automatic sync has succeeded since. Sync now, or check background jobs in Settings."
     const windowNote = unchecked ? ` Sync needed to check up to ${windowCount(unchecked)}.` : ""
     add("sync", { id: `sync:${failed ? "failed" : off ? "off" : "old"}:${last ?? ""}${unchecked ? ":windows" : ""}`, state: failed ? "error" : "attention",
-      text: (last ? `Licenses were last synced on ${overviewDate(last)}.` : "Licenses have never been synced.") + cause + windowNote,
+      text: (dated ? `Licenses were last synced on ${overviewDate(last)}.` : "License inventory not checked.") + cause + windowNote,
       href: partnerAdmin ? `${links.customer}#sync` : links.subscriptions, action: partnerAdmin ? "Open license sync" : "Open subscriptions" })
   }
   return items
@@ -132,43 +154,57 @@ export function attentionOrder(left: AttentionItem, right: AttentionItem) {
   return rank(left) - rank(right) || (left.due ?? "").localeCompare(right.due ?? "") || (deadline(left) === deadline(right) ? 0 : deadline(left) < deadline(right) ? -1 : 1)
 }
 
-/**
- * Alerts as they hold at `now`: the alerts about licenses are built again from their facts, in the place of the old ones. A list that
- * was in order stays in order.
- */
-export function liveAttention(items: AttentionItem[], now: number): AttentionItem[] {
-  const made = new Map<LiveLicenses, Record<"window" | "sync", AttentionItem | undefined>>()
-  for (const { live } of items) {
-    if (!live || made.has(live.facts)) continue
-    const alerts = licenseAlerts(live.facts, now)
-    made.set(live.facts, { window: alerts.find(item => item.live?.kind === "window"), sync: alerts.find(item => item.live?.kind === "sync") })
+/** Group after silencing so the most urgent remaining alert determines each customer's place.
+ * Customer names need not be unique. Global alerts have no customer prefix. */
+export function attentionGroups(items: readonly AttentionItem[]) {
+  const groups = new Map<string, { key: string; name: string; items: AttentionItem[] }>()
+  for (const item of [...items].sort(attentionOrder)) {
+    const key = item.customer ? item.id.split(":", 1)[0] : ""
+    let group = groups.get(key)
+    if (!group) {
+      group = { key, name: item.customer ?? "Workspace", items: [] }
+      groups.set(key, group)
+    }
+    group.items.push(item)
   }
-  if (!made.size) return items
-  const synced = new Set(items.flatMap(item => item.live?.kind === "sync" ? [item.live.facts] : []))
-  const rebuilt = items.flatMap((item): AttentionItem[] => {
-    if (!item.live) return [item]
-    const { window, sync } = made.get(item.live.facts)!
-    if (item.live.kind === "sync") return sync ? [sync] : []
-    // Windows that can no longer be checked join the alert about the sync, or start it in the place of the window alert.
-    const start = synced.has(item.live.facts) || !sync ? [] : [sync]
-    return window ? [window, ...start] : start
-  })
-  return items.every((item, index) => !index || attentionOrder(items[index - 1], item) <= 0) ? rebuilt.sort(attentionOrder) : rebuilt
+  return [...groups.values()]
 }
 
-/** The instants at which the alerts of a list change by themselves: a deadline, and the end of 48 hours and of 6 hours after a sync. */
+/** Re-evaluate the snapshot on the server clock. A stale inventory replaces all of its
+ * subscription conditions with one sync alert. Local work in Orders remains actionable. */
+export function liveAttention(items: AttentionItem[], now: number): AttentionItem[] {
+  const seen = new Set<string>()
+  const rebuilt: AttentionItem[] = []
+  for (const item of items) {
+    if (!item.live) {
+      rebuilt.push(item)
+      continue
+    }
+    const { kind, facts } = item.live
+    const scope = facts.scope ?? (item.customer ? { idPrefix: item.id.split(":", 1)[0] + ":", customer: item.customer } : undefined)
+    const key = scope?.idPrefix ?? ""
+    if (!seen.has(key)) {
+      rebuilt.push(...licenseAlerts({ ...facts, scope }, now))
+      seen.add(key)
+    }
+    if (kind === "request" || (kind === "inventory" && inventoryState(facts, now) === "current"))
+      rebuilt.push({ ...item, inventoryNote: inventoryNote(facts, now) })
+  }
+  return rebuilt.sort(attentionOrder)
+}
+
 export function windowChanges(items: AttentionItem[]) {
   const facts = new Set(items.flatMap(item => item.live ? [item.live.facts] : []))
   return [...facts].flatMap(({ returnWindows, sync }) => {
-    const synced = Date.parse(returnWindows?.syncedAt ?? sync.licensesLastSyncSuccessAt ?? "")
-    return [...(returnWindows?.closing ?? []).map(window => Date.parse(window.until)), synced + windowFreshness + 1, synced + 6 * 3_600_000 + 1].filter(Number.isFinite)
+    const synced = Date.parse(sync.licensesLastSyncSuccessAt ?? "")
+    return [...(returnWindows?.closing ?? []).map(window => Date.parse(window.until)), synced + inventoryFreshness + 1].filter(Number.isFinite)
   })
 }
 
 export function staleSync(sync?: Partial<LicenseSync> | null, readAt?: string) {
   const now = readAt ? Date.parse(readAt) : Date.now()
-  return Boolean(sync?.licensesSyncEnabled && sync.licensesLastSyncSuccessAt
-    && now - Date.parse(sync.licensesLastSyncSuccessAt) > 6 * 60 * 60 * 1000)
+  const at = Date.parse(sync?.licensesLastSyncSuccessAt ?? "")
+  return !Number.isFinite(at) || at > now || now - at > inventoryFreshness
 }
 
 const status = (value?: string | null) => value?.trim().toLowerCase() ?? ""
@@ -186,7 +222,7 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     issue(`status:${status(customerStatus)}`, `This customer is ${status(customerStatus).replaceAll("_", " ")}. Its users cannot sign in.`,
       partnerAdmin ? links.customer : links.overview, partnerAdmin ? "Review customer" : "Open Overview")
   if (moduleError) issue("access", "Module access could not be loaded. Check access again on Overview.", links.overview, "Open Overview", "error", true)
-  const requests = licenses ?? azureRequests
+  const requests = inactive ? null : licenses ?? azureRequests
   if (requests) {
     const { waiting, toOrder, newestWaitingAt, newestApprovedAt } = requests
     const href = links.orders
@@ -196,7 +232,9 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     if (differences && differences.length) {
       const ids = [...differences].sort()
       const link = `${href}${href.includes("?") ? "&" : "?"}status=executed`
-      issue(`verification:${ids.join()}`, `${ids.length} completed ${ids.length === 1 ? "request differs" : "requests differ"} from Partner Center. Check Orders.`,
+      const at = requests.oldestDifferenceAt
+      const checked = at && Date.parse(at) <= Date.parse(readAt ?? "") ? `${ids.length > 1 ? "Oldest check" : "Checked"} on ${when(at)}.` : "Check time unknown."
+      issue(`verification:${ids.join()}`, `${ids.length} completed ${ids.length === 1 ? "request" : "requests"} differed from Partner Center at the last check. ${checked}`,
         ids.length === 1 ? `${link}&requestId=${encodeURIComponent(ids[0])}` : link, "Check completed requests")
     }
     const renewals = partnerAdmin ? requests.renewals : undefined
@@ -210,26 +248,38 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     if (partnerAdmin && toOrder) issue(`to-order:${toOrder}:${time(newestApprovedAt)}`, `${toOrder} approved ${toOrder === 1 ? "request" : "requests"} to order in Partner Center.`, href, "Review approved requests")
   }
   if (licenses) {
+    const windows = partnerAdmin && licenses.licensesSyncEnabled !== false && !licenses.syncPaused && !inactive && licenses.returnWindows
+      && Number.isInteger(licenses.returnWindows.count) && licenses.returnWindows.count > 0 ? licenses.returnWindows : null
+    const facts: LiveLicenses = { readAt: readAt ?? licenses.returnWindows?.readAt ?? new Date().toISOString(), returnWindows: windows,
+      sync: { inventoryState: licenses.inventoryState, licensesSyncEnabled: licenses.licensesSyncEnabled, licensesLastSyncSuccessAt: licenses.licensesLastSyncSuccessAt,
+        licensesLastSyncStatus: licenses.licensesLastSyncStatus, syncPaused: licenses.syncPaused, hasSubscriptions: licenses.hasSubscriptions },
+      partnerAdmin, inactive, links, scope }
+    const now = Date.parse(facts.readAt)
+    const current = inventoryState(facts, now) === "current"
     const { suspended, suspendedIds, names } = licenses
     if (suspended == null) issue("subscriptions-unavailable", "Subscriptions could not be loaded. Try again in Licenses.", links.subscriptions, "Open subscriptions", "error", true)
-    else if (suspended) {
+    else if (current && suspended) {
       const products = names?.length ? ` (${names.join(", ")}${suspended > names.length ? ` and ${suspended - names.length} more` : ""})` : ""
       issue(`suspended:${suspended}:${[...suspendedIds ?? []].sort().join()}`, `${suspended} ${suspended === 1 ? "subscription is" : "subscriptions are"} suspended${products}.`,
         `${links.subscriptions}&status=suspended`, "Review suspended subscriptions")
     }
     for (const [filter, keys] of [["ending", licenses.endingKeys], ["renewing", licenses.renewingKeys]] as const) {
-      if (!keys?.length) continue
+      if (!current || !keys?.length) continue
       const subject = keys.length === 1 ? "1 subscription is" : `${keys.length} subscriptions are`
       const setting = filter === "ending" ? "off. Check what happens at term end" : "on"
       items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: `${subject} due within 30 days with auto-renew ${setting}.`,
         href: `${links.subscriptions}&renewal=${filter}`, action: "Review subscriptions", state: "attention",
         due: keys.map(key => key.slice(-10)).sort()[0] })
     }
-    const windows = partnerAdmin && licenses.licensesSyncEnabled !== false && !licenses.syncPaused && !inactive && licenses.returnWindows
-      && Number.isInteger(licenses.returnWindows.count) && licenses.returnWindows.count > 0 ? licenses.returnWindows : null
-    items.push(...licenseAlerts({ readAt: licenses.returnWindows?.readAt ?? readAt ?? new Date().toISOString(), returnWindows: windows,
-      sync: { licensesSyncEnabled: licenses.licensesSyncEnabled, licensesLastSyncSuccessAt: licenses.licensesLastSyncSuccessAt, licensesLastSyncStatus: licenses.licensesLastSyncStatus,
-        syncPaused: licenses.syncPaused, hasSubscriptions: licenses.hasSubscriptions }, partnerAdmin, inactive, links, ...(scope && { scope }) }, Date.parse(licenses.returnWindows?.readAt ?? readAt ?? "") || Date.now()))
+    for (const item of items) {
+      const kind = /^(renewal-|verification:)/.test(item.id) ? "request" : /^(suspended|ending|renewing):/.test(item.id) ? "inventory" : null
+      if (!kind) continue
+      item.live = { kind, facts }
+      item.inventoryNote = inventoryNote(facts, now)
+      item.id = (scope?.idPrefix ?? "") + item.id
+      if (scope?.customer) item.customer = scope.customer
+    }
+    items.push(...licenseAlerts(facts, now))
   }
   if (devices) {
     const { partial, savedAt, unidentified, syncedAt, automatic } = devices
@@ -280,19 +330,21 @@ export function storedAttention(data: { readAt: string; staffCheckRequired?: boo
       (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
       (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")
   let missingInventory = false
+  const admin = scope.variant === "admin" && scope.roles.includes("Partner.Admin")
   const items = data.customers.flatMap((customer): AttentionItem[] => {
     if (!customer.id || !customer.name || !customer.status || customer.devices === undefined || customer.licenses === undefined ||
         (customer.licenses && (typeof customer.licenses.hasSubscriptions !== "boolean" || typeof customer.licenses.licensesSyncEnabled !== "boolean")))
       throw new Error("Incomplete alert data.")
     if (customer.devices && !customer.devices.syncedAt) missingInventory = true
     const links = buildLinks({ ...scope, customerId: customer.id })
-    const items = buildAttention(customer, links, scope.variant === "admin" && scope.roles.includes("Partner.Admin"), data.readAt, { idPrefix: `${customer.id}:`, customer: customer.name })
+    const visible = scope.variant === "admin" && !admin ? { devices: customer.devices, licenses: null } : customer
+    const items = buildAttention(visible, links, admin, data.readAt, { idPrefix: `${customer.id}:`, customer: customer.name })
       .map((item) => item.live ? item : { ...item, id: `${customer.id}:${item.id}`, customer: customer.name })
     return [...items, ...accessAttention(customer, scope, data.readAt)]
   })
-  if (data.staffCheckRequired && scope.variant === "admin" && scope.roles.includes("Partner.Admin"))
+  if (data.staffCheckRequired && admin)
     items.push({ id: "staff-check", state: "attention", transient: true, text: "Sign in again to confirm staff membership.", href: buildLinks(scope).clientSecrets, action: "Open app registrations" })
-  if (data.accessPaused !== undefined && data.accessPaused !== false && scope.variant === "admin" && scope.roles.includes("Partner.Admin")) items.unshift(recoveryAttention(buildLinks(scope), data.accessPaused))
-  if (data.updateVersion && scope.variant === "admin") items.push(updateAttention(data.updateVersion, buildLinks(scope)))
+  if (data.accessPaused !== undefined && data.accessPaused !== false && admin) items.unshift(recoveryAttention(buildLinks(scope), data.accessPaused))
+  if (data.updateVersion && admin) items.push(updateAttention(data.updateVersion, buildLinks(scope)))
   return { items, readAt: data.readAt, stored: true, missingInventory }
 }

@@ -3,7 +3,7 @@
 import { useSoftwareAlerts } from "./Software"
 import { useState } from "react"
 import { BellOff, ChevronRight, CircleAlert, CircleCheck, CircleX } from "lucide-react"
-import { overviewDate, type AttentionItem } from "@/lib/overview-attention"
+import { attentionGroups, overviewDate, type AttentionItem } from "@/lib/overview-attention"
 import { preferenceId, silenceChoices, splitSilenced, useSilencedAlerts, type Silenced } from "@/lib/silenced-alerts"
 
 type ListProps = {
@@ -15,16 +15,23 @@ type ListProps = {
 
 export function AttentionRows({ items, named, silence }: ListProps) {
   const [choosing, setChoosing] = useState<string | null>(null)
+  if (named) return attentionGroups(items).map(group => <section key={group.key} className="attention-group">
+    <h3>{group.name} <span>({group.items.length})</span></h3>
+    <AttentionRows items={group.items} silence={silence} />
+  </section>)
   return <ul className="overview-rows attention-rows">{items.map((item) => {
     const Icon = item.state === "error" ? CircleX : CircleAlert
     const open = choosing === item.id
     return <li key={item.id}>
       <a className="overview-row-link" href={item.href}>
         <Icon className={item.state === "error" ? "state-icon is-error" : "state-icon is-attention"} role="img" aria-label={item.state === "error" ? "Problem" : "Needs attention"} />
-        <span>{named && item.customer ? <strong>{item.customer}</strong> : null}{item.text}<span>{item.action}</span></span>
+        <span>{item.customer && <span className="sr-only">{item.customer} </span>}{item.text}
+          {item.inventoryNote && <small>{item.inventoryNote}</small>}
+          <span>{item.action}</span>
+        </span>
         <ChevronRight aria-hidden="true" />
       </a>
-      {silence && !item.transient ? <button type="button" className="attention-silence" aria-expanded={open} aria-label={`Silence alert: ${item.text}`} title="Silence alert"
+      {silence && !item.transient ? <button type="button" className="attention-silence" aria-expanded={open} aria-label={`Silence alert: ${item.customer ? item.customer + " · " : ""}${item.text}`} title="Silence alert"
         onClick={() => setChoosing(open ? null : item.id)}><BellOff aria-hidden="true" /></button> : null}
       {open && silence ? <div className="attention-choices" role="group" aria-label="Silence this alert for you">
         <span>Silence for you</span>
@@ -42,7 +49,7 @@ export function SilencedRows({ items, named, silenced, restore }: Omit<ListProps
     <ul className="overview-rows">{items.map((item) => {
       const until = silenced[preferenceId(item.id)]
       return <li key={item.id} className="overview-row">
-        <span>{named && item.customer ? <strong>{item.customer}: </strong> : null}{item.text}<span className="table-secondary-text">{until ? `Silenced until ${overviewDate(new Date(until).toISOString())}` : "Silenced until it changes"}</span></span>
+        <span>{named && item.customer ? <strong>{item.customer}: </strong> : null}{item.text}{item.inventoryNote && ` ${item.inventoryNote}`}<span className="table-secondary-text">{until ? `Silenced until ${overviewDate(new Date(until).toISOString())}` : "Silenced until it changes"}</span></span>
         <button type="button" className="ui-button ui-button-outline ui-button-size-sm" disabled={!restore} onClick={() => restore?.(item.id)}>Show again</button>
       </li>
     })}</ul>
@@ -55,8 +62,8 @@ export function OverviewAttention({ items, named, hideEmpty }: { items: Attentio
   if (hideEmpty && !alerts.length) return null
   if (loading) return <section id="attention" className="overview-panel" role="status">Checking for alerts…</section>
   const { shown, hidden } = splitSilenced(alerts, silenced)
-  const upcoming = shown.filter(item => item.due)
-  const current = shown.filter(item => !item.due)
+  const upcoming = named ? [] : shown.filter(item => item.due)
+  const current = named ? shown : shown.filter(item => !item.due)
   const Icon = error || current.some((item) => item.state === "error") ? CircleX : current.length ? CircleAlert : CircleCheck
   const showCurrent = Boolean(error || current.length || hidden.length || !upcoming.length)
   return <>

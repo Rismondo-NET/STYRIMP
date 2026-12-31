@@ -169,7 +169,15 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
   <img alt="Customers page with fictional customers, their devices, portal access and tags" src="images/customers-light.png">
 </picture>
 
-On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines. Partner administrators can add the filter **Return window open** to list the subscriptions that can still be cancelled or reduced, nearest deadline first. Overview and the bell name the ones that close within 48 hours (up to three, then "and N more"), with the deadline in Vienna time. The date is the one Microsoft stored at the last sync and says nothing about how many seats can be returned. Prepare a change for the subscription to read that number from Microsoft. If the last sync is older than 48 hours, STYRIMP asks for a sync instead of showing a window.
+On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines. Partner administrators can add the filter **Return window open** to list the subscriptions that can still be cancelled or reduced, nearest deadline first. Overview and the bell name the ones that close within 48 hours (up to three, then "and N more"), with the deadline in Vienna time. The date is the one Microsoft stored at the last sync and says nothing about how many seats can be returned. Prepare a change for the subscription to read that number from Microsoft. The subscription filter requires a sync within 48 hours.
+
+### Review customer alerts
+
+On **Overview** and in the bell, **All customers** groups alerts by customer. The most urgent visible problem comes first. Choose **Silence alert** to hide a condition for yourself for one day, seven days or until it changes. Open **Silenced** and choose **Show again** to restore it.
+
+License alerts show the inventory date in Vienna time. If the last sync failed, is more than six hours old, has no usable date or automatic sync is off, one **Open license sync** link replaces the subscription and return window alerts. Choose **Sync now**, then reload Overview. A complete sync clears conditions that no longer apply. Suspended customers and customers without Licenses get no sync prompt.
+
+Open renewal requests still need a decision in **Orders**. Their dates come from the request. A completed request can still show a difference from an earlier check while STYRIMP checks the new inventory.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/subscriptions-dark.png">

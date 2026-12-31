@@ -229,7 +229,7 @@ test("only partner admins see approved work to order, including for a view-only 
   const stored = { ...data, customers: [{ ...storedRow, licenses: { ...storedRow.licenses, suspended: 0, toOrder: 1 } }] }
   assert.deepEqual(storedAttention(stored, scope).items.map(x => x.text), partner.attention.map(x => x.text))
   assert.equal(partner.attention[1].href, "/msp/orders?customerId=c1")
-  assert.equal(storedAttention(stored, { ...scope, roles: ["Partner.DeviceOperator"] }).items.length, 1)
+  assert.deepEqual(storedAttention(stored, { ...scope, roles: ["Partner.DeviceOperator"] }).items, [])
   assert.equal(build({ requests }).attention.length, 1)
   const operator = build({ requests, audience: "partner", views: { licenses: false, devices: true } })
   assert.deepEqual(operator.attention, [])
@@ -332,7 +332,7 @@ test("only staff see differing completions and can open them in Orders", () => {
   const requests = loaded([request("check", { status: "executed", verification: { state: "differs" } })])
   assert.deepEqual(build({ requests }).attention, [])
   const [alert] = build({ requests, audience: "partner", partnerAdmin: true }).attention
-  assert.match(alert.text, /1 completed request differs/)
+  assert.match(alert.text, /1 completed request differed .*Check time unknown/)
   assert.equal(alert.href, "/o?status=executed&requestId=check")
 })
 
@@ -350,7 +350,7 @@ test("live and stored renewal alerts use the same subscription IDs and scope the
   assert.match(stored.items[1].href, /customerId=fiction&tab=subscriptions&renewal=renewing/)
   assert.notEqual(build({ subscriptions: loaded([subscription("a", dated), subscription("d", dated)]) }).attention[0].id, live[1].id)
   assert.deepEqual(build({ subscriptions, licensesEnabled: false }).attention, [])
-  const nextYear = build({ readAt: "2027-09-01T10:00:00Z", links: buildLinks(role),
+  const nextYear = build({ readAt: "2027-09-01T10:00:00Z", licenseSync: { ...synced, licensesLastSyncSuccessAt: "2027-09-01T08:00:00Z" }, links: buildLinks(role),
     subscriptions: loaded(["a", "b"].map(id => subscription(id, { ...dated, termEnd: "2027-10-01" }))) }).attention
   const renewing = nextYear.find(x => x.id.startsWith("renewing:"))
   assert.equal(renewing.text, live[1].text)

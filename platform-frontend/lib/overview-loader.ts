@@ -1,7 +1,7 @@
 import { collectAutopilotDevicePages } from "@/lib/autopilot-data"
 import { InternalApiError, fetchInternalJson } from "@/lib/internal-api"
 import type { Result } from "@/lib/overview"
-import type { ReturnWindows } from "@/lib/overview-attention"
+import type { AttentionLicenses } from "@/lib/overview-attention"
 import type { AutopilotCapabilitiesResponse, AutopilotDevicesResponse, OverviewDevices } from "@/types/autopilot"
 import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "@/types/customers"
 import type { ModuleManifestItem } from "@/types/modules"
@@ -57,7 +57,7 @@ export async function loadModuleAccess() {
     licenseBilling: !!enabled("costs"), azureBilling: !!enabled("azure-costs"), pricesEnabled: enabled("prices") === true, changesEnabled: enabled("change-requests") === true, autopilotEnabled: data ? Boolean(enabled("autopilot")) : undefined, moduleError: error }
 }
 
-type ScopedAlerts = { readAt: string; customers?: { licenses?: { returnWindows?: ReturnWindows | null } | null }[] }
+type ScopedAlerts = { readAt: string; customers: { id: string; licenses: AttentionLicenses | null }[] }
 type OverviewScope = { audience: "customer" | "partner"; customerId: string; licensesEnabled: boolean; azureEnabled?: boolean; autopilotEnabled?: boolean; viewLicenses?: boolean }
 
 /** Customer users read their own scope. Partner users read one customer through the partner routes. */
@@ -72,10 +72,12 @@ export async function loadOverview({ audience, customerId, licensesEnabled, azur
       : loadDevices(base, customerId),
     readLicenses ? loadOptionalJson<LicenseSubscriptionSummaryItem[]>(`${base}/licenses/subscriptions`) : nothing,
     readLicenses || (viewLicenses && azureEnabled) ? loadOptionalJson<LicenseCommerceActionSummary[]>(`${base}/${readLicenses ? "licenses" : "azure"}/actions`) : nothing,
-    // The stored alert summary of this customer carries the return windows, with the sync they were read from. Only partner administrators receive it.
+    // Use the same snapshot of subscription, order and sync facts as the all-customer list.
     audience === "partner" && readLicenses ? loadOptionalJson<ScopedAlerts>(`/api/v1/customers/${encodeURIComponent(customerId)}/attention`) : nothing,
   ])
-  const windows = alerts.data?.customers?.[0]?.licenses?.returnWindows
-  return { readAt: new Date().toISOString(), canRegisterDevices: capabilities.data?.canUploadToExistingDeviceGroup ?? false, devices, subscriptions, requests,
-    returnWindows: windows ? { ...windows, readAt: alerts.data!.readAt } : null }
+  const row = alerts.data?.customers?.length === 1 ? alerts.data.customers[0] : null
+  const scoped = row?.id === customerId ? row.licenses ?? null : null
+  const alertLicenses = audience === "partner" && readLicenses ? scoped : undefined
+  return { readAt: alerts.data?.readAt ?? new Date().toISOString(), canRegisterDevices: capabilities.data?.canUploadToExistingDeviceGroup ?? false,
+    devices, subscriptions, requests, alertLicenses }
 }

@@ -262,12 +262,8 @@ export function partnerSummary(source: CustomerListItem[] | CustomerFigures, dat
     }, 0)
     const missing = active.flatMap(c => {
       const row = rows.get(c.id)!
-      const areas = [
-        c.allowedModules.includes("autopilot") && !row.devices?.syncedAt && !failed.has(c.id) && "Devices",
-        (c.allowedModules.includes("licenses") || c.allowedModules.includes("azure")) && !row.licenses?.licensesLastSyncSuccessAt && "Licenses",
-      ].filter(Boolean)
-      return areas.length ? [{ id: c.id + ":unsynced", state: "attention" as const, customer: c.name, transient: true as const,
-        text: "No saved sync for " + areas.join(" and ") + ".", href: buildLinks({ ...scope, customerId: c.id }).customer + "#sync", action: "Review sync" }] : []
+      return c.allowedModules.includes("autopilot") && !row.devices?.syncedAt && !failed.has(c.id) ? [{ id: c.id + ":unsynced", state: "attention" as const, customer: c.name, transient: true as const,
+        text: "No saved sync for Devices.", href: buildLinks({ ...scope, customerId: c.id }).customer + "#sync", action: "Review sync" }] : []
     })
     return { ...figures, orders, snapshot: { ...snapshot, items: [...paused, ...prioritize([...issues, ...snapshot.items, ...missing], data.readAt)] } }
   } catch {

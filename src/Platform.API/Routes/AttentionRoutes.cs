@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.API.Services;
 using Platform.Core.Infrastructure;
@@ -28,8 +29,8 @@ public static class AttentionRoutes
     }
 
     private static bool HasPartnerRole(IEnumerable<string> roles) =>
-        roles.Contains("Partner.Admin", StringComparer.OrdinalIgnoreCase) ||
-        roles.Contains("Partner.DeviceOperator", StringComparer.OrdinalIgnoreCase);
+        roles.Contains("Partner.Admin", StringComparer.Ordinal) ||
+        roles.Contains("Partner.DeviceOperator", StringComparer.Ordinal);
 
     private static bool IsAdmin(HttpContext context) =>
         context.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal);
@@ -39,22 +40,42 @@ public static class AttentionRoutes
 
     private static IResult JsonMessage(int status, string message) => Results.Json(new { message }, statusCode: status);
 
+    internal static string InventoryState(bool paused, bool automatic, string? status, DateTimeOffset? success, DateTimeOffset readAt)
+    {
+        if (paused) return "paused";
+        if (status?.Trim().ToLowerInvariant() is "failed" or "error") return "failed";
+        if (!automatic) return "off";
+        if (success == null || success > readAt) return "unchecked";
+        return success < readAt.AddHours(-6) ? "stale" : "current";
+    }
+
+    // Verification can lag behind a successful sync. Never date a historical difference with the new sync.
+    private static DateTimeOffset? DifferenceAt(string metadata, DateTimeOffset readAt)
+    {
+        using var document = JsonDocument.Parse(metadata);
+        var check = document.RootElement.GetProperty("verification");
+        return check.ValueKind == JsonValueKind.Object && check.TryGetProperty("readAt", out var value) &&
+            value.ValueKind == JsonValueKind.String && value.TryGetDateTimeOffset(out var at) && at <= readAt
+            ? at.ToUniversalTime() : null;
+    }
+
     // Cross-module summary. Gate each projection separately, including on the partner route.
-    // One query reads stored facts only. Only the condition IDs reach the response.
+    // All customers share the same reads. Keep windows, requests and subscriptions on one database snapshot.
     private static async Task<IResult> ReadAsync(PlatformDbContext db, Guid? customerId, ResolvedRequestContext viewer, string? updateVersion, bool admin, bool missingApp, CancellationToken token, StaffMembershipProof? proof = null)
     {
         var accessPaused = admin && customerId == null ? await AccessRecoveryRoutes.PauseStatus(db, token) : false;
         try
         {
             var partner = viewer.IsPartnerUser && HasPartnerRole(viewer.Roles);
-            var seesLicenses = viewer.CanOpen("licenses");
-            var seesAzure = viewer.CanOpen("azure");
+            var seesLicenses = (!viewer.IsPartnerUser || admin) && viewer.CanOpen("licenses");
+            var seesAzure = (!viewer.IsPartnerUser || admin) && viewer.CanOpen("azure");
             var seesDevices = viewer.CanOpen("autopilot");
             var waiting = LicenseRequestPolicy.WaitingStates.ToArray();
             var requests = db.LicenseCommerceActions.Where(a => db.Customers.Any(c => c.Id == a.CustomerId && c.Status == "active"));
             var azure = LicenseRequestPolicy.AzureRequests(requests);
             requests = LicenseRequestPolicy.VisibleRequests(requests, seesAzure);
             var subscriptions = LicenseRequestPolicy.VisibleSubscriptions(db.LicenseSubscriptions, seesAzure);
+            await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
             var readAt = DateTimeOffset.UtcNow;
             var today = SubscriptionDates.LocalDate(readAt);
             // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
@@ -65,7 +86,7 @@ public static class AttentionRoutes
             // One statement reads the windows together with the sync they belong to.
             var windows = !admin || !partner || !seesLicenses ? null
                 : await ReturnWindows.ReadStoredAsync(db, subscriptions.Select(s => s.Id), customerId, readAt, token);
-            var renewals = !partner || !seesLicenses ? null : (await requests.Where(a => a.RenewalDate != null &&
+            var renewals = !admin || !partner || !seesLicenses ? null : (await requests.Where(a => a.RenewalDate != null &&
                     (customerId == null || a.CustomerId == customerId) &&
                     (a.Status == "renewal_pending" || a.Status == "renewal_approved") &&
                     (a.RenewalReviewAt != null || a.RenewalDate <= today.AddDays(7)))
@@ -74,7 +95,8 @@ public static class AttentionRoutes
             var differences = !admin || !partner || !seesLicenses ? null : (await requests.Where(a => a.Status == "executed" &&
                     (customerId == null || a.CustomerId == customerId) && a.Metadata != null &&
                     EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"differs"}}"""))
-                .Select(a => new { a.CustomerId, a.Id }).ToListAsync(token)).ToLookup(a => a.CustomerId, a => a.Id);
+                .Select(a => new { a.CustomerId, a.Id, a.Metadata }).ToListAsync(token))
+                .ToLookup(a => a.CustomerId, a => (a.Id, CheckedAt: DifferenceAt(a.Metadata!, readAt)));
             var rows = await db.Customers.AsNoTracking()
                 .Where(c => customerId == null || c.Id == customerId)
                 .OrderBy(c => c.Name).ThenBy(c => c.Id)
@@ -92,6 +114,8 @@ public static class AttentionRoutes
                         HasSubscriptions = subscriptions.Any(s => s.CustomerId == c.Id),
                         // A single collection avoids multiplying rows across the three conditions.
                         Subscriptions = subscriptions.Where(s => s.CustomerId == c.Id && seesLicenses &&
+                            // Undated legacy inventories remain available as stored facts only.
+                            (c.LicensesLastSyncSuccessAt == null || s.LastSeenAt == c.LicensesLastSyncSuccessAt) &&
                             s.Status != null &&
                             (s.Status.Trim().ToLower() == "suspended" ||
                              (c.Status == "active" && !s.IsAzurePlan && s.AutoRenewEnabled != null && s.Status.Trim().ToLower() == "active" &&
@@ -128,12 +152,18 @@ public static class AttentionRoutes
                     }
                 }).ToListAsync(token);
 
+            await snapshot.CommitAsync(token);
             if (customerId.HasValue && rows.Count == 0)
                 return JsonMessage(404, "This customer is not available. Choose another customer.");
 
             var customers = rows.Select(row =>
             {
                 var licenses = row.Licenses;
+                var state = licenses == null ? null : InventoryState(licenses.SyncPaused, licenses.LicensesSyncEnabled,
+                    licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, readAt);
+                var window = windows == null ? null : ReturnWindows.Summarize(licenses is { SyncPaused: false, LicensesSyncEnabled: true },
+                    windows.GetValueOrDefault(row.Id), readAt);
+                var checks = differences?[row.Id].ToArray();
                 var suspendedIds = licenses?.Subscriptions.Where(s => s.Suspended).Select(s => s.Id).ToArray();
                 // The end day is part of the key, so an alert silenced this year returns for the next term.
                 var due = licenses?.Subscriptions.Where(s => !s.Suspended)
@@ -147,7 +177,10 @@ public static class AttentionRoutes
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,
                         licenses.HasSubscriptions, licenses.NewestWaitingAt, licenses.NewestApprovedAt,
-                        DifferingRequestIds = differences?[row.Id].ToArray(),
+                        InventoryState = state,
+                        DifferingRequestIds = checks?.Select(check => check.Id),
+                        OldestDifferenceAt = checks is { Length: > 0 } && checks.All(check => check.CheckedAt != null)
+                            ? checks.Min(check => check.CheckedAt) : null,
                         Renewals = renewals == null ? null : new
                         {
                             DueSoon = renewals[row.Id].Count(r => !r.Review && r.Date > today),
@@ -156,9 +189,7 @@ public static class AttentionRoutes
                             NewestAt = renewals[row.Id].Max(r => (DateTimeOffset?)r.UpdatedAt),
                             NextDate = renewals[row.Id].Where(r => !r.Review && r.Date > today).Min(r => (DateOnly?)r.Date)
                         },
-                        // Only an active customer with automatic sync on has windows that the sync keeps current.
-                        ReturnWindows = windows == null ? null : ReturnWindows.Summarize(row.Status == "active" && !licenses.SyncPaused && licenses.LicensesSyncEnabled,
-                            windows.GetValueOrDefault(row.Id), readAt),
+                        ReturnWindows = window == null || state == "current" ? window : window with { SyncNeeded = true, Closing = [] },
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,
                         Suspended = suspendedIds!.Length, suspendedIds,
                         EndingKeys = due!.Where(s => !s.AutoRenew).Select(s => s.Key),
