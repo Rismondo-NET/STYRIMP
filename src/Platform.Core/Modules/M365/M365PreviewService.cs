@@ -177,17 +177,31 @@ public sealed partial class M365PreviewService(IM365Provider provider, TimeProvi
         if (sku.Status == M365SkuStatus.Unknown) s.Refuse("sku_status_unknown", "Microsoft did not say whether the license is active.");
         else if (sku.Status != M365SkuStatus.Enabled) s.Refuse("sku_not_enabled", "The license is not active for this customer.");
 
-        // Warning and suspended units are never counted: only enabled minus consumed from this read.
-        if (sku.Enabled is not >= 0 || sku.Consumed is not >= 0)
+        if (sku.AppliesTo == M365SkuTarget.Company)
+        {
+            s.Refuse("company_sku", "This license applies to the company. Choose a license for users.");
+            return;
+        }
+
+        var seats = M365Seats.Count(sku);
+        if (seats.Enabled is not { } enabledSeats || seats.Assigned is not { } assigned)
         {
             s.Refuse("seats_unknown", "Microsoft did not give a usable seat count for the license.");
             return;
         }
-        var free = (long)sku.Enabled.Value - sku.Consumed.Value;
-        s.Facts["seats_enabled"] = sku.Enabled.Value.ToString(CultureInfo.InvariantCulture);
-        s.Facts["seats_consumed"] = sku.Consumed.Value.ToString(CultureInfo.InvariantCulture);
-        s.Facts["seats_free"] = Math.Max(free, 0).ToString(CultureInfo.InvariantCulture);
-        if (free <= 0) s.Refuse("no_free_seat", "No free seat of this license. STYRIMP never buys licenses.");
+        // Preserve the preview's existing refusal and snapshot facts for an over-assigned SKU.
+        // This is the number we can grant, not a reading to display in the overview.
+        var free = seats.NotAssigned ?? 0;
+        s.Facts["seats_enabled"] = enabledSeats.ToString(CultureInfo.InvariantCulture);
+        s.Facts["seats_consumed"] = assigned.ToString(CultureInfo.InvariantCulture);
+        s.Facts["seats_free"] = free.ToString(CultureInfo.InvariantCulture);
+        if (free == 0)
+        {
+            s.Refuse("no_free_seat", seats.NotAssigned is null
+                ? "More seats are assigned than enabled. The number of free seats is unknown. STYRIMP never buys licenses."
+                : "No free seat of this license. STYRIMP never buys licenses.");
+            return;
+        }
         s.Impact = $"Assigns one {sku.Label} seat to {address}. {free} of {sku.Enabled} seats free before, {free - 1} after. Nothing is bought.";
     }
 
@@ -337,6 +351,7 @@ public sealed partial class M365PreviewService(IM365Provider provider, TimeProvi
             {
                 return e.Kind switch
                 {
+                    M365FaultKind.SessionEnded => Fail<T>("session_ended", "Your Microsoft 365 session ended. Sign in again."),
                     M365FaultKind.Forbidden => Fail<T>("provider_forbidden", "Microsoft refused: your partner access to this customer lacks the needed role. Ask a Partner Center admin to check the GDAP relationship."),
                     M365FaultKind.ConsentMissing => Fail<T>("consent_missing", "This customer has not approved the STYRIMP Microsoft 365 app yet."),
                     M365FaultKind.Throttled => Fail<T>("provider_throttled", $"Microsoft asked us to wait. Try the preview again {RetryAdvice.Describe(RetryAdvice.Bound(e.RetryAfter))}."),
