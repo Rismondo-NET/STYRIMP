@@ -301,6 +301,36 @@ against stale edits. A different set under the row lock returns 409 without chan
 partner access, integration reads, device jobs, automatic syncs and subscriptions unchanged.
 People still receive decision emails for commerce requests they submitted. Microsoft 365 change requests send no mail.
 
+## Customer service report
+
+`GET /api/v1/admin/customers/{customerId}/service-report?month=YYYY-MM` requires exact
+`Partner.Admin` and an active customer. Read-only, `Cache-Control: no-store`. One Vienna
+calendar month up to the current month is required (400 for invalid input, 403 for denied
+access or suspension, 404 for an unknown customer, 503 if stored data cannot be read).
+No sync, document storage or mail. The console offers the latest 24 months.
+
+The result contains `customer` (display name), `month`, `asOf` (UTC) and the nullable sections
+below. A section outside the customer’s effective modules is null. Unknown numbers and dates
+are null. All reads use one database snapshot.
+
+- `seats` (licenses) has `beforeAt`, `readAt` and `items` of `name`, `before`, `after`, `change`.
+  Each row compares one active seat subscription between the previous and selected months’
+  last saved readings. Absence from a complete reading counts as zero. Missing readings
+  leave the corresponding quantity and net change unknown.
+- `licenses` (licenses or costs) has `readAt`, `syncFailed`, `showPrices`, `listMonth` and `items`
+  of `name`, `quantity`, `cycle`, `renewal`, `renewalUnknown`, `currency`, `sellingPrice`.
+  These are the latest active non-Azure subscriptions. Upcoming dates use the auto-renew
+  setting. Only `costs` enables current estimated selling totals per subscription and billing
+  cycle before tax, currency and list month. The store’s `prices` switch alone does not.
+- `requests` lists `createdAt`, `kind` and current `outcome` for saved requests opened that
+  month in enabled areas (`licenses`, `azure`, `change-requests`). No free-text notes or people.
+- `devices` (autopilot) has the latest `readAt`, `count` and monthly `changes` of `kind` and
+  `count` for successful upload operations, individual moves and removal operations in STYRIMP.
+  These events cannot establish historical device counts.
+- `azure` (azure-costs) has `readAt`, `dataThrough`, `currency` and estimated selling `amount`
+  before tax for this customer’s billed usage that month. Without a billed snapshot containing
+  this customer, all four are null. Current provisional exports never supply a billed amount.
+
 ## Provider error handling
 
 Every provider failure stores two distinct fields:

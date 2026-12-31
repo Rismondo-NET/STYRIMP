@@ -430,6 +430,20 @@ is unconfirmed, note the original group and check all groups and pending
 requests in Partner Center. Wait for those requests to finish and check again. If the device is still
 missing, ask an administrator to [restore its registration and profile](INSTALL.md#autopilot-move-recovery).
 
+## Print a customer service report
+
+As a partner administrator, open **Customers**, choose an active customer and select **Preview report**.
+Choose one of the last 24 months and select **Preview report** again. Check the customer name and dates.
+Choose **Print or save PDF** and turn off browser headers and footers to omit the console address.
+STYRIMP does not save or send a copy.
+
+Seat changes compare each subscription’s last saved reading for the selected Vienna month with the
+previous month. Missing readings leave changes unknown. Requests opened that month show their current
+outcome. Devices show the latest count and successful operations recorded in STYRIMP that month.
+Upcoming renewals and estimated license prices use the latest inventory and current prices.
+The customer’s portal settings control which sections and prices appear. Provisional Azure usage
+does not count as billed usage. The report is not an invoice.
+
 ## End service for a customer
 
 As a partner administrator, choose **Customers > Open customer > End service**. Check the customer name before making any changes. **Refresh checks** reads saved records. It does not refresh Microsoft inventory.

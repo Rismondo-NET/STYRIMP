@@ -207,6 +207,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
           <p className="autopilot-stats"><span>Tenant <span className="detail-mono">{customer.tenantId}</span></span></p>
         </div>
         {customer.status === "active" || suspended ? <div className="autopilot-page-actions">
+          {!preview && !suspended && <Button type="button" variant="outline" disabled={busy} onClick={() => router.push(links.customerReport)}>Preview report</Button>}
           <Button type="button" variant="outline" aria-haspopup="dialog" disabled={busy} onClick={() => setEnding(true)}>End service</Button>
           <Button type="button" variant="outline" className={suspended ? undefined : "customers-danger-action"} disabled={busy} onClick={() => setConfirming(true)}>{accessLabel}</Button>
         </div> : null}
