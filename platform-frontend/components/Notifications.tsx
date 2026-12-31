@@ -211,7 +211,7 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
   return <>
     <p role="status" className={`notice-banner ${blocker || offline || requestFailed ? "notice-banner-warning" : "notice-banner-info"}`}>
       {offline ? "Delivery status is unavailable. The console will check again."
-        : blocker ? blocker : requestFailed ? "The latest request email failed. Check recent deliveries below."
+        : blocker ? blocker : requestFailed ? "The latest email failed. Check recent deliveries below."
         : "Ready to send customer request emails. Use a test to check delivery."}
     </p>
     <div className={styles.columns}>
@@ -250,6 +250,26 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
               }}><Trash2 size={16} aria-hidden />Remove</Button>
             </li>)}
           </ul> : <p>Add at least one recipient to receive notifications.</p>}
+        </section>
+        <section className={styles.panel} aria-labelledby="reminder-heading">
+          <h2 id="reminder-heading">License reminders</h2>
+          <p>Both reminders are off by default. With Staff notifications on, each recipient above gets one summary of new deadlines per hourly check. Customers receive none.</p>
+          <label className={styles.row}>
+            Term ends and renewals
+            <input type="checkbox" className="customers-switch" role="switch" checked={form.renewalReminders}
+              disabled={!!busy} onChange={event => change({ renewalReminders: event.target.checked })} />
+          </label>
+          <label><span className="field-label">Days before term end for the first reminder (8–60)</span>
+            <Input type="number" inputMode="numeric" min={8} max={60} value={form.renewalLeadDays || ""}
+              disabled={!!busy} onChange={event => change({ renewalLeadDays: Number(event.target.value) })} />
+          </label>
+          <p>Further reminders arrive 7 days and 1 day before the last day, then on that day in Vienna. Open renewal requests have separate reminders.</p>
+          <label className={styles.row}>
+            Return windows
+            <input type="checkbox" className="customers-switch" role="switch" checked={form.returnWindowReminders}
+              disabled={!!busy} onChange={event => change({ returnWindowReminders: event.target.checked })} />
+          </label>
+          <p>Staff get a reminder 48 and 24 hours before the return window closes. See a sample under Email branding.</p>
         </section>
         <section className={styles.panel} aria-labelledby="customer-heading">
           <div className={styles.row}>

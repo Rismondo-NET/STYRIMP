@@ -2,6 +2,9 @@ export const notificationPath = "/api/v1/admin/notifications"
 
 export type NotificationForm = {
   enabled: boolean
+  renewalReminders: boolean
+  returnWindowReminders: boolean
+  renewalLeadDays: number
   recipients: string[]
   host: string
   port: number
@@ -43,8 +46,9 @@ export function mailBlocker(saved: NotificationSettings) {
   return null
 }
 
-export function formValues({ enabled, recipients, host, port, security, from, username }: NotificationForm): NotificationForm {
-  return { enabled, recipients, host, port, security, from, username }
+export function formValues({ enabled, recipients, host, port, security, from, username,
+  renewalReminders = false, returnWindowReminders = false, renewalLeadDays = 30 }: NotificationForm): NotificationForm {
+  return { enabled, recipients, host, port, security, from, username, renewalReminders, returnWindowReminders, renewalLeadDays }
 }
 
 export function validAddress(address: string) {
@@ -62,6 +66,8 @@ export function recipientError(address: string, recipients: string[]) {
 }
 
 export function serverError(form: NotificationForm) {
+  if (!Number.isInteger(form.renewalLeadDays) || form.renewalLeadDays < 8 || form.renewalLeadDays > 60)
+    return "Enter a whole number from 8 to 60 for the first license reminder."
   if (form.port < 1 || form.port > 65535 || !Number.isInteger(form.port)) return "Enter a port from 1 to 65535."
   if (form.username && form.security !== "starttls") return "Select STARTTLS before using a username and password."
   if (!form.host && (form.from || form.username)) return "Enter a host name for the mail server."

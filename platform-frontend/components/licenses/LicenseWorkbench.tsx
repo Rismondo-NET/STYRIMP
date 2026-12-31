@@ -797,7 +797,7 @@ export default function LicenseWorkbench({
     const stale = windowSync ? <EmptyCard title="Sync needed to check the window">{windowView?.syncedAt ? `Licenses were last synced on ${formatDateTime(windowView.syncedAt)}.` : "Licenses have never been synced."}</EmptyCard> : null
     return <>
       {renewal === "window" && !windowSync && <p className="license-console-operational-note">Return windows are open until the time shown under Current term, in Vienna time. Prepare a change for a subscription to see how many seats can be returned.</p>}
-      <SubscriptionInventory staff={audience === "admin"} seatBase={seatBase} cartReading={reportFor} previewSeats={previewSeats} orders={links.orders} onPlan={openPlan} userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? windowPages : undefined}
+      <SubscriptionInventory staff={audience === "admin"} reminderCustomer={seatBase ? catalogCustomerId : null} preview={preview} seatBase={seatBase} cartReading={reportFor} previewSeats={previewSeats} orders={links.orders} onPlan={openPlan} userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? windowPages : undefined}
         status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
         canRequest={effectiveCanManageActions} empty={stale ?? empty} action={subscriptionAction} requestLabel={requestLabel} />
     </>

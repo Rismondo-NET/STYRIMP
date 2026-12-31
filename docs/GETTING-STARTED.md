@@ -304,6 +304,31 @@ Only submitting records a request. Closing the dialog leaves the cart untouched.
 Sync licenses first if the subscription was missing from the last successful sync or
 that sync is over 48 hours old. Suspended customers show the open request status only.
 
+### License reminders
+
+In [Settings > Notifications](INSTALL.md#customer-request-email), partner administrators
+can turn on **License reminders**. Both switches start off. With **Staff notifications**
+on, each saved staff recipient gets one summary per hourly check when deadlines are due.
+It lists the earliest 20 deadlines across customers and counts any others. It includes
+the customer, subscription and dates, with the scheduled action when known. It contains
+no prices. Customers receive no summary.
+
+- **Term ends and renewals** starts 8 to 60 days before the last day of the term
+  (default 30), then repeats 7 days before, 1 day before and on that day in Vienna.
+  Open renewal requests keep their separate reminders in Orders.
+- **Return windows** gives notice 48 and 24 hours before the window closes.
+  Check the available seats in Partner Center.
+
+The hourly check needs an active customer, Licenses and Auto-sync on, and a successful
+inventory no older than 48 hours. After a pause, only the current reminder goes out.
+STYRIMP checks the dates, recipient and settings again before sending.
+
+In **Licenses > Subscriptions**, open a subscription with a recorded reminder.
+Choose **Dismiss deadline** beside the date to stop further emails for that deadline
+for all staff. The other deadline and future terms are unaffected. Choose **Restore
+deadline** within 30 days to allow remaining reminders. This does not resend past
+reminders or change personal alert preferences on Overview.
+
 ### Reduce seats or end a subscription at renewal
 
 In **Licenses > Subscriptions**, choose **Request change** on the subscription. In the

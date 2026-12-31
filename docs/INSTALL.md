@@ -1230,9 +1230,16 @@ host when configured, otherwise to the same host as partner links.
 6. In **Email branding**, select a logo, enter a name, choose a header colour
    and add optional footer text. Check the live preview, then save. **Reset to
    default** restores STYRIMP branding when saved. Branding applies to all emails.
+7. Under **License reminders**, choose **Term ends and renewals**, **Return
+   windows** or both. Both start off and require **Staff notifications**.
+   Choose the first reminder 8 to 60 days before term end (default 30).
+   Under **Email branding > Sample email**, choose **License reminders** to
+   preview a fictional summary. Save settings. See [when reminders arrive and
+   how to dismiss them](GETTING-STARTED.md#license-reminders).
 
-The two switches start off and work independently. Changing a switch or recipient
-affects future events. Existing queued messages retain their recipients. Delivery stops if the recipient no longer has an approved organisation account or if a continued guest record has changed address. Customer
+**Staff notifications** and **Customer emails** start off and work independently.
+Changing either switch or a recipient affects future requests. Queued request
+messages retain their original recipients. Delivery stops if the recipient no longer has an approved organisation account or if a continued guest record has changed address. Customer
 updates require a valid `email` claim from Microsoft Entra at sign-in. Existing
 users need to sign in again after the upgrade. Check **Users** on the customer
 page for missing addresses. A missing address never blocks the request decision.

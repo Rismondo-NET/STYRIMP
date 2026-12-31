@@ -1,0 +1,308 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Platform.API.Services;
+using Platform.API.Services.Certificates;
+using Platform.API.Services.Notifications;
+using Platform.Core.Entities;
+using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
+
+namespace Platform.Tests;
+
+public sealed class LicenseNoticeJobTests : IAsyncLifetime
+{
+    private readonly DatabaseFactory host = new();
+    public ValueTask InitializeAsync() => host.InitializeAsync();
+    public ValueTask DisposeAsync() => host.DisposeAsync();
+
+    private const string Path = "/api/v1/admin/notifications";
+    private const string Staff = "staff@example.test";
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private static readonly NotificationMail Mail = new(NotificationTests.NewStore(), "https://console.example.test", true);
+
+    private sealed class Sender(MailResult result) : INotificationSender
+    {
+        public List<NotificationMessage> Messages { get; } = [];
+        public Task<MailResult> SendAsync(NotificationSettings server, string recipient, NotificationMessage message, CancellationToken token)
+        {
+            Messages.Add(message);
+            return Task.FromResult(result);
+        }
+    }
+
+    private sealed class Clock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private Task Plan(DateTimeOffset? at = null) => host.UseDatabaseAsync(async db =>
+    {
+        await new LicenseNoticeJob(db, new AuditService(db), Mail, at == null ? null : new Clock(at.Value)).RunAsync(Token);
+        return true;
+    });
+
+    private Task<List<NotificationMessage>> Deliver(MailResult result = MailResult.Accepted) => host.UseDatabaseAsync(async db =>
+    {
+        var sender = new Sender(result);
+        await new NotificationJob(db, new AuditService(db), Mail, sender,
+            host.Factory.Services.GetRequiredService<GeneralSettingsExchange>(),
+            host.Factory.Services.GetRequiredService<CertificateExchange>(), new ConfigurationManager()).RunAsync(Token);
+        return sender.Messages;
+    });
+
+    private async Task<(SignedInCustomer User, Guid Item)> Seed(int days = 7, bool window = false, string currency = "EUR")
+    {
+        var now = DateTimeOffset.UtcNow;
+        var end = SubscriptionDates.LocalDate(now).AddDays(days);
+        var user = await host.AddCustomerAsync(configure: c =>
+        {
+            c.Name = $"Example {currency}";
+            c.LicensesLastSyncStatus = "success";
+            c.LicensesLastSyncSuccessAt = now.AddMinutes(-1);
+        });
+        var id = Guid.NewGuid();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var settings = await db.NotificationSettings.SingleAsync(Token);
+            settings.Enabled = settings.RenewalReminders = settings.ReturnWindowReminders = true;
+            settings.Recipients = [Staff];
+            settings.Host = "smtp.example.test";
+            settings.From = "mail@example.test";
+            db.LicenseSubscriptions.Add(new()
+            {
+                Id = id, CustomerId = user.Customer.Id, PartnerCenterSubscriptionId = "shared-id", FriendlyName = "Office",
+                Status = "active", LastSeenAt = user.Customer.LicensesLastSyncSuccessAt!.Value,
+                CommitmentEndAt = new DateTimeOffset(end.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
+                RawPayload = JsonSerializer.Serialize(new { commitmentEndDate = end, partnerCost = "private-" + currency,
+                    currency, cancellationAllowedUntilDate = window ? now.AddHours(35) : (DateTimeOffset?)null })
+            });
+            return await db.SaveChangesAsync(Token);
+        });
+        return (user, id);
+    }
+
+    private Task Settings(Action<NotificationSettings> update) => host.UseDatabaseAsync(async db =>
+    {
+        update(await db.NotificationSettings.SingleAsync(Token));
+        return await db.SaveChangesAsync(Token);
+    });
+
+    [Fact]
+    public async Task Concurrent_runs_queue_one_digest_per_recipient_and_history_keeps_tests_separate()
+    {
+        await Seed(window: true);
+        await Seed(currency: "USD");
+        await Settings(s => s.Recipients = [Staff, "second@example.test"]);
+        await Task.WhenAll(Plan(), Plan());
+        await host.UseDatabaseAsync(async db =>
+        {
+            var records = await db.LicenseNotices.ToListAsync(Token);
+            Assert.Equal(3, records.Count);
+            var batch = Assert.Single(records.Select(n => n.BatchId).Distinct());
+            var rows = await db.NotificationOutbox.ToListAsync(Token);
+            Assert.Equal(2, rows.Count);
+            Assert.All(rows, n =>
+            {
+                Assert.Equal(batch, n.BatchId);
+                Assert.Equal("license_notice", n.Kind);
+                Assert.Equal("typed_waiting", n.Status);
+                Assert.Null(n.RequestId);
+            });
+            Assert.Single(await db.AuditEvents.Where(e => e.Action == "notifications.license_notice" && e.TargetId == batch).ToListAsync(Token));
+            // The 0.4.21 claim predicate must not pick up a digest as a test or a request.
+            Assert.Empty(await db.NotificationOutbox.FromSqlRaw("""
+                SELECT * FROM notification_outbox WHERE due_at <= now()
+                AND status IN ('waiting','sending','typed_waiting','typed_sending')
+                AND (kind IS NULL OR kind IN ('renewal_request','renewal_decision','renewal_reminder'))
+                """).ToListAsync(Token));
+            return true;
+        });
+        var sent = await Deliver();
+        Assert.Equal(2, sent.Count);
+        Assert.All(sent, m =>
+        {
+            Assert.Equal("3 license deadlines", m.Subject);
+            Assert.Contains("Example EUR", m.Body);
+            Assert.Contains("Example USD", m.Body);
+            Assert.Contains("action unknown", m.Body);
+            Assert.DoesNotContain("private-", m.Body + m.Html);
+        });
+        var admin = await host.AddPartnerAsync();
+        var history = await admin.GetFromJsonAsync<JsonElement>(Path, Token);
+        Assert.Equal(JsonValueKind.Null, history.GetProperty("lastTest").ValueKind);
+        var delivery = Assert.Single(history.GetProperty("requestDeliveries").EnumerateArray());
+        Assert.False(delivery.GetProperty("test").GetBoolean());
+        Assert.Equal(2, delivery.GetProperty("sent").GetInt32());
+    }
+
+    [Fact]
+    public async Task Outbox_insert_failure_rolls_back_the_already_saved_notices_and_audit()
+    {
+        await Seed();
+        await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE notification_outbox ADD CONSTRAINT refuse_digest CHECK (kind <> 'license_notice')", Token));
+        await Assert.ThrowsAsync<DbUpdateException>(() => Plan());
+        Assert.False(await host.UseDatabaseAsync(db => db.LicenseNotices.AnyAsync(Token)));
+        Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(Token)));
+        Assert.False(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "notifications.license_notice", Token)));
+    }
+
+    [Fact]
+    public async Task Switches_recipient_and_custom_lead_gate_planning_and_restart_catches_only_the_current_stage()
+    {
+        await Seed(55);
+        await Plan();
+        await Settings(s => { s.RenewalLeadDays = 60; s.Enabled = false; });
+        await Plan();
+        await Settings(s => { s.Enabled = true; s.RenewalReminders = false; });
+        await Plan();
+        await Settings(s => { s.RenewalReminders = true; s.Recipients = []; });
+        await Plan();
+        Assert.False(await host.UseDatabaseAsync(db => db.LicenseNotices.AnyAsync(Token)));
+        await Settings(s => s.Recipients = [Staff]);
+        await Plan();
+        var later = DateTimeOffset.UtcNow.AddDays(54);
+        await host.UseDatabaseAsync(async db =>
+        {
+            (await db.Customers.SingleAsync(Token)).LicensesLastSyncSuccessAt = later;
+            (await db.LicenseSubscriptions.SingleAsync(Token)).LastSeenAt = later;
+            return await db.SaveChangesAsync(Token);
+        });
+        await Plan(later);
+        await Plan(later);
+        Assert.Equal(["30d", "1d"], await host.UseDatabaseAsync(db =>
+            db.LicenseNotices.OrderBy(n => n.CreatedAt).Select(n => n.Stage).ToArrayAsync(Token)));
+    }
+
+    [Theory]
+    [InlineData("suspended")]
+    [InlineData("module")]
+    [InlineData("recipients")]
+    [InlineData("master")]
+    [InlineData("reminders")]
+    public async Task Obsolete_digest_ends_without_mail_or_false_delivery_result(string change)
+    {
+        await Seed();
+        await Plan();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var settings = await db.NotificationSettings.SingleAsync(Token);
+            var customer = await db.Customers.SingleAsync(Token);
+            if (change == "suspended") customer.Status = "suspended";
+            if (change == "module") customer.AllowedModules = ["autopilot"];
+            if (change == "recipients") settings.Recipients = [];
+            if (change == "master") settings.Enabled = false;
+            if (change == "reminders") settings.RenewalReminders = false;
+            return await db.SaveChangesAsync(Token);
+        });
+        Assert.Empty(await Deliver());
+        Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(Token)));
+        Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "notifications.skipped", Token)));
+    }
+
+    [Fact]
+    public async Task Temporary_failure_retries_with_current_term_and_without_newly_disabled_windows()
+    {
+        await Seed(window: true);
+        await Plan();
+        Assert.Equal("2 license deadlines", Assert.Single(await Deliver(MailResult.TemporaryFailure)).Subject);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var delivery = await db.NotificationOutbox.SingleAsync(Token);
+            Assert.Equal("typed_waiting", delivery.Status);
+            Assert.NotNull(delivery.DueAt);
+            delivery.DueAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            (await db.NotificationSettings.SingleAsync(Token)).ReturnWindowReminders = false;
+            var item = await db.LicenseSubscriptions.SingleAsync(Token);
+            var now = DateTimeOffset.UtcNow;
+            item.EndOfTerm = new EndOfTermReading("change", SubscriptionDates.LocalDate(item.CommitmentEndAt!.Value), 42, now).ToJson();
+            item.EndOfTermReadAt = now;
+            item.FriendlyName = "Updated";
+            return await db.SaveChangesAsync(Token);
+        });
+        await Plan();
+        var message = Assert.Single(await Deliver());
+        Assert.Equal("1 license deadline", message.Subject);
+        Assert.Contains("Updated", message.Body);
+        Assert.Contains("Renews with 42 seats", message.Body);
+        var row = await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(Token));
+        Assert.Equal("typed_sent", row.Status);
+        Assert.Equal(2, row.Attempts);
+    }
+
+    [Fact]
+    public async Task Admin_dismisses_one_deadline_for_all_stages_and_can_restore_for_30_days()
+    {
+        var (user, item) = await Seed(8, true);
+        var admin = await host.AddPartnerAsync();
+        var other = await host.AddCustomerAsync();
+        var path = $"{Path}/license-reminders/{user.Customer.Id}/{item}";
+        await Plan();
+        var list = await admin.GetFromJsonAsync<JsonElement[]>(path, Token);
+        var id = Assert.Single(list!, n => !n.GetProperty("returnWindow").GetBoolean()).GetProperty("noticeId").GetGuid();
+        var dismiss = new { noticeId = id, dismiss = true };
+        var restore = new { noticeId = id, dismiss = false };
+        foreach (var client in new[] { user.Client, await host.AddPartnerAsync("Partner.DeviceOperator"), await host.AddPartnerAsync("partner.admin") })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(path, Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(path, dismiss, Token)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync(
+            $"{Path}/license-reminders/{other.Customer.Id}/{item}", dismiss, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync(path, dismiss, Token)).StatusCode);
+        Assert.Contains("Return window", Assert.Single(await Deliver()).Body);
+        var later = DateTimeOffset.UtcNow.AddDays(1);
+        await Plan(later);
+        Assert.False(await host.UseDatabaseAsync(db => db.LicenseNotices.AnyAsync(n => n.Stage == "7d", Token)));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync(path, restore, Token)).StatusCode);
+        await Plan(later);
+        Assert.True(await host.UseDatabaseAsync(db => db.LicenseNotices.AnyAsync(n => n.Stage == "7d", Token)));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync(path, dismiss, Token)).StatusCode);
+        var expired = DateTimeOffset.UtcNow.AddDays(-31);
+        Assert.Equal(2, await host.UseDatabaseAsync(db => db.LicenseNotices.Where(n => n.DismissedAt != null)
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.DismissedAt, expired), Token)));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(path, restore, Token)).StatusCode);
+        Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "notifications.restored" &&
+            e.CustomerId == user.Customer.Id && e.UserId != null, Token)));
+    }
+
+    [Fact]
+    public async Task Settings_are_opt_in_admin_only_validated_audited_and_preserved_by_older_clients()
+    {
+        var admin = await host.AddPartnerAsync();
+        var initial = await admin.GetFromJsonAsync<JsonElement>(Path, Token);
+        Assert.False(initial.GetProperty("renewalReminders").GetBoolean());
+        Assert.False(initial.GetProperty("returnWindowReminders").GetBoolean());
+        Assert.Equal(30, initial.GetProperty("renewalLeadDays").GetInt32());
+        var settings = new { enabled = true, recipients = new[] { Staff }, host = "smtp.example.test", port = 587,
+            security = "starttls", from = "mail@example.test", username = "" };
+        var body = JsonSerializer.SerializeToNode(settings)!.AsObject();
+        body["renewalReminders"] = true;
+        body["returnWindowReminders"] = true;
+        foreach (var days in new[] { 7, 61 })
+        {
+            body["renewalLeadDays"] = days;
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(Path, body, Token)).StatusCode);
+        }
+        body["renewalLeadDays"] = 8;
+        var wrong = await host.AddPartnerAsync("partner.admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await wrong.PostAsJsonAsync(Path, body, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync(Path, body, Token)).StatusCode);
+        var saved = await (await admin.PostAsJsonAsync(Path, settings, Token)).Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.Equal(8, saved.GetProperty("renewalLeadDays").GetInt32());
+        Assert.True(saved.GetProperty("renewalReminders").GetBoolean());
+        Assert.True(saved.GetProperty("returnWindowReminders").GetBoolean());
+        var events = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.Action == "notifications.changed").ToListAsync(Token));
+        Assert.Contains(events, e => e.Detail!.Contains("renewalLeadDays") && e.Detail.Contains("returnWindowReminders"));
+        var sample = await admin.PostAsJsonAsync(Path + "/preview?sample=license",
+            new { customerEnabled = false, brandName = "Example brand", brandColor = "", brandFooter = "" }, Token);
+        var html = (await sample.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("html").GetString();
+        Assert.Contains("Renews with 12 seats", html);
+        Assert.Contains("Return window closes", html);
+        Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(Token)));
+    }
+}

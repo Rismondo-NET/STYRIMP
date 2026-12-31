@@ -38,6 +38,16 @@ internal static class LicenseNoticeDigest
         return messages;
     }
 
+    internal static NotificationMessage Sample(Uri console)
+    {
+        var end = new DateTimeOffset(2027, 5, 15, 0, 0, 0, TimeSpan.Zero);
+        return Compose([
+            new(new(Guid.Empty, "one", "renewal", "2027-05-15", "7d"), "Example customer", "Office", end, new("change", 12)),
+            new(new(Guid.Empty, "two", "return_window", "2027-05-09T10:00:00.0000000Z", "24h"),
+                "Example customer", "Business", end.AddDays(-6).AddHours(10))
+        ], ["staff@example.test"], console).Single().Value;
+    }
+
     private static string Describe(LicenseNotice notice)
     {
         if (notice.Key.Kind == "return_window")

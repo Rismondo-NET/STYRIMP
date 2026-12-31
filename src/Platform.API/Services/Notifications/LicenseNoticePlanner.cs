@@ -23,12 +23,17 @@ internal enum LicenseNoticeValidity { Valid, Changed, Obsolete }
 /// <summary>One snapshot and one clock reading per run. Only the caller records the returned keys.</summary>
 internal static class LicenseNoticePlanner
 {
-    // Most urgent first. Going back across a threshold must not revive an earlier stage.
-    private static readonly (int Days, string Name)[] TermStages = [(0, "0d"), (1, "1d"), (7, "7d"), (30, "30d")];
+    // "30d" is the persisted key for the first stage even when its threshold changes.
+    public const int MinLead = 8, MaxLead = EndOfTermReadPlan.WindowDays;
+
+    internal static string CanonicalId(string id) =>
+        Guid.TryParse(id, out var guid) ? guid.ToString("D") : id.Trim().ToUpperInvariant();
 
     public static LicenseNoticePlan Plan(LicenseNoticeInventory inventory, DateTimeOffset now,
-        IReadOnlySet<LicenseNoticeKey> recorded)
+        IReadOnlySet<LicenseNoticeKey> recorded, int leadDays = 30)
     {
+        if (leadDays is < MinLead or > MaxLead) throw new ArgumentOutOfRangeException(nameof(leadDays));
+        (int Days, string Name)[] stages = [(0, "0d"), (1, "1d"), (7, "7d"), (leadDays, "30d")];
         var customer = inventory.Customer;
         if (customer.Status != "active" || !customer.AllowedModules.Contains("licenses") || !customer.LicensesSyncEnabled)
             return new(LicenseNoticeSync.Disabled, []);
@@ -53,7 +58,7 @@ internal static class LicenseNoticePlanner
             var item = rows.First();
             if (rows.Any(s => s != item) || !ReturnWindows.Counts(item.Status) || LicenseRequestPolicy.IsUsageBased(item)) continue;
             var rawId = rows.Key;
-            var id = Guid.TryParse(rawId, out var guid) ? guid.ToString("D") : rawId.ToUpperInvariant();
+            var id = CanonicalId(rawId);
             var name = new[] { item.FriendlyName, item.SkuPartNumber, rawId }.First(n => !string.IsNullOrWhiteSpace(n))!;
             var dates = SubscriptionDates.Read(item.RawPayload, item.CommitmentEndAt);
             if (dates.CancellationAllowedUntilDate is { } until && ReturnWindows.ClosesSoon(until, now))
@@ -71,14 +76,15 @@ internal static class LicenseNoticePlanner
                 continue;
             var lastDay = SubscriptionDates.LocalDate(end);
             var days = lastDay.DayNumber - today.DayNumber;
-            if (days < 0 || days > TermStages[^1].Days) continue;
+            if (days < 0 || days > leadDays) continue;
             var action = Schedule(schedules[id], lastDay, now, item.AutoRenewEnabled);
             var kind = action.State is "renew" or "change" ? "renewal" : "end_of_term";
             var occurrence = lastDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            foreach (var stage in TermStages)
+            foreach (var stage in stages)
             {
                 var key = new LicenseNoticeKey(customer.Id, id, kind, occurrence, stage.Name);
-                if (recorded.Contains(key)) break;
+                // A newer reading may change the action without changing the deadline.
+                if (recorded.Contains(key) || recorded.Contains(key with { Kind = kind == "renewal" ? "end_of_term" : "renewal" })) break;
                 if (days > stage.Days) continue;
                 // The renewal request date is the day AFTER the inclusive term end.
                 var completion = requests[id].Where(a => a.Status == "executed" && a.ExecutedAt <= now &&
@@ -118,10 +124,17 @@ internal static class LicenseNoticePlanner
     // text after a change. A different occurrence must go through planning and deduplication again.
     public static LicenseNoticeValidity Recheck(LicenseNotice queued, LicenseNoticeInventory inventory, DateTimeOffset now)
     {
-        var current = Plan(inventory, now, new HashSet<LicenseNoticeKey>()).Due.FirstOrDefault(n =>
-            n.Key.CustomerId == queued.Key.CustomerId && n.Key.SubscriptionId == queued.Key.SubscriptionId &&
-            n.Key.Occurrence == queued.Key.Occurrence);
+        var current = Recheck([queued.Key], inventory, now, 30).SingleOrDefault();
         return current == null ? LicenseNoticeValidity.Obsolete :
             current == queued ? LicenseNoticeValidity.Valid : LicenseNoticeValidity.Changed;
+    }
+
+    // Rebuild once per customer. A later stage belongs to its own batch, even after downtime.
+    public static IEnumerable<LicenseNotice> Recheck(IEnumerable<LicenseNoticeKey> queued, LicenseNoticeInventory inventory,
+        DateTimeOffset now, int leadDays)
+    {
+        var deadlines = queued.Select(k => (k.CustomerId, k.SubscriptionId, k.Occurrence)).ToHashSet();
+        return Plan(inventory, now, new HashSet<LicenseNoticeKey>(), leadDays).Due
+            .Where(n => deadlines.Contains((n.Key.CustomerId, n.Key.SubscriptionId, n.Key.Occurrence)));
     }
 }

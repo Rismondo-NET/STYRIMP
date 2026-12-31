@@ -11,6 +11,7 @@ import { keepInAddress } from "@/lib/address"
 import { formatDate, formatDateTime } from "@/lib/datetime"
 import { cancellationLabel, renewalFilters, renewalLabel, renewalSort, returnWindowFilter, type ViewFilter } from "@/lib/subscription-dates"
 import type { LicenseSubscriptionSummaryItem as Item } from "@/types/customers"
+import { DeadlineReminders } from "./DeadlineReminders"
 import { ProductMark } from "./ProductMark"
 import { isAzurePlanSubscription } from "./catalog"
 import { DEFAULT_SUBSCRIPTION_FILTER, matchesSubscriptionStatus, subscriptionStatusLabel, type SubscriptionFilter } from "./subscription-status"
@@ -25,6 +26,8 @@ const statuses = { all: "All", active: "Active", suspended: "Suspended", deleted
 
 type Props = {
   staff: boolean
+  reminderCustomer?: string | null
+  preview?: boolean
   seatBase: string | null
   cartReading: ReturnType<typeof useReducibleSeats>
   previewSeats?: (item: Item) => SeatReport
@@ -121,7 +124,7 @@ function PlannerTerm({ reader, item, preview, details, cart }: {
 
 const plannerLayout = { keys: ["name", "renewal", "endOfTerm", "quantity", "previous", "open"], widths: {}, height: 64 }
 
-export function SubscriptionInventory({ staff, seatBase, cartReading, previewSeats, pages, userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel, orders, onPlan }: Props) {
+export function SubscriptionInventory({ staff, reminderCustomer, preview, seatBase, cartReading, previewSeats, pages, userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel, orders, onPlan }: Props) {
   const planner = isPlanner(staff, renewal)
   const [attempt, setAttempt] = useState(0)
   const sync = rows[0]?.renewalPlan?.syncedAt ?? rows[0]?.lastSeenAt
@@ -203,6 +206,9 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
         {item.autoRenewEnabled === false && matchesSubscriptionStatus(item.status) &&
           <p>Auto-renew is off. Check what happens at term end {staff ? "in Partner Center" : "with your partner"}.</p>}
         {matchesSubscriptionStatus(item.status) && <p>{cancellationLabel(item, now)}</p>}
+        {staff && (reminderCustomer || preview) && matchesSubscriptionStatus(item.status) && !item.isUsageBased && !isAzurePlanSubscription(item) &&
+          (item.termEnd || item.cancellationAllowedUntilDate) &&
+          <DeadlineReminders key={reminderCustomer + ":" + item.id + ":" + item.lastSeenAt} customerId={reminderCustomer} item={item} preview={preview} />}
         {isAzurePlanSubscription(item) && <p>One Azure Plan per customer</p>}
       </>} actions={planner ? planAction : canRequest ? requestAction : undefined} />
   </>

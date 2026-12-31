@@ -1,7 +1,7 @@
 import type { Branding } from "../../lib/notifications"
 
 // Fixture-only preview. Build a detached document so user text never becomes markup.
-export function previewMessage(brand: Branding, savedLogo?: string) {
+export function previewMessage(brand: Branding, savedLogo?: string, license = false) {
   const name = brand.brandName.trim() || "STYRIMP"
   const logo = brand.brandLogo || (!brand.removeLogo && savedLogo)
   const doc = document.implementation.createHTMLDocument()
@@ -24,6 +24,10 @@ export function previewMessage(brand: Branding, savedLogo?: string) {
   doc.body.innerHTML = `<article><header></header><main><small>Notification test</small>
     <h1>Email notifications work</h1>This is a test of email notifications for customer license and Azure requests. No request was created.
     <div><b>Open notification settings</b></div></main><footer></footer></article>`
+  if (license) doc.querySelector("main")!.innerHTML = `<small>License reminders</small>
+    <h1>2 license deadlines</h1>Check the subscriptions in Partner Center before making changes. Times are shown for Vienna.
+    <p>Customer · Example customer</p><p>Business · Return window closes 09.05.2027 12:00 (UTC+02:00).</p>
+    <p>Office · Last day of term 15.05.2027. Renews with 12 seats.</p><div><b>Open licenses</b></div>`
   const header = doc.querySelector("header")!
   if (logo) {
     const image = doc.createElement("img")
@@ -31,6 +35,10 @@ export function previewMessage(brand: Branding, savedLogo?: string) {
     image.src = "data:image/png;base64," + logo
     header.append(image)
   } else header.textContent = name
+  if (license) {
+    doc.querySelector("footer")!.textContent = `Sent by ${name} because this address is on the list in Settings > Notifications. ${brand.brandFooter}`
+    return { subject: "2 license deadlines" + (brand.brandName ? " — " + name : ""), html: doc.documentElement.outerHTML }
+  }
   doc.querySelector("footer")!.textContent = `Sent by ${name} because a partner administrator sent a test email. ${brand.brandFooter}`
   return { subject: name + " notification test", html: doc.documentElement.outerHTML }
 }
