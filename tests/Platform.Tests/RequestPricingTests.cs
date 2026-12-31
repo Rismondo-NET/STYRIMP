@@ -67,6 +67,107 @@ public sealed class RequestPricingTests(DatabaseFactory host) : IClassFixture<Da
     }
 
     [Fact]
+    public async Task Estimate_requires_an_active_matching_customer_and_a_supported_request()
+    {
+        var admin = await host.AddPartnerAsync();
+        var user = await host.AddCustomerAsync(configure: c => c.LicensesCommerceMode = "approval_required");
+        var other = await host.AddCustomerAsync();
+        var id = user.Customer.Id;
+        await Subscription(id);
+        await Subscription(id, "cancel");
+        var change = await Request(user, new { actionType = "change_quantity", partnerCenterSubscriptionId = "example", requestedQuantity = 9 });
+        var cancel = await Request(user, new { actionType = "cancel", partnerCenterSubscriptionId = "cancel" });
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync(Estimate(id, change), Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(Estimate(other.Customer.Id, change), Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(Estimate(id, cancel), Token)).StatusCode);
+        await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "suspended"), Token));
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(Estimate(id, change), Token)).StatusCode);
+    }
+
+    private static void Unpriced(JsonElement quote)
+    {
+        Assert.Equal(JsonValueKind.Null, quote.GetProperty("total").ValueKind);
+        Assert.Equal(JsonValueKind.Null, quote.GetProperty("partnerCost").ValueKind);
+    }
+
+    [Fact]
+    public async Task Three_year_annual_plan_prices_only_added_seats_and_rechecks_subscription_identity()
+    {
+        var admin = await host.AddPartnerAsync();
+        var user = await host.AddCustomerAsync(configure: c =>
+        {
+            c.AllowedModules = ["licenses", "prices"];
+            c.LicensesCommerceMode = "approval_required";
+            c.BillingMarket = "ES";
+            c.BillingMarkupPercent = 25m;
+        });
+        var id = user.Customer.Id;
+        var annual = BillingTests.Row.Replace(",AT,", ",ES,").Replace("P1Y,Monthly", "P3Y,Annual")
+            .Replace("Commercial", "Charity").Replace("120.06", "360");
+        await BillingDatabaseTests.Import(admin, BillingTests.Header + annual + annual.Replace("FICT-1", "FICT-2"), "ES");
+        var subscriptionId = await Subscription(id);
+        await Subscription(id, "reduction");
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.TermDuration, "P3Y").SetProperty(r => r.BillingCycle, "annual"), Token));
+        var request = await Request(user, new { actionType = "change_quantity", partnerCenterSubscriptionId = "example",
+            targetOfferId = "FICT-1:0001:AV", requestedSeatDelta = 2 });
+        var reduction = await Request(user, new { actionType = "change_quantity", partnerCenterSubscriptionId = "reduction", requestedSeatDelta = -1 });
+        var path = Estimate(id, request);
+        var quote = await Read(await admin.GetAsync(path, Token));
+        Assert.Equal("ANNUAL", quote.GetProperty("billingCycle").GetString());
+        Assert.Equal(300m, quote.GetProperty("total").GetDecimal());
+        Assert.Equal(240m, quote.GetProperty("partnerCost").GetDecimal());
+        var input = new[] { new { subscriptionId, currentQuantity = 8, quantity = 10 } };
+        var cart = await Read(await user.Client.PostAsJsonAsync(Cart(id), input, Token));
+        Assert.Equal(150m, cart.GetProperty("items")[0].GetProperty("unitPrice").GetDecimal());
+
+        // A later sync must not turn a relative reduction into a purchase, even below the target.
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == id && s.Id != subscriptionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Quantity, 6), Token));
+        var lower = await Read(await admin.GetAsync(Estimate(id, reduction), Token));
+        Assert.Equal(0, lower.GetProperty("seats").GetInt32());
+        Unpriced(lower);
+
+        // Both products have prices. A changed offer or conflicting identifiers still rule out an estimate.
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == subscriptionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.OfferId, "FICT-2:0001:AV"), Token));
+        Unpriced(await Read(await admin.GetAsync(path, Token)));
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == subscriptionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.OfferId, "FICT-1:0001:AV").SetProperty(r => r.SkuId, "2"), Token));
+        Unpriced(await Read(await admin.GetAsync(path, Token)));
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == subscriptionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.SkuId, "1")
+                .SetProperty(r => r.RawPayload, """{"segment":"Charity","billingType":"usage"}"""), Token));
+        Unpriced(await Read(await admin.GetAsync(path, Token)));
+        var usage = await Read(await user.Client.PostAsJsonAsync(Cart(id), input, Token));
+        Assert.Equal(JsonValueKind.Null, usage.GetProperty("items")[0].GetProperty("unitPrice").ValueKind);
+    }
+
+    [Fact]
+    public async Task Trial_and_conflicting_purchase_identifiers_stay_unpriced_even_with_a_list_price()
+    {
+        var admin = await host.AddPartnerAsync();
+        var user = await host.AddCustomerAsync(configure: c =>
+        {
+            c.LicensesCommerceMode = "approval_required";
+            c.BillingMarket = "FR";
+            c.BillingMarkupPercent = 10m;
+        });
+        var id = user.Customer.Id;
+        var buy = new { actionType = "buy", targetOfferId = "FICT-1", targetSkuId = "FICT-1:1",
+            termDuration = "P1Y", billingPlan = "Monthly", requestedQuantity = 2 };
+        // A legacy request from before the catalogue was available.
+        var conflict = await Request(user, buy with { targetSkuId = "FICT-2:1" });
+        var row = BillingTests.Row.Replace(",AT,", ",FR,").Replace("Fictional product", "");
+        var trial = row.Replace(",1,P1Y", ",2,P1Y").Replace("132,\n", "132,Trial\n");
+        await BillingDatabaseTests.Import(admin, BillingTests.Header.Replace("Extra", "Tags") + row + trial, "FR");
+        var trialId = await Request(user, buy with { targetSkuId = "FICT-1:2" });
+        Unpriced(await Read(await admin.GetAsync(Estimate(id, trialId), Token)));
+        Unpriced(await Read(await admin.GetAsync(Estimate(id, conflict), Token)));
+    }
+
+    [Fact]
     public async Task Reductions_renewals_and_missing_markup_do_not_invent_savings_or_selling_prices()
     {
         var admin = await host.AddPartnerAsync();
@@ -148,9 +249,15 @@ public sealed class RequestPricingTests(DatabaseFactory host) : IClassFixture<Da
             termDuration = "P1Y", billingPlan = "Monthly", requestedQuantity = 3 });
         Assert.Equal(37.53m, (await Read(await admin.GetAsync(Estimate(id, buy), Token))).GetProperty("total").GetDecimal());
 
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == subscriptionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Quantity, 9), Token));
+        var partial = await Read(await admin.GetAsync(path, Token));
+        Assert.Equal(1, partial.GetProperty("seats").GetInt32());
+        Assert.Equal(10m, partial.GetProperty("total").GetDecimal());
+        Assert.Equal(8m, partial.GetProperty("partnerCost").GetDecimal());
         await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == id).ExecuteUpdateAsync(s =>
             s.SetProperty(c => c.BillingMarkupPercent, 0m), Token));
-        Assert.Equal(16m, (await Read(await admin.GetAsync(path, Token))).GetProperty("total").GetDecimal());
+        Assert.Equal(8m, (await Read(await admin.GetAsync(path, Token))).GetProperty("total").GetDecimal());
         await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == subscriptionId).ExecuteUpdateAsync(s =>
             s.SetProperty(r => r.Quantity, 10), Token));
         var fulfilled = await Read(await admin.GetAsync(path, Token));

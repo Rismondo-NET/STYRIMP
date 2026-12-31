@@ -17,8 +17,8 @@ import { changeNotice, matchesRenewal, matchesReturnWindow, renewalFilters, retu
 import { useServerNow } from "@/lib/server-clock"
 import { formatDateTime } from "@/lib/datetime"
 import { draftKeys, readDrafts, saveDrafts } from "./draft-storage"
-import { money, offerAmount, validQuantity, type RecurringPrice } from "@/lib/billing"
-import { cartEstimate, noSaving, seatAmount, seatSelection, type SeatPrices } from "@/lib/request-prices"
+import { validQuantity } from "@/lib/billing"
+import { cartLinePrice, cartSummary, seatSelection, type SeatPrices } from "@/lib/request-prices"
 import { useOfferPrices, useSeatPrices, type PreviewPrices } from "./useOfferPrices"
 import { useBusy } from "@/lib/busy"
 import { buildLinks } from "@/lib/navigation"
@@ -650,7 +650,7 @@ export default function LicenseWorkbench({
   const additions = drafts.flatMap(draft => {
     const item = itemFor(draft)
     const selection = seatSelection(draft.actionType, Number(draft.requestedQuantity), item)
-    return item && selection && !outdated.includes(draft) ? [{ draft, item, selection }] : []
+    return item && selection && !outdated.includes(draft) ? [{ item, selection }] : []
   })
   const liveSeats = useSeatPrices(priceCustomerId, additions.map(line => line.selection), lastSyncAt)
   const seatPrices: SeatPrices | null | undefined = previewPrices ? previewSeatPrices() : liveSeats
@@ -666,46 +666,20 @@ export default function LicenseWorkbench({
     })) }
   }
 
-  const amounts = new Map<string, RecurringPrice>()
-  for (const draft of purchases) amounts.set(draft.id, null)
-  for (const line of products)
-    if (cartPrices.prices && validQuantity(line.quantity)) amounts.set(line.id, offerAmount(cartPrices.prices, line))
-  for (const { draft, selection } of additions)
-    amounts.set(draft.id, seatPrices ? seatAmount(seatPrices, selection) : null)
-  for (const draft of drafts)
-    if (draft.actionType === "change_quantity" && (itemFor(draft)?.quantity ?? 0) <= 0) amounts.set(draft.id, null)
-
-  function draftPrice(draft: LicenseBasketDraft): DraftPrice {
-    const empty = { unit: null, total: null }
-    if (!showPrices) return empty
-    const amount = amounts.get(draft.id)
-    const total = amount ? `${money(amount.amount, amount.currency)} per ${amount.period}` : null
-    const line = products.find(item => item.id === draft.id)
-    if (line) return { unit: cartPrices.label(line.product, line.quantity), total }
-    const addition = additions.find(item => item.draft === draft)
-    if (addition) {
-      const count = addition.selection.quantity - addition.selection.currentQuantity
-      const label = `${formatNumber(count)} added ${count === 1 ? "seat" : "seats"}`
-      return { unit: amount || seatPrices === undefined ? label : `${label} · ${seatPrices ? "Price on request" : "Price unavailable"}`, total }
-    }
-    if (draft.actionType === "buy" && trials.has(draft.targetSkuId)) return { unit: "Free trial", total }
-    if (amount === null) return { unit: "Price on request", total }
-    if (draft.actionType === "cancel" || draft.actionType === "change_quantity" &&
-        validQuantity(Number(draft.requestedQuantity)) && Number(draft.requestedQuantity) < (itemFor(draft)?.quantity ?? 0))
-      return { unit: noSaving, total }
-    return empty
+  const lookupFailed = checking && pages.lookup.data === null
+  function linePrice(draft: LicenseBasketDraft) {
+    if (!showPrices) return { unit: null, total: null }
+    if (draft.actionType === "buy") return cartLinePrice({
+      kind: "purchase", trial: catalog && trials.has(draft.targetSkuId),
+      offer: products.find(item => item.id === draft.id), prices: cartPrices,
+    })
+    return cartLinePrice({
+      kind: "subscription", action: draft.actionType, quantity: Number(draft.requestedQuantity),
+      item: lookupFailed ? null : itemFor(draft), prices: seatPrices,
+    })
   }
-
-  const cartSummary = ((): CartSummary | null => {
-    if (!showPrices || invalidQuantity || !amounts.size || outdated.length || checking && pages.lookup.data === null) return null
-    const loading = cartPrices.loading || checking || purchases.length > 0 && catalog === undefined ||
-      additions.length > 0 && seatPrices === undefined
-    const failed = products.length > 0 && cartPrices.prices === null || purchases.length > 0 && catalog === null ||
-      additions.length > 0 && seatPrices === null
-    const estimate = cartEstimate([...amounts.values()])
-    return { loading, totals: failed ? [] : estimate.totals, additions: additions.length > 0,
-      warning: failed ? "Could not load prices. Reload to check the total." : loading ? null : estimate.warning }
-  })()
+  const prices = new Map(drafts.map(draft => [draft.id, linePrice(draft)]))
+  const summary = !showPrices || invalidQuantity || outdated.length || lookupFailed ? null : cartSummary([...prices.values()])
 
   function renderShopTab() {
     if (moduleDisabled) return null
@@ -894,12 +868,12 @@ export default function LicenseWorkbench({
             ? <p role="alert">Could not check saved requests. <Button onClick={pages.lookup.retry}>Retry</Button></p>
             : <p role="status">Checking saved requests...</p>)}
           {drafts.length === 0 ? <p className="license-cart-empty">Add a product or subscription change.</p> : <div className="license-cart-lines">
-            {drafts.map((draft) => outdated.includes(draft) ? outdatedDraft(draft) : <CartLine key={draft.id} draft={draft} audience={audience} item={itemFor(draft)} changes={changes.get(draft.id)} onConfirm={confirmDraft} timing={timing(draft)} price={draftPrice(draft)} isSubmitting={Boolean(isSubmitting) || !effectiveCanManageActions} onUpdate={updateDraft} onRemove={removeDraft} />)}
+            {drafts.map((draft) => outdated.includes(draft) ? outdatedDraft(draft) : <CartLine key={draft.id} draft={draft} audience={audience} item={itemFor(draft)} changes={changes.get(draft.id)} onConfirm={confirmDraft} timing={timing(draft)} price={prices.get(draft.id)!} isSubmitting={Boolean(isSubmitting) || !effectiveCanManageActions} onUpdate={updateDraft} onRemove={removeDraft} />)}
           </div>}
           <div className="license-cart-footer">
             {effectiveCanManageActions && <p className="license-console-operational-note">STYRIMP only records requests. A partner administrator orders in Partner Center.</p>}
             {invalidQuantity && <p role="alert">Enter a positive whole number of seats.</p>}
-            <CartTotal summary={cartSummary} />
+            <CartTotal summary={summary} />
             {drafts.length > 0 ? <Button variant="ghost" size="sm" onClick={() => { stayInCart(); setDrafts([]) }} disabled={isSubmitting}>Clear drafts</Button> : null}
             <Button onClick={() => setIsReviewOpen(true)} disabled={cannotSubmit}>Review and submit</Button>
           </div>
@@ -910,13 +884,13 @@ export default function LicenseWorkbench({
         <div className="modal-header"><div><h2 id="license-review-title" className="modal-title">Review requests</h2><p className="modal-description">Check {drafts.length} item{drafts.length === 1 ? "" : "s"} and add any context for the reviewer.</p></div></div>
         <div className="modal-content">
           <div className="license-draft-list">
-            {drafts.map((draft) => outdated.includes(draft) ? outdatedDraft(draft) : <BasketEditor key={draft.id} draft={draft} audience={audience} item={itemFor(draft)} changes={changes.get(draft.id)} onConfirm={confirmDraft} timing={timing(draft)} price={draftPrice(draft)} isSubmitting={Boolean(isSubmitting) || !effectiveCanManageActions} onUpdate={updateDraft} onRemove={removeDraft} />)}
+            {drafts.map((draft) => outdated.includes(draft) ? outdatedDraft(draft) : <BasketEditor key={draft.id} draft={draft} audience={audience} item={itemFor(draft)} changes={changes.get(draft.id)} onConfirm={confirmDraft} timing={timing(draft)} price={prices.get(draft.id)!} isSubmitting={Boolean(isSubmitting) || !effectiveCanManageActions} onUpdate={updateDraft} onRemove={removeDraft} />)}
           </div>
           {notice ? <p className={`notice-banner notice-banner-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</p> : null}
         </div>
         <div className="modal-footer">
           {invalidQuantity && <p role="alert">Enter a positive whole number of seats.</p>}
-          <CartTotal summary={cartSummary} />
+          <CartTotal summary={summary} />
           <Button variant="ghost" onClick={() => setIsReviewOpen(false)} disabled={Boolean(isSubmitting)}>Cancel</Button>
           <Button onClick={() => void submitDrafts()} disabled={cannotSubmit}>{isSubmitting ? "Submitting requests..." : mode === "approval_required" ? "Submit for approval" : "Submit requests"}</Button>
         </div>

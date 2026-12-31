@@ -1,6 +1,6 @@
 import { readSeatPrices, type SeatPrices, type SeatSelection } from "@/lib/request-prices"
 import { useEffect, useState } from "react"
-import { offerPriceLabel, offerPricePath, schedulePrices, validQuantity, type OfferPrices, type OfferSelection } from "@/lib/billing"
+import { offerPricePath, schedulePrices, type OfferPrices, type OfferSelection } from "@/lib/billing"
 
 export type PreviewPrices = (products: OfferSelection[]) => OfferPrices
 
@@ -14,11 +14,7 @@ export function useOfferPrices(customerId: string | null | undefined, products: 
   }, [path])
 
   // The path includes customer, terms and quantities. A new selection invalidates the old answer immediately.
-  const loading = Boolean(path) && loaded?.path !== path
-  const prices = preview ? preview(products) : loaded?.path === path ? loaded.prices : undefined
-  const label = (key: string, quantity: number) => !validQuantity(quantity) || prices === undefined
-    ? null : offerPriceLabel(prices, key, quantity)
-  return { prices, loading, label }
+  return preview ? preview(products) : loaded?.path === path ? loaded.prices : undefined
 }
 
 export function useSeatPrices(customerId: string | null | undefined, selections: SeatSelection[], lastSyncAt?: string | null) {

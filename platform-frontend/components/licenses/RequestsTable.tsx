@@ -144,7 +144,7 @@ function Details({ row, admin, send }: EstimateProps & { admin: boolean }) {
   const facts: [label: string, value: ReactNode, copy?: boolean][] = [
     ["Customer", admin && row.customerName], ["Status", stateLabel(row, admin ? labels : customerLabels)], ["When", timing(row)], ["Quantity", amount(row)],
     ["Estimated today", admin && isOpen(row) && !row.azureSubscription && (priceable(row)
-      ? <Estimate key={`${row.customerId}:${row.id}:${row.updatedAt}`} row={row} send={send} />
+      ? <Estimate key={`${row.customerId}:${row.id}:${row.updatedAt}:${row.alreadyVisible?.readAt ?? ""}`} row={row} send={send} />
       : (row.renewal || row.actionType === "cancel") && noSaving)],
     ["Partner Center check", visible ? visibleLabel : check && verificationLabel(row, admin)],
     ["Confirmation", !admin && verificationLabel(row, admin)],

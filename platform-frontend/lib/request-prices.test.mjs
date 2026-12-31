@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { cartEstimate, estimateText, readSeatPrices, seatAmount, seatSelection } from "./request-prices.ts"
+import { cartEstimate, cartLinePrice, cartSummary, estimateText, readSeatPrices, seatAmount, seatSelection } from "./request-prices.ts"
 import { offerAmount } from "./billing.ts"
 import { requestBody } from "./license-requests.ts"
 
@@ -34,6 +34,56 @@ test("cart totals group by currency and period and flag even a completely unpric
   assert.equal(cartEstimate([addition, null, null]).warning, "2 of 3 items have no price. The total is incomplete.")
   assert.deepEqual(cartEstimate([null, null]), { totals: [], warning: "2 of 2 items have no price. The total is incomplete." })
   assert.match(cartEstimate([{ ...addition, amount: 0 }]).totals[0], /0,00 per month/)
+})
+
+test("saved purchases wait for the catalogue and trials never show a pending or missing price", () => {
+  const offer = { product: "P:1:P1Y:Monthly", quantity: 2 }
+  const purchase = { kind: "purchase", offer, trial: false, prices: { currency: "EUR", items: [{ ...offer, unitPrice: 7 }] } }
+  for (const key of ["trial", "prices"]) {
+    const pending = cartLinePrice({ ...purchase, [key]: undefined })
+    assert.equal(pending.unit, null)
+    assert.equal(pending.total, null)
+    assert.equal(pending.loading, true)
+    const failed = cartLinePrice({ ...purchase, [key]: null })
+    assert.equal(failed.unit, "Price unavailable")
+    assert.equal(failed.total, null)
+  }
+  const trial = cartLinePrice({ ...purchase, trial: true })
+  assert.equal(trial.unit, "Free trial")
+  assert.equal(trial.total, null)
+  assert.equal(cartSummary([trial]), null)
+  const missing = cartLinePrice({ ...purchase, prices: { currency: "EUR", items: [{ ...offer, unitPrice: null }] } })
+  assert.equal(missing.unit, "Price on request")
+  assert.equal(missing.total, null)
+  assert.match(cartLinePrice(purchase).total, /14,00 per month/)
+})
+
+test("mixed cart distinguishes subscription lookup, price failure and a confirmed missing price", () => {
+  const offer = { product: "P:1:P1Y:Monthly", quantity: 2 }
+  const purchase = cartLinePrice({ kind: "purchase", trial: false, offer, prices: { currency: "EUR", items: [{ ...offer, unitPrice: 7 }] } })
+  const addition = { kind: "subscription", action: "change_quantity", quantity: 10, item, prices }
+  for (const key of ["item", "prices"]) {
+    const pending = cartLinePrice({ ...addition, [key]: undefined })
+    assert.equal(pending.unit, null)
+    assert.equal(pending.total, null)
+    assert.deepEqual(cartSummary([purchase, pending]), { loading: true, totals: [], warning: null, additions: false })
+    const failure = cartLinePrice({ ...addition, [key]: null })
+    assert.equal(failure.unit, "Price unavailable")
+    assert.equal(failure.total, null)
+    const summary = cartSummary([purchase, failure])
+    assert.deepEqual(summary.totals, [])
+    assert.match(summary.warning, /Could not load prices/)
+  }
+  const missing = cartLinePrice({ ...addition, prices: { ...prices, items: [{ ...result, unitPrice: null }] } })
+  assert.equal(missing.unit, "2 added seats · Price on request")
+  const reduction = cartLinePrice({ ...addition, quantity: 7, prices: undefined })
+  assert.match(reduction.unit, /No savings/)
+  const partial = cartSummary([purchase, missing, reduction])
+  assert.match(partial.warning, /1 of 2 items has no price/)
+  assert.match(partial.totals[0], /14,00 per month/)
+  const complete = cartSummary([purchase, cartLinePrice(addition), reduction])
+  assert.equal(complete.warning, null)
+  assert.match(complete.totals[0], /20,40 per month/)
 })
 
 test("subscription prices use bounded customer batches and reject failed or mismatched replies", async () => {

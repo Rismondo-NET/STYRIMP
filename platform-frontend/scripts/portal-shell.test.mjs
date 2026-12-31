@@ -177,6 +177,23 @@ test("customer access and verification proxies require the exact admin role and 
   }
 })
 
+test("request estimates pass through the billing proxy only for an exact partner administrator GET", async () => {
+  const action = ["customers", "abc", "requests", "def", "estimate"]
+  for (const [method, role, status] of [["GET", "Partner.Admin", 200], ["POST", "Partner.Admin", 404],
+    ["GET", "partner.admin", 403], ["GET", "Customer.Admin", 403], ["GET", "Partner.DeviceOperator", 403]]) {
+    const forwarded = []
+    const route = load("../app/api/v1/admin/billing/[...action]/route.ts", {
+      "next/server": { NextResponse: Response }, "@/lib/client-secrets/access.mjs": access,
+      "@/lib/auth": { safeAuth: () => ({ user: { roles: [role] } }) },
+      "@/lib/server-api": { proxyToPlatformApi: (_, path) => { forwarded.push(path); return new Response() } },
+    })
+    const response = await route[method]({ method, nextUrl: { search: "" } }, { params: Promise.resolve({ action }) })
+    assert.equal(response.status, status)
+    assert.deepEqual(forwarded, status === 200 ? ["/api/v1/admin/billing/customers/abc/requests/def/estimate"] : [])
+    if (status === 200) assert.equal(response.headers.get("Cache-Control"), "no-store")
+  }
+})
+
 test("the account menu names the user and role and holds the appearance and sign-out controls", () => {
   const html = shell(["Partner.DeviceOperator"])
   const menu = html.slice(html.indexOf('id="account-menu"'), html.indexOf("</header>"))

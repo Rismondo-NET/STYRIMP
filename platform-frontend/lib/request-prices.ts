@@ -1,4 +1,4 @@
-import { money, month, recurringTotals, validQuantity, type RecurringPrice } from "./billing.ts"
+import { count, money, month, offerAmount, offerPriceLabel, recurringTotals, validQuantity, type OfferPrices, type OfferSelection, type RecurringPrice } from "./billing.ts"
 import type { LicenseSubscriptionSummaryItem } from "../types/customers"
 
 export type SeatSelection = { subscriptionId: string; currentQuantity: number; quantity: number }
@@ -42,6 +42,59 @@ export function seatAmount(prices: SeatPrices, selection: SeatSelection): Recurr
   const cycle = period(row?.billingCycle ?? null)
   return row?.unitPrice == null || !cycle ? null :
     { currency: prices.currency, period: cycle, amount: row.unitPrice * (selection.quantity - selection.currentQuantity) }
+}
+
+type CartLine =
+  | { kind: "purchase"; trial: boolean | null | undefined; offer?: OfferSelection; prices: OfferPrices | null | undefined }
+  | { kind: "subscription"; action: string; quantity: number; item: LicenseSubscriptionSummaryItem | null | undefined; prices: SeatPrices | null | undefined }
+
+type LinePrice = {
+  unit: string | null; total: string | null
+  amount?: RecurringPrice
+  loading?: boolean; failed?: boolean; addition?: boolean
+}
+
+const empty: LinePrice = { unit: null, total: null }
+const loading: LinePrice = { ...empty, loading: true }
+const failed: LinePrice = { ...empty, unit: "Price unavailable", failed: true }
+const formatTotal = (amount: RecurringPrice) => amount ? `${money(amount.amount, amount.currency)} per ${amount.period}` : null
+
+/** For both the prerequisite read and the price read, undefined means pending and null means failed. */
+export function cartLinePrice(line: CartLine): LinePrice {
+  if (line.kind === "purchase") {
+    if (line.trial === undefined) return loading
+    if (line.trial === null) return failed
+    if (line.trial) return { ...empty, unit: "Free trial" }
+    if (!line.offer) return failed
+    if (!validQuantity(line.offer.quantity)) return empty
+    if (line.prices === undefined) return loading
+    if (line.prices === null) return failed
+    const amount = offerAmount(line.prices, line.offer)
+    return { unit: offerPriceLabel(line.prices, line.offer.product, line.offer.quantity), total: formatTotal(amount), amount }
+  }
+
+  const { action, quantity, item, prices } = line
+  if (action === "cancel") return { ...empty, unit: noSaving }
+  if (action !== "change_quantity" || !validQuantity(quantity)) return empty
+  if (item === undefined) return loading
+  if (!item?.quantity || item.quantity < 1) return failed
+  if (quantity < item.quantity) return { ...empty, unit: noSaving }
+  const selection = seatSelection(action, quantity, item)
+  if (!selection) return empty
+  if (prices === undefined) return loading
+  if (prices === null) return failed
+  const amount = seatAmount(prices, selection)
+  const added = quantity - item.quantity
+  const label = `${count(added)} added ${added === 1 ? "seat" : "seats"}`
+  return { unit: amount ? label : `${label} · Price on request`, total: formatTotal(amount), amount, addition: true }
+}
+
+export function cartSummary(lines: LinePrice[]) {
+  if (lines.some(line => line.failed))
+    return { totals: [], loading: false, warning: "Could not load prices. Reload to check the total.", additions: false }
+  if (lines.some(line => line.loading)) return { totals: [], loading: true, warning: null, additions: false }
+  const amounts = lines.flatMap(line => line.amount === undefined ? [] : [line.amount])
+  return amounts.length ? { ...cartEstimate(amounts), loading: false, additions: lines.some(line => line.addition) } : null
 }
 
 export function cartEstimate(lines: RecurringPrice[]) {
