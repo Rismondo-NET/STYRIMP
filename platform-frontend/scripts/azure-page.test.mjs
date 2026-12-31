@@ -3,6 +3,7 @@ import { syncDemo } from "../components/preview/azure-costs.ts"
 import * as azureSync from "../lib/azure-sync.ts"
 import * as billing from "../lib/billing.ts"
 import * as requestPrices from "../lib/request-prices.ts"
+import * as assignedSeats from "../lib/assigned-seats.ts"
 import * as source from "../lib/source.ts"
 import * as navigation from "../lib/navigation.ts"
 import * as roles from "../lib/roles.ts"
@@ -49,6 +50,8 @@ const table = component("licenses/RequestsTable", {
   "@/lib/dashboard-data": { awaitsApproval, isApprovedRequest },
   "@/lib/renewal-requests": renewals,
   "@/lib/request-prices": requestPrices,
+  "@/lib/assigned-seats": assignedSeats,
+  "./AssignedSeatsFields": { __esModule: true, default: () => null },
   "@/lib/server-clock": { useServerNow: () => Date.now() },
   "@/lib/busy": { useBusy: () => {} },
   "@/lib/datetime": { formatDateTime },
@@ -212,6 +215,27 @@ test("only partners see the manual check note for an unchecked offer", async () 
       assert.equal(closed.includes("Offer not checked"), audience === "admin" && offerChecked === false)
     }
   }
+})
+
+test("assigned seats show as not known or entered by staff, and never in the customer view", async () => {
+  const row = { id: "reduce", actionType: "change_quantity", status: "approved", updatedAt: "2026-12-19T08:13:00Z",
+    seatEvidence: { purchasedSeats: 10, requestedTotal: 6, assigned: null, belowAssigned: false, canEdit: true } }
+  const draw = async (audience, seatEvidence) => new Response(await renderToReadableStream(createElement(PagedRequests,
+    { audience, requestId: row.id, actions: [{ ...row, seatEvidence }] }))).text()
+  const unknown = await draw("admin", row.seatEvidence)
+  assert.match(unknown, /Assigned seats not known/)
+  assert.match(unknown, /Enter assigned seats\.\.\./)
+  assert.doesNotMatch(unknown, /Below assigned seats|Remove assigned seats/)
+  const entry = { seats: 8, readAt: "2026-12-01T08:00:00Z", enteredAt: "2026-12-01T08:01:00Z", enteredBy: "Robin Admin", olderThanSevenDays: true }
+  const below = await draw("admin", { ...row.seatEvidence, assigned: entry, belowAssigned: true })
+  assert.match(below, /8 · entered by staff/)
+  assert.match(below, /older than seven days/)
+  assert.match(below, /Below assigned seats/)
+  assert.match(below, /Correct assigned seats\.\.\./)
+  const closed = await draw("admin", { ...row.seatEvidence, assigned: entry, canEdit: false })
+  assert.doesNotMatch(closed, /assigned seats\.\.\./)
+  // The API sends customers nothing. The table would not show it to them either.
+  assert.doesNotMatch(await draw("customer", { ...row.seatEvidence, assigned: entry, belowAssigned: true }), /assigned seats|entered by staff/i)
 })
 
 test("a request link expands only the named row from the scoped list", async () => {

@@ -179,7 +179,9 @@ public static class LicenseRequestPolicy
             ConfirmationNote = TrimToNull(input.ConfirmationNote),
             ProductTitle = TrimToNull(input.ProductTitle),
             TermDuration = input.TermDuration,
-            BillingPlan = input.BillingPlan
+            BillingPlan = input.BillingPlan,
+            AssignedSeats = input.AssignedSeats,
+            AssignedSeatsReadAt = input.AssignedSeatsReadAt
         };
     }
 

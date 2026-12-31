@@ -76,6 +76,8 @@ public static class ActivityActions
 
         ["licenses.commerce_mode.updated"] = new("licenses", ActivityAudience.Partner, "Changed license request or sync settings.", "subscriptions"),
         ["licenses.commerce_action.observed"] = new("licenses", ActivityAudience.Administrator, "Checked an open request against Partner Center.", "orders"),
+        ["licenses.commerce_action.seats_recorded"] = new("licenses", ActivityAudience.Administrator, "Recorded assigned seats entered by staff.", "orders"),
+        ["licenses.commerce_action.seats_removed"] = new("licenses", ActivityAudience.Administrator, "Removed assigned seats entered by staff.", "orders"),
         ["licenses.commerce_action.verified"] = new("licenses", ActivityAudience.Administrator, "Checked a completed request against Partner Center.", "orders"),
         ["licenses.commerce_action.review"] = new("licenses", ActivityAudience.Customer, "Flagged a renewal request for review.", "orders"),
         ["notifications.renewal_reminder"] = new("settings", ActivityAudience.Administrator, "Queued a renewal reminder.", "notifications"),

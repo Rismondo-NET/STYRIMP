@@ -1,6 +1,10 @@
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .value { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .remove { margin-top: var(--space-4); }
+.seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-3); margin: 0; padding: 0; border: 0; min-width: 0; }
+.seats label { display: grid; gap: 4px; align-content: end; }
+.seats input { width: 100%; min-width: 0; }
+.seats > span { grid-column: 1 / -1; }
 .dialog { margin: auto; padding: 0; width: min(32rem, calc(100% - 32px)); max-height: calc(100dvh - 40px); overflow: hidden; }
 .dialog::backdrop { background: var(--console-overlay); }
 .dialog form { display: flex; flex-direction: column; max-height: inherit; }

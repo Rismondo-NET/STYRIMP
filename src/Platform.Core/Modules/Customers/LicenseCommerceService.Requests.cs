@@ -43,6 +43,10 @@ public sealed partial class LicenseCommerceService
         public string? BillingPlan { get; init; }
         public bool AzureSubscription { get; init; }
         public bool PartnerCreated { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? SeatReduction { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AssignedSeatsEntry? AssignedSeats { get; set; }
         public List<Decision> Decisions { get; init; } = [];
 
         // Preserve other fields on pre-workflow rows.
@@ -205,6 +209,15 @@ public sealed partial class LicenseCommerceService
             && (input.RequestedQuantity != null || input.RequestedSeatDelta != null))
             throw new LicenseRequestRejectedException("Remove the seat count before requesting cancellation.");
         input = LicenseRequestPolicy.Normalize(input);
+        var reading = input.AssignedSeats != null || input.AssignedSeatsReadAt != null;
+        if (reading)
+        {
+            if (!SeesAssignedSeats(actor))
+                throw new LicenseRequestRejectedException("Only a partner administrator can enter assigned seats.", isForbidden: true);
+            CheckReading(input.AssignedSeats, input.AssignedSeatsReadAt, (clock ?? TimeProvider.System).GetUtcNow());
+            if (azure || input.ActionType != "change_quantity")
+                throw new LicenseRequestRejectedException("Assigned seats can be entered for a seat reduction only.");
+        }
         if (input.AtRenewal && input.ActionType is not ("change_quantity" or "cancel"))
             throw new LicenseRequestRejectedException("Choose a seat reduction or cancellation at renewal.");
         if (!actor.CanOpenAzure && input.ActionType is "azure_plan_create" or "azure_subscription_create")
@@ -242,6 +255,7 @@ public sealed partial class LicenseCommerceService
         RenewalOffer? renewalOffer = null;
         RenewalSnapshot? renewal = null;
         var confirmCancellation = false;
+        var reduction = false;
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         if (!azure && LicenseRequestPolicy.TargetsExistingSubscription(input.ActionType))
         {
@@ -250,6 +264,8 @@ public sealed partial class LicenseCommerceService
             LicenseRequestPolicy.EnsureAllowed(mode, input, subscription);
             if (input.ActionType == "change_quantity")
                 expectedTotal = input.RequestedQuantity ?? (long?)subscription!.Quantity + input.RequestedSeatDelta;
+            reduction = input.ActionType == "change_quantity" &&
+                (input.AtRenewal || input.RequestedSeatDelta < 0 || expectedTotal < subscription!.Quantity);
             if (!string.IsNullOrWhiteSpace(subscription!.FriendlyName)) subscriptionTitle = subscription.FriendlyName.Trim();
             if (await SubscriptionBlockAsync(customerId, subscription.PartnerCenterSubscriptionId, null, actor.IsPartnerUser, cancellationToken) is { } block)
                 throw new LicenseRequestRejectedException(block);
@@ -268,8 +284,14 @@ public sealed partial class LicenseCommerceService
                     subscription.Quantity ?? 0, input.RenewalDate, renewal, now, false);
             }
         }
+        if (reading && !reduction)
+            throw new LicenseRequestRejectedException("Assigned seats can be entered for a seat reduction only.");
+        var assigned = reading ? new AssignedSeatsEntry(input.AssignedSeats!.Value, input.AssignedSeatsReadAt!.Value.ToUniversalTime(),
+            now, actor.UserId, await ActorNameAsync(actor, cancellationToken)) : null;
         var metadata = new RequestMetadata
         {
+            SeatReduction = reduction ? true : null,
+            AssignedSeats = assigned,
             RequestedChange = change,
             CommerceMode = mode,
             ExpectedTotal = expectedTotal,
@@ -327,9 +349,13 @@ public sealed partial class LicenseCommerceService
             notificationCount = recipients.Length, providerWriteAttempted = false,
             message = "No Microsoft purchase or change was made."
         }, cancellationToken);
+        if (assigned != null)
+            await WriteReadingAuditAsync(action, actor, assigned, null, expectedTotal, cancellationToken);
         if (renewal != null) await RenewalWorkflow.QueueAsync(dbContext, auditService, action, now, cancellationToken);
+        var summary = ToSummary<LicenseCommerceActionSummary>(action, actor, creator, customer.AllowedModules, confirmCancellation: confirmCancellation);
+        await AddSeatEvidenceAsync([(action, summary)], actor, cancellationToken);
         if (tx != null) await tx.CommitAsync(cancellationToken);
-        return ToSummary<LicenseCommerceActionSummary>(action, actor, creator, customer.AllowedModules, confirmCancellation: confirmCancellation);
+        return summary;
     }
 
     private Task<Creator?> CreatorAsync(LicenseCommerceAction action, CancellationToken token) =>
@@ -395,9 +421,11 @@ public sealed partial class LicenseCommerceService
                     .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
             }).ToListAsync(cancellationToken);
         var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, cancellationToken);
-        return rows.Select(row => ToSummary<LicenseCommerceActionSummary>(row.action, actor, row.creator, row.Customer.AllowedModules, row.title,
+        var summaries = rows.Select(row => ToSummary<LicenseCommerceActionSummary>(row.action, actor, row.creator, row.Customer.AllowedModules, row.title,
             !checks.Unconfirmed.Contains(row.action.Id), row.Customer.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(row.action.Id),
             checks.Visible.GetValueOrDefault(row.action.Id))).ToArray();
+        await AddSeatEvidenceAsync(rows.Select(r => r.action).Zip(summaries), actor, cancellationToken);
+        return summaries;
     }
 
     public async Task<PartnerRequestList> ListPartnerRequestsAsync(AuthenticatedUserContext actor, Guid? requestId,
@@ -429,6 +457,7 @@ public sealed partial class LicenseCommerceService
 
         var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, cancellationToken);
         var items = new List<PartnerRequestSummary>();
+        var included = new List<(LicenseCommerceAction, LicenseCommerceActionSummary)>();
         var finishedCount = 0;
         foreach (var row in rows)
         {
@@ -438,7 +467,9 @@ public sealed partial class LicenseCommerceService
                 checks.Visible.GetValueOrDefault(row.action.Id));
             item.CustomerName = row.Name;
             items.Add(item);
+            included.Add((row.action, item));
         }
+        await AddSeatEvidenceAsync(included, actor, cancellationToken);
         return new(items, limit, finishedCount > limit);
     }
 
@@ -633,8 +664,10 @@ public sealed partial class LicenseCommerceService
         var title = await LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions, actor.CanOpenAzure)
             .Where(s => s.CustomerId == customerId && s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId)
             .Select(s => s.FriendlyName).FirstOrDefaultAsync(cancellationToken);
+        var summary = ToSummary<LicenseCommerceActionSummary>(action, actor, creator, customer.AllowedModules, title, confirmCancellation: confirmCancellation);
+        await AddSeatEvidenceAsync([(action, summary)], actor, cancellationToken);
         await tx.CommitAsync(cancellationToken);
-        return ToSummary<LicenseCommerceActionSummary>(action, actor, creator, customer.AllowedModules, title, confirmCancellation: confirmCancellation);
+        return summary;
     }
 
     // A request can advance before a delivery is claimed. Only read the matching partner entry.

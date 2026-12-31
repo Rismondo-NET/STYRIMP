@@ -263,6 +263,22 @@ If Overview reports a missing or unreadable app, check **Settings > Customer sig
 
 A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Choose **Approve request**, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
 
+### Check assigned seats before a reduction
+
+STYRIMP knows how many seats are purchased, not how many are assigned to people. When you
+record or handle a seat reduction, you can enter that number from the Microsoft 365 admin
+center. It is optional and only partner administrators see it.
+
+- **New request:** enter **Assigned seats** in **Review and submit**. The date and time of the
+  reading are filled in. Change them if you read the number earlier.
+- **Existing request:** open it in **Orders** and choose **Enter assigned seats**. While the
+  request is open you can also correct or remove the entry.
+
+STYRIMP shows it beside the purchased seats and the requested total, labelled **entered by
+staff**, and warns when the requested total is below it. The warning does not stop you.
+Without an entry the request shows **Assigned seats not known**. A reading older than seven
+days is marked, so read the number again before you order.
+
 Only one request can be open per license subscription, including changes at renewal.
 Customers can withdraw a waiting request in **Orders**. After approval they must ask
 their partner to close it because staff may already have placed the order.
