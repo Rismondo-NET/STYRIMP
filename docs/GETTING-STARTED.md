@@ -391,6 +391,17 @@ STYRIMP also warns when it has no saved address for the author or an approved ad
 Confirm the author's account with the customer if their address is missing. If an administrator's
 address is missing, check in Microsoft 365 that another administrator will keep access.
 
+In the partner console, **Manual steps** opens automatically for an approved request.
+Expand it on other requests for reference. It shows where to go, what to check before
+and after the change and how to undo it. Copy each value beside its label. The link opens
+a Microsoft admin center in a new tab. **Check the tenant first.** The link does not
+select the customer. Only act on an approved request.
+
+For shared mailbox access, change only **Full Access**. Leave **Send As** and **Send on
+Behalf** unchanged. For a distribution list, check whether the request concerns a member
+or an owner. If you need to reverse a change, confirm approval first and check the result
+again. Changing a request in STYRIMP cannot undo work in Microsoft 365.
+
 **STYRIMP does not read the customer's directory.** A sign-in address can differ from an
 address saved in STYRIMP. Even without a warning, verify the tenant, accounts and permissions
 in Microsoft 365. Make the change manually and verify the result before marking it complete.

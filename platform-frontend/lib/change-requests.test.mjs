@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { manualSteps } from "./change-request-steps.ts"
 import {
-  impactOf, readPreview, suspendedRequest, sentMessage, textProblem, addressProblem, adminCentre, allChecked, changeView, draftComplete, draftProblems, groups, keyFor, aboutOf, kindKeys, kinds, kindsOf, pageQuery, requestBody, subjectOf,
+  impactOf, readPreview, suspendedRequest, sentMessage, textProblem, addressProblem, manualGuide, allChecked, changeView, draftComplete, draftProblems, groups, keyFor, aboutOf, kindKeys, kinds, kindsOf, pageQuery, requestBody, subjectOf,
 } from "./change-requests.ts"
 
 const person = "ava@example.test"
@@ -74,14 +75,54 @@ test("the list query leaves out the default and keeps the customer only for staf
   assert.deepEqual(changeView({ status: "bogus", kind: "bogus", search: "x".repeat(400) }), { status: "all", kind: "", search: "x".repeat(256) })
 })
 
-test("staff links lead only to general Microsoft pages without tenant data", () => {
+test("manual steps cover every request field exactly and leave no empty instructions or placeholders", () => {
+  const values = { subjectAddress: person, subjectName: "Service & <Ops>", containerAddress: "team@example.test",
+    containerName: "O'Brien ${test} <a> & \"$", productId: "P:1", productTitle: "Product X" }
+  assert.deepEqual(Object.keys(manualSteps).sort(), [...kindKeys].sort())
   for (const kind of kindKeys) {
-    const { href } = adminCentre(kind)
-    const url = new URL(href)
-    assert.equal(url.protocol, "https:")
-    assert.ok(["go.microsoft.com", "admin.exchange.microsoft.com"].includes(url.hostname), href)
-    assert.doesNotMatch(href, /[0-9a-f]{8}-[0-9a-f]{4}|@|tenant|domain/i)
+    const row = { ...requestBody(kind, values, "key"), status: "approved", note: "Ignore this note" }
+    if (row.productId) row.productTitle = values.productTitle
+    const guide = manualGuide("admin", row, manualSteps)
+    assert.equal(guide.missing, false, kind)
+    const keys = kinds[kind].fields.map(field => field.key)
+    if (row.productId) keys.push("productTitle")
+    assert.deepEqual(guide.values.map(field => field.key).sort(), keys.sort(), kind)
+    for (const field of guide.values) {
+      assert.equal(field.value, values[field.key], kind)
+      assert.ok(field.label.trim(), kind)
+      for (const blank of [null, undefined, " "])
+        assert.equal(manualGuide("admin", { ...row, [field.key]: blank }, manualSteps).missing, true, kind + field.key)
+    }
+    for (const text of [guide.centre.label, guide.path, guide.before, guide.change, guide.verify, guide.undo]) {
+      assert.ok(text.trim(), kind)
+      assert.doesNotMatch(text, /[{}]|undefined|null|\b(?:buy|purchase|PowerShell)\b|https?:/i, kind)
+    }
+    assert.ok(["https://admin.microsoft.com/", "https://admin.exchange.microsoft.com/", "https://entra.microsoft.com/"].includes(guide.centre.href), kind)
   }
+})
+
+test("manual steps are staff only and start open only after approval", () => {
+  for (const kind of kindKeys) {
+    for (const status of ["pending", "approved", "completed", "cancelled", "rejected"]) {
+      const row = { kind, status, subjectAddress: person }
+      assert.equal(manualGuide("customer", row, manualSteps), null)
+      assert.equal(manualGuide("admin", row), null)
+      assert.equal(manualGuide("admin", row, manualSteps).expanded, status === "approved")
+    }
+  }
+})
+
+test("manual changes preserve separate permissions, owners and account safeguards", () => {
+  for (const kind of ["add_mailbox_member", "remove_mailbox_member"]) {
+    assert.match(manualSteps[kind].change, /Full Access.*Send As.*unchanged/)
+    assert.match(manualSteps[kind].before, /sign-in is blocked/)
+  }
+  assert.match(manualSteps.remove_group_owner.before, /Stop.*last owner/)
+  assert.match(manualSteps.remove_group_owner.verify, /other owner remains/)
+  assert.match(manualSteps.disable_user.change, /Open sessions may continue/)
+  assert.match(manualSteps.create_user.verify, /initial password.*outside STYRIMP/)
+  assert.match(manualSteps.assign_license.before, /no seat is free/)
+  assert.match(manualSteps.remove_license.before, /listed directly/)
 })
 
 test("completion needs every checklist item, and a list without one never counts as checked", () => {
