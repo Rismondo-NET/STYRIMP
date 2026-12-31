@@ -198,11 +198,13 @@ Microsoft takes precedence. A temporary failure with an active export can resume
 Automatic checks skip other failed invoices for the rest of the UTC day. After fixing
 the problem, choose **Check now** to include those invoices again. STYRIMP reads the
 list and retries eligible invoices one at a time, keeping the usual pauses and any
-wait Microsoft requested. If a repeat import fails, the comparison for that invoice
-waits. When **Import one invoice** succeeds with a verified amount, the comparison
-is available again immediately. The daily reset and **Check now** also make it available
-if the stored invoice still matches the list. Other skipped invoices stay skipped. Earlier failures
-are recorded in **Activity**.
+wait Microsoft requested. If a repeat import fails and STYRIMP skips the invoice, the
+comparison waits. During a temporary interruption the previous comparison can stay
+available while STYRIMP retries the export, as long as the stored invoice still matches
+the listed date, currency and amount. When **Import one invoice** succeeds with a
+verified amount, the comparison for that invoice is available again immediately. Other
+skipped invoices stay skipped. The daily reset and **Check now** clear the whole list
+of skipped invoices. Earlier failures are recorded in **Activity**.
 
 | Status or symptom | What to do |
 | --- | --- |

@@ -25,7 +25,9 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
   const reason = forecast && forecastReason(forecast.reason, data.month!)
   const subscriptions = reportSubscriptions(data)
   const coverage = forecast && forecastCoverage(forecast, subscriptions.length === 1)
-  const method = forecast && forecast.withoutProjection !== subscriptions.length && forecastMethod(forecast)
+  // Without any projection the forecast only repeats the amount so far.
+  const projection = forecast && forecast.withoutProjection !== subscriptions.length ? forecast : null
+  const method = projection && forecastMethod(projection)
   const useCost = admin && data.total == null
   const previous = useCost ? data.previousCost : data.previousTotal
   const values = data.days.map(item => (useCost ? item.cost : item.total) ?? 0)
@@ -36,7 +38,6 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
       {projected != null && <span className={styles.projected}>Month-end {price(projected)}</span>}
     </td>
   }
-  // Without a projection the forecast only repeats the amount so far.
   const projected = (item: Amount) => item.forecast?.withoutProjection ? undefined : item.forecast
   function table(title: string, rows: Amount[], daily = false) {
     return <TableWrap className="autopilot-table-wrap">
@@ -75,10 +76,10 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
     {data.stale && <p className="notice-banner notice-banner-warning" role="status">These estimates may be out of date. The last successful snapshot is shown.</p>}
     <div className={styles.summary}>
       <div>{admin ? "Customer price" : "Estimated total"}{forecast && " so far"}<strong>{price(data.total)}</strong></div>
-      {forecast?.total != null && <div>{admin ? "Forecast customer price" : "Month-end forecast"}<strong>{price(forecast.total)}</strong></div>}
+      {projection?.total != null && <div>{admin ? "Forecast customer price" : "Month-end forecast"}<strong>{price(projection.total)}</strong></div>}
       {admin && <>
         <div>Microsoft cost{forecast && " so far"}<strong>{price(data.cost)}</strong></div>
-        {forecast?.cost != null && <div>Forecast Microsoft cost<strong>{price(forecast.cost)}</strong></div>}
+        {projection?.cost != null && <div>Forecast Microsoft cost<strong>{price(projection.cost)}</strong></div>}
         <div>Azure markup<strong>{percent(data.markupPercent ?? null)}</strong></div>
       </>}
       {previous != null && <div>Previous month · same days{useCost && " · Microsoft cost"}<strong>{price(previous)}</strong></div>}

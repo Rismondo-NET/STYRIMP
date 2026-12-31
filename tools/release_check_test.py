@@ -226,6 +226,12 @@ class ReleaseCheck(unittest.TestCase):
             with redirect_stdout(output), self.assertRaises(SystemExit):
                 ci.deploy_tests(tests, ("a", "b"), 2)
             self.assertIn("== b_test.py (exit no result within 2 seconds)\nstarted b", output.buffer.getvalue().decode())
+            # With one processor c still waits when the time is over. It must not start late and pass.
+            output = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with redirect_stdout(output), patch.object(ci.os, "cpu_count", return_value=1), self.assertRaises(SystemExit) as late:
+                ci.deploy_tests(tests, ("a", "b"), 2)
+            self.assertEqual("Installer tests failed: b_test.py, c_test.py", str(late.exception))
+            self.assertIn("== c_test.py (exit not started within 2 seconds)", output.buffer.getvalue().decode())
             (tests / "b_test.py").write_text("")
             with redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
                 ci.deploy_tests(tests, ("a", "b"))

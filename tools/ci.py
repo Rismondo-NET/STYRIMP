@@ -87,6 +87,8 @@ INSTALLER_TESTS = ("certificate", "client-secrets", "compose-environment", "imag
 
 def run_test(script, limit, deadline):
     """Exit code and output. A file keeps the output of a test that hangs, even if its children still hold it open."""
+    if deadline <= time.monotonic():
+        return f"not started within {limit} seconds", b""
     with tempfile.TemporaryFile() as output:
         test = subprocess.Popen([sys.executable, script], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output,
                                 stderr=subprocess.STDOUT, start_new_session=True)
