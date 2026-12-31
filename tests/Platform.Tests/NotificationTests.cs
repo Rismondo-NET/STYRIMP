@@ -130,9 +130,16 @@ public sealed class NotificationTests
 
     [Theory]
     [InlineData("RCPT", 550, "RecipientRefused")]
+    [InlineData("RCPT", 553, "RecipientRefused")]
+    [InlineData("RCPT", 556, "RecipientRefused")]
+    [InlineData("RCPT", 554, "RecipientRefused", "5.1.1 Unknown address")]
+    [InlineData("RCPT", 554, "RecipientRefused", "5.1.10 No mail for this domain")]
+    [InlineData("RCPT", 554, "Rejected")]
+    [InlineData("RCPT", 554, "Rejected", "5.7.1 Relay denied")]
     [InlineData("RCPT", 450, "TemporaryFailure")]
     [InlineData("MAIL", 550, "Rejected")]
-    public async Task Only_a_permanently_refused_recipient_counts_as_an_address_problem(string refused, int code, string expected)
+    [InlineData("MAIL", 554, "Rejected", "5.1.8 Bad sender")]
+    public async Task Only_a_permanently_refused_recipient_counts_as_an_address_problem(string refused, int code, string expected, string answer = "Refused")
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
@@ -154,7 +161,7 @@ public sealed class NotificationTests
             while (await reader.ReadLineAsync(token) is string command)
             {
                 if (command == "QUIT") { await writer.WriteLineAsync("221 Bye"); break; }
-                await writer.WriteLineAsync(command.StartsWith(refused) ? $"{code} Refused" : "250 OK");
+                await writer.WriteLineAsync(command.StartsWith(refused) ? $"{code} {answer}" : "250 OK");
             }
         }, token);
         var result = await new SmtpNotificationSender(Mail).SendAsync(server, "orders@example.test",

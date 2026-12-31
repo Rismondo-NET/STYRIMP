@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Net;
 using System.Net.Mail;
 using System.Net.Mime;
@@ -116,7 +117,7 @@ internal interface INotificationSender
     Task<MailResult> SendAsync(NotificationSettings server, string recipient, NotificationMessage content, CancellationToken token);
 }
 
-internal sealed class SmtpNotificationSender(NotificationMail settings) : INotificationSender
+internal sealed partial class SmtpNotificationSender(NotificationMail settings) : INotificationSender
 {
     public async Task<MailResult> SendAsync(NotificationSettings server, string recipient, NotificationMessage content, CancellationToken token)
     {
@@ -139,7 +140,7 @@ internal sealed class SmtpNotificationSender(NotificationMail settings) : INotif
             return MailResult.TemporaryFailure;
         }
         // The server took the connection, the login and the sender, and turned down only this address.
-        catch (SmtpFailedRecipientException ex) when ((int)ex.StatusCode is >= 500 and < 600)
+        catch (SmtpException ex) when ((int)ex.StatusCode is >= 500 and < 600 && RefusedRecipient(ex))
         {
             return MailResult.RecipientRefused;
         }
@@ -149,4 +150,13 @@ internal sealed class SmtpNotificationSender(NotificationMail settings) : INotif
         }
         catch { return MailResult.Unconfirmed; }
     }
+
+    // .NET reports only some refusals after RCPT as a recipient error. For the others the answer itself must say so:
+    // 556 exists only for a recipient domain without mail, 5.1.x (RFC 3463) names a bad destination address.
+    // A plain 554 can concern the sender or the content and stays a general failure. The text is never stored.
+    private static bool RefusedRecipient(SmtpException ex) =>
+        ex is SmtpFailedRecipientException || (int)ex.StatusCode == 556 || BadDestination().IsMatch(ex.Message);
+
+    [GeneratedRegex(@"server response was: 5\.1\.(1|2|3|6|10)(?!\d)", RegexOptions.CultureInvariant)]
+    private static partial Regex BadDestination();
 }

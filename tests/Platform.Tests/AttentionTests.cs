@@ -203,7 +203,9 @@ public sealed class AttentionInventoryTests(DatabaseFactory host) : IClassFixtur
         Assert.Empty(await Loads(operators, Route));
         Assert.Empty(await Loads(operators, customerRoute));
         Assert.Empty(await Loads(owner.Client, customerRoute));
-        Assert.All(await Loads(admin, customerRoute), sql => Assert.Contains("WHERE", sql));
+        var scoped = await Loads(admin, customerRoute);
+        Assert.NotEmpty(scoped);
+        Assert.All(scoped, sql => Assert.Contains("WHERE", sql));
     }
 
     [Fact]

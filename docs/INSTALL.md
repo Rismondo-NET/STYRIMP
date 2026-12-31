@@ -646,7 +646,8 @@ and check that source on its own page.
   every recipient attempted. Branding changes keep the delivery history valid.
   A change to delivery settings requires fresh evidence. A refused recipient
   address alone keeps mail **Working** while the server accepted another mail in
-  the last 30 days. Check the recipient addresses in **Notifications**.
+  the last 30 days. Check the recipient addresses in **Notifications**. If the
+  server gives no clear reason (a plain 554), it counts as a general failure.
 - A webhook receiver that returned HTTP 410 needs attention. A successful test
   can confirm a receiver without deliveries if it applies to the current settings.
   After you rotate the signing secret, send a new test. Earlier tests and
