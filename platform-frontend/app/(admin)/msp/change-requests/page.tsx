@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
+import { manualSteps } from "@/lib/change-request-steps"
 import PortalShell from "@/components/PortalShell"
 import ChangeRequestsPage from "@/components/change-requests/ChangeRequestsPage"
 import { requirePageSession } from "@/lib/page-session"
@@ -29,6 +30,6 @@ export default async function AdminChangeRequestsRoute(props: {
   }
   const query = await props.searchParams
   return <PortalShell variant="admin" active="changes" allCustomers {...shell}>
-    <ChangeRequestsPage key={customer?.id ?? "all"} userId={me.userId} audience="admin" customerId={customer?.id} initial={query} />
+    <ChangeRequestsPage key={customer?.id ?? "all"} userId={me.userId} audience="admin" guides={manualSteps} customerId={customer?.id} initial={query} />
   </PortalShell>
 }

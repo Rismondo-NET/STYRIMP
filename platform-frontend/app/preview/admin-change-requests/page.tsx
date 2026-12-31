@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation"
+import { manualSteps } from "@/lib/change-request-steps"
 import PortalShell from "@/components/PortalShell"
 import ChangeRequestsPreview from "@/components/preview/ChangeRequestsPreview"
 import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
@@ -12,6 +13,6 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
   const customer = switcherPreviewCustomers.find(item => item.id === customerId)
   return <PortalShell variant="admin" active="changes" allCustomers preview me={buildPreviewMe("admin", "approval_required")}
     customers={switcherPreviewCustomers.slice(0, 3)} customerId={customer?.id}>
-    <ChangeRequestsPreview key={`${state}:${customer?.id}`} audience="admin" state={state ?? null} customerId={customer?.id} initial={initial} />
+    <ChangeRequestsPreview key={`${state}:${customer?.id}`} audience="admin" guides={manualSteps} state={state ?? null} customerId={customer?.id} initial={initial} />
   </PortalShell>
 }
