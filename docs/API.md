@@ -2797,8 +2797,8 @@ The console checks the origin of writes.
   read), `unavailable` (last read failed) and `refreshing`. No connection settings are exposed.
 
 Opening partner status or visible portal software starts a background read if the last attempt was over 15 minutes ago.
-Concurrent refreshes share one read. Suspended customers are skipped. A reporting answer without an app list
-is a failed read and keeps the last summary. The nullable summary contains
+Concurrent refreshes share one read. Suspended customers are skipped. A reporting answer without an app list, or an
+update health answer without an `issues` array, is a failed read and keeps the last summary. The nullable summary contains
 `total`, `healthy`, `attention`, `unknown`, `openIssues`, `newestReportAt` and at most 20
 `apps` with `name`, `state` and a locally generated `issue`. Missing counts are null.
 A failed deployment, missing installation or open update issue needs attention. Healthy requires

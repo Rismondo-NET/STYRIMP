@@ -14,6 +14,9 @@ internal sealed class FlytimpFailure(string message, DateTimeOffset? retry = nul
 
 internal sealed class FlytimpClient(IHttpClientFactory factory)
 {
+    // One limit for the whole read, apart from the timeout of each request. Tests shorten it.
+    internal TimeSpan Deadline { get; init; } = TimeSpan.FromSeconds(10);
+
     internal static string? Address(string? input)
     {
         if (input == null || input.Length > 512 ||
@@ -67,7 +70,7 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
         string tenantId, string? expectedId, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        deadline.CancelAfter(Deadline);
         token = deadline.Token;
         using var client = factory.CreateClient("Flytimp");
         client.BaseAddress = new Uri(url + "/api/automation/v1/");
@@ -108,6 +111,8 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
         // Without the app list this is no report. Saving it would replace the last good one.
         if (reporting.Apps == null) throw new JsonException();
         var health = await Get<Health>($"customers/{id}/update-health");
+        // Without the issue list nothing is known about open issues, so this is no report either.
+        if (health.Issues == null) throw new JsonException();
         return (id, Label(customer.Name, credential), Reduce(reporting, health, credential));
     }
 
@@ -155,15 +160,15 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
 
     private static string Reduce(Reporting reporting, Health health, string credential)
     {
-        var issues = health.Issues;
-        var open = issues?.Where(i => i.Status == "open").ToArray();
-        var affected = open?.Select(i => i.AppId).OfType<string>().ToHashSet();
-        int? openIssues = issues?.All(i => i.Status is "open" or "resolved" or "dismissed") == true ? open!.Length : null;
+        var issues = health.Issues!;
+        var open = issues.Where(i => i.Status == "open").ToArray();
+        var affected = open.Select(i => i.AppId).OfType<string>().ToHashSet();
+        int? openIssues = issues.All(i => i.Status is "open" or "resolved" or "dismissed") ? open.Length : null;
         var apps = reporting.Apps!.Where(app => !app.Removed).ToArray();
         var rows = apps.Select(app =>
         {
             var counts = app.Summary?.Counts;
-            var issue = app.AppId != null && affected?.Contains(app.AppId) == true ? "Open update issue"
+            var issue = app.AppId != null && affected.Contains(app.AppId) ? "Open update issue"
                 : counts?.GetValueOrDefault("failed") > 0 || counts?.GetValueOrDefault("uninstallFailed") > 0 ? "Deployment failed"
                 : counts?.GetValueOrDefault("notInstalled") > 0 ? "Not installed" : null;
             // A new collection can still hold old device results or miss a part. Only complete and current evidence is healthy.

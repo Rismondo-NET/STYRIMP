@@ -24,7 +24,7 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
     private readonly WebhookStore store = new(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
     private readonly Fake receiver = new();
 
-    private sealed record Post(string Id, string Time, string Signature, string Body);
+    private sealed record Post(string Id, string Time, string Signature, string Body, Uri To);
 
     private sealed class Fake : HttpMessageHandler, IHttpClientFactory
     {
@@ -40,7 +40,7 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         {
             string Header(string key) => request.Headers.GetValues(key).Single();
             Posts.Enqueue(new(Header("webhook-id"), Header("webhook-timestamp"), Header("webhook-signature"),
-                await request.Content!.ReadAsStringAsync(token)));
+                await request.Content!.ReadAsStringAsync(token), request.RequestUri!));
             await Answer.WaitAsync(token);
             if (Throws != null) throw Throws;
             var failed = Fails != null && Posts.Any(p => p.Id == Header("webhook-id") && p.Body.Contains(Fails));
@@ -73,12 +73,12 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         return await api.PostAsJsonAsync($"{Path}/{id}/{operation}", body, Token);
     }
 
-    private async Task<Webhook> Add()
+    private async Task<Webhook> Add(string address = Address)
     {
         var customer = await host.AddCustomerAsync();
         var hook = new Webhook { CustomerId = customer.Customer.Id, Areas = ["devices"], Enabled = true,
             CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
-        store.SetAddress(hook, new Uri(Address));
+        store.SetAddress(hook, new Uri(address));
         store.Rotate(hook);
         await host.UseDatabaseAsync(db => { db.Add(hook); return db.SaveChangesAsync(Token); });
         return hook;
@@ -501,9 +501,11 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
     [Fact]
     public async Task Similar_customers_receive_only_their_own_events_and_no_more_than_the_listed_fields()
     {
-        var first = await Add();
-        var second = await Add();
-        var all = await Add();
+        static string Own() => $"https://{Guid.NewGuid():N}.example.test/hook";
+        string one = Own(), two = Own(), every = Own();
+        var first = await Add(one);
+        var second = await Add(two);
+        var all = await Add(every);
         await host.UseDatabaseAsync(async db =>
         {
             await db.Customers.Where(c => c.Id == first.CustomerId || c.Id == second.CustomerId)
@@ -512,34 +514,44 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
             all.CustomerId = null;
             return await db.SaveChangesAsync(Token);
         });
-        var batch = Guid.NewGuid();
-        foreach (var customer in new[] { first.CustomerId, second.CustomerId })
-            await host.UseDatabaseAsync(async db =>
-            {
-                await new AuditService(db).WriteAsync(customer, null, "autopilot.upload.result", "batch", batch, "failure",
-                    new { partnerCost = 12.5m, markup = 20, providerError = "private-provider-text", unknown = 1 }, Token);
-                return true;
-            });
-        await Job.RunAsync(Token);
+        try
+        {
+            var batch = Guid.NewGuid();
+            foreach (var customer in new[] { first.CustomerId, second.CustomerId })
+                await host.UseDatabaseAsync(async db =>
+                {
+                    await new AuditService(db).WriteAsync(customer, null, "autopilot.upload.result", "batch", batch, "failure",
+                        new { partnerCost = 12.5m, markup = 20, providerError = "private-provider-text", unknown = 1 }, Token);
+                    return true;
+                });
+            await Job.RunAsync(Token);
 
-        // Other tests of this class share the database, so read this test's receivers from their delivery rows.
-        var sent = receiver.Posts.ToDictionary(p => Guid.Parse(p.Id), p => p.Body);
-        async Task<Guid[]> Customers(Webhook hook)
-        {
-            var ids = await host.UseDatabaseAsync(db => db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id).Select(d => d.Id).ToArrayAsync(Token));
-            return ids.Select(id => JsonDocument.Parse(sent[id]).RootElement.GetProperty("customerId").GetGuid()).Order().ToArray();
+            // Other tests share the database, so only the posts to these three addresses count.
+            foreach (var (address, customers) in new[] { (one, new[] { first.CustomerId!.Value }),
+                (two, new[] { second.CustomerId!.Value }), (every, new[] { first.CustomerId.Value, second.CustomerId.Value }) })
+            {
+                var bodies = receiver.Posts.Where(p => p.To == new Uri(address))
+                    .Select(p => JsonDocument.Parse(p.Body).RootElement).ToArray();
+                Assert.Equal(customers.Order(), bodies.Select(b => b.GetProperty("customerId").GetGuid()).Order());
+                Assert.All(bodies, body =>
+                {
+                    Assert.Equal(["area", "customerId", "id", "message", "occurredAt", "result", "schemaVersion", "type"],
+                        body.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+                    Assert.Equal("Finished a device upload.", body.GetProperty("message").GetString());
+                    Assert.Equal("autopilot.upload.result", body.GetProperty("type").GetString());
+                    Assert.Equal("devices", body.GetProperty("area").GetString());
+                    Assert.Equal("unknown", body.GetProperty("result").GetString());
+                    Assert.DoesNotContain("private", body.GetRawText());
+                    Assert.DoesNotContain("Synthetic Twin", body.GetRawText());
+                    Assert.DoesNotContain(batch.ToString(), body.GetRawText());
+                });
+            }
         }
-        Assert.Equal([first.CustomerId!.Value], await Customers(first));
-        Assert.Equal([second.CustomerId!.Value], await Customers(second));
-        Assert.Equal(new[] { first.CustomerId.Value, second.CustomerId!.Value }.Order(), await Customers(all));
-        Assert.All(sent.Values, body =>
+        finally
         {
-            Assert.Equal(["area", "customerId", "id", "message", "occurredAt", "result", "schemaVersion", "type"],
-                JsonDocument.Parse(body).RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
-            Assert.DoesNotContain("private", body);
-            Assert.DoesNotContain("Synthetic Twin", body);
-            Assert.DoesNotContain(batch.ToString(), body);
-        });
+            // A receiver for all customers would also receive the events of later tests.
+            await host.UseDatabaseAsync(db => db.Webhooks.Where(h => h.Id == all.Id).ExecuteDeleteAsync(Token));
+        }
     }
 
     [Fact]
@@ -555,35 +567,43 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
     [Fact]
     public async Task An_outage_keeps_the_events_and_the_returning_receiver_gets_them_unchanged()
     {
+        const string safe = "Delivery could not be confirmed. Check the address and signing secret.";
         var hook = await Add();
         await Emit(hook.CustomerId);
         await Emit(hook.CustomerId);
-        receiver.Throws = new HttpRequestException("private-provider-text " + Address);
-        await Job.RunAsync(Token);
-        var failed = Assert.Single(receiver.Posts);
         Task<WebhookDelivery[]> Rows() => host.UseDatabaseAsync(db => db.WebhookDeliveries.AsNoTracking()
-            .Where(d => d.WebhookId == hook.Id).ToArrayAsync(Token));
-        var rows = await Rows();
-        Assert.All(rows, r => Assert.Null(r.DeliveredAt));
-        Assert.DoesNotContain("private", Assert.Single(rows, r => r.Attempts == 1).LastError);
+            .Where(d => d.WebhookId == hook.Id).OrderBy(d => d.Id).ToArrayAsync(Token));
+        var ids = (await Rows()).Select(r => r.Id).ToArray();
+        Assert.Equal(2, ids.Length);
 
-        // A client timeout is the same: unconfirmed, kept and safe.
-        receiver.Throws = new TaskCanceledException("private-provider-text");
-        await Due();
-        await Job.RunAsync(Token);
-        Assert.All(await Rows(), r => Assert.Null(r.DeliveredAt));
+        // Both events wait after each failure, and only the safe text is stored. A client timeout is the same.
+        foreach (var failure in new Exception[] { new HttpRequestException("private-provider-text " + Address),
+            new TaskCanceledException("private-provider-text") })
+        {
+            await Due();
+            receiver.Throws = failure;
+            await Job.RunAsync(Token);
+            var waiting = await Rows();
+            Assert.Equal(ids, waiting.Select(r => r.Id));
+            Assert.All(waiting, r => { Assert.Null(r.DeliveredAt); Assert.Null(r.FailedAt); Assert.NotNull(r.NextAttemptAt); });
+            Assert.Equal(safe, Assert.Single(waiting, r => r.LastError != null).LastError);
+        }
 
         receiver.Throws = null;
         await Due();
         await Job.RunAsync(Token);
-        rows = await Rows();
+        var rows = await Rows();
+        Assert.Equal(ids, rows.Select(r => r.Id));
         Assert.All(rows, r => { Assert.NotNull(r.DeliveredAt); Assert.Null(r.LastError); });
-        Assert.Equal(rows.Select(r => r.Id.ToString()).Order(), receiver.Posts.Select(p => p.Id).Distinct().Order());
-        Assert.All(receiver.Posts.GroupBy(p => p.Id), g => Assert.Single(g.Select(p => p.Body).Distinct()));
-        Assert.Contains(receiver.Posts.Skip(1), p => p.Id == failed.Id);
+        var posts = receiver.Posts.GroupBy(p => Guid.Parse(p.Id)).Where(g => ids.Contains(g.Key)).ToArray();
+        Assert.Equal(ids.Order(), posts.Select(g => g.Key).Order());
+        Assert.All(posts, g => Assert.Single(g.Select(p => p.Body).Distinct()));
+        Assert.Equal(4, posts.Sum(g => g.Count())); // Two failed attempts and one delivery each.
 
+        // Makes both events due and forgets the last error, so each round shows its own.
         Task<int> Due() => host.UseDatabaseAsync(db => db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id && d.NextAttemptAt != null)
-            .ExecuteUpdateAsync(s => s.SetProperty(d => d.NextAttemptAt, DateTimeOffset.UtcNow), Token));
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.NextAttemptAt, DateTimeOffset.UtcNow)
+                .SetProperty(d => d.LastError, (string?)null), Token));
     }
 
     [Fact]

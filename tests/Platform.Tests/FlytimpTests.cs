@@ -41,7 +41,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
 
     public void Dispose() => factory?.Dispose();
 
-    private async Task Setup(bool link = true, string role = "Customer.Viewer")
+    private async Task Setup(bool link = true, string role = "Customer.Viewer", Action<IServiceCollection>? configure = null)
     {
         var customer = await host.AddCustomerAsync(role);
         id = customer.Customer.Id;
@@ -50,6 +50,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         {
             services.AddSingleton(new FlytimpCredentialStore(Convert.ToBase64String(new byte[32])));
             services.AddHttpClient("Flytimp").ConfigurePrimaryHttpMessageHandler(() => fake);
+            configure?.Invoke(services);
         }));
         HttpClient As(HttpClient user)
         {
@@ -525,6 +526,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
     [Theory]
     [InlineData("missing")]
     [InlineData("foreign")]
+    [InlineData("remapped")]
     public async Task A_customer_that_disappears_or_points_elsewhere_is_not_read_and_recovers(string change)
     {
         await Setup();
@@ -532,10 +534,12 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         var before = await Read(viewer.GetAsync(portal, Token));
         var own = fake.Directory;
         if (change == "missing") fake.Missing = true;
-        else fake.Directory = Guid.NewGuid().ToString();
+        else if (change == "foreign") fake.Directory = Guid.NewGuid().ToString();
+        else fake.CustomerId = "changed";
+        fake.Requests.Clear();
         var broken = await Refresh();
         Assert.Equal(FlytimpHealth.Mismatch, broken.GetProperty("userErrorReason").GetString());
-        Assert.Equal(1, fake.ReportingCalls); // Nothing of the other record is read.
+        Assert.Equal(["/api/automation/v1/customers"], fake.Requests); // Only the directory, nothing of any record.
 
         // The customer keeps the last own report, marked as unavailable, without the reason or the connection.
         var shown = await Read(viewer.GetAsync(portal, Token));
@@ -545,6 +549,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
 
         fake.Missing = false;
         fake.Directory = own;
+        fake.CustomerId = "test";
         fake.Name = "Renamed";
         var recovered = await Refresh();
         Assert.False(recovered.GetProperty("unavailable").GetBoolean());
@@ -555,14 +560,66 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
     }
 
     [Fact]
-    public async Task An_answer_that_never_arrives_ends_and_keeps_the_last_report()
+    public async Task The_whole_read_has_one_deadline_and_keeps_the_last_report()
     {
-        await Setup();
+        // No request timeout here, so only the deadline of the read can end it.
+        await Setup(configure: services =>
+        {
+            services.AddHttpClient("Flytimp", client => client.Timeout = Timeout.InfiniteTimeSpan);
+            services.AddSingleton(provider => new FlytimpClient(provider.GetRequiredService<IHttpClientFactory>())
+                { Deadline = TimeSpan.FromSeconds(2) });
+        });
+        Task<string?> Saved() => host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
+            .Select(l => l.Summary).SingleAsync(Token));
+        var summary = await Saved();
         var before = await admin.GetFromJsonAsync<JsonElement>(path, Token);
         fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var after = await Read(reader.PostAsync(path + "/refresh", null, Token).WaitAsync(TimeSpan.FromSeconds(30), Token));
-        Assert.True(after.GetProperty("unavailable").GetBoolean());
-        Assert.Equal(before.GetProperty("summaryAt").GetString(), after.GetProperty("summaryAt").GetString());
+        try
+        {
+            var after = await Read(reader.PostAsync(path + "/refresh", null, Token).WaitAsync(TimeSpan.FromSeconds(8), Token));
+            Assert.True(after.GetProperty("unavailable").GetBoolean());
+            Assert.Equal(before.GetProperty("summaryAt").GetString(), after.GetProperty("summaryAt").GetString());
+            Assert.Equal(summary, await Saved());
+        }
+        finally { fake.Pause.TrySetResult(); }
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"issues":null}""")]
+    [InlineData("""{"items":[]}""")]
+    public async Task An_answer_without_an_issue_list_keeps_the_last_report(string body)
+    {
+        await Setup();
+        (await Show()).EnsureSuccessStatusCode();
+        var before = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+        var shownBefore = await Read(viewer.GetAsync(portal, Token));
+        fake.HealthBody = body;
+        var after = await Refresh();
+        var shown = await Read(viewer.GetAsync(portal, Token));
+        foreach (var (old, value) in new[] { (before, after), (shownBefore, shown) })
+        {
+            Assert.True(value.GetProperty("unavailable").GetBoolean());
+            Assert.Equal(old.GetProperty("summaryAt").GetString(), value.GetProperty("summaryAt").GetString());
+            Assert.Equal(old.GetProperty("summary").GetRawText(), value.GetProperty("summary").GetRawText());
+        }
+    }
+
+    [Fact]
+    public async Task An_empty_issue_list_is_a_complete_answer()
+    {
+        await Setup();
+        (await Show()).EnsureSuccessStatusCode();
+        var before = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+        fake.HealthBody = """{"issues":[]}""";
+        var after = await Refresh();
+        var shown = await Read(viewer.GetAsync(portal, Token));
+        foreach (var value in new[] { after, shown })
+        {
+            Assert.False(value.GetProperty("unavailable").GetBoolean());
+            Assert.NotEqual(before.GetProperty("summaryAt").GetString(), value.GetProperty("summaryAt").GetString());
+            Assert.Equal(0, value.GetProperty("summary").GetProperty("openIssues").GetInt32());
+        }
     }
 
     private sealed class Reports : HttpMessageHandler
@@ -573,6 +630,8 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         public string Name = "Test";
         public bool Missing;
         public string? ReportingBody;
+        public string? HealthBody;
+        public System.Collections.Concurrent.ConcurrentQueue<string> Requests = new();
         public string IssueStatus = "open";
         public string? Error;
         public (string Field, object? Value)? Change;
@@ -585,6 +644,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
             if (request.Method != HttpMethod.Get || request.Headers.Authorization?.Parameter != Credential)
                 throw new InvalidOperationException();
             const string root = "/api/automation/v1/customers";
+            Requests.Enqueue(request.RequestUri!.AbsolutePath);
             switch (request.RequestUri!.AbsolutePath)
             {
                 case root:
@@ -594,6 +654,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
                     return new() { Content = JsonContent.Create(new { items }) };
                 case root + "/changed/update-health":
                 case root + "/test/update-health":
+                    if (HealthBody != null) return new() { Content = new StringContent(HealthBody, null, "application/json") };
                     return new() { Content = JsonContent.Create(new { issues = new[] { new { appId = "abc", status = IssueStatus, message = "private-user" } } }) };
                 case root + "/changed/reporting":
                 case root + "/test/reporting":
