@@ -416,7 +416,8 @@ public sealed partial class PartnerInvoiceTests
         await Tick(correction, updated);
         await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", listChanged: true);
         await Tick(correction, updated);
-        Assert.Equal("invalid:invoice-total.medium.one", (await ImportState()).Problem);
+        // An export that does not add up is not a failure here: the stored lines simply stay.
+        Assert.Null((await ImportState()).Problem);
         await AssertStored(number, oldDate, "EUR", customer, previous, "The comparison is waiting for a verified import of this invoice.", listChanged: true);
 
         amount = -5m;

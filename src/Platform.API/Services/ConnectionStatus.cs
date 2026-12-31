@@ -246,6 +246,11 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         var mismatches = await db.Set<PartnerInvoice>().AsNoTracking()
             .Where(i => !i.Complete && (i.ListedAmount != null || i.MatchedAmount != null))
             .OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token);
+        if (mismatches.Count > 0)
+        {
+            var copies = await PartnerInvoiceImport.Copies(db, token);
+            mismatches.RemoveAll(i => copies.ContainsKey(i.InvoiceNumber));
+        }
         if (mismatches.Count == 0) return reading;
         // Only the differences leave this report, no invoice numbers. Each keeps its currency and none are added up.
         var known = mismatches.Where(i => i.Difference != null).ToList();

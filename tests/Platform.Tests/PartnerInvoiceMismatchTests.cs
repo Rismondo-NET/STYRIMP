@@ -238,7 +238,8 @@ public sealed partial class PartnerInvoiceTests
         await Tick(fake, adapter);
         if (retry == "one invoice")
         {
-            Assert.Equal("0.02", (await Stored(number)).Difference);
+            // The export changed, but only one that adds up replaces the stored lines.
+            Assert.Equal(("0.01", 19.99m), ((await Stored(number)).Difference, (await Stored(number)).Total));
             lines = 20m;
             await NextDay(fake, adapter);
             await Tick(fake, adapter);
@@ -424,7 +425,7 @@ public sealed partial class PartnerInvoiceTests
         {
             var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             var importer = new PartnerInvoiceImport(db, new AuditService(db));
-            async Task Publish(decimal listed, params Charge[] lines)
+            async Task Publish(decimal? listed, params Charge[] lines)
             {
                 db.ChangeTracker.Clear();
                 await importer.Publish([new MemoryStream(File(number, tenant, "EUR", lines))], partner, new PartnerInvoiceSync
@@ -439,8 +440,12 @@ public sealed partial class PartnerInvoiceTests
 
             await db.Set<PartnerInvoice>().ExecuteDeleteAsync(Token);
             await Publish(21, Plain(10), Plain(10));
-            Assert.Equal("invoice-total.medium.one", (await Assert.ThrowsAsync<SyncProblem>(() => Publish(21, Plain(20.5m)))).Reason);
-            Assert.Equal((2, "1"), ((await Row()).LineCount, (await Row()).Difference));
+            // A later export that does not add up brings only the listed amount up to date.
+            await Publish(22, Plain(20.5m));
+            Assert.Equal((2, "2"), ((await Row()).LineCount, (await Row()).Difference));
+            // Without a listed amount nothing can show that new lines are right.
+            Assert.Equal("replacement", (await Assert.ThrowsAsync<SyncProblem>(() => Publish(null, Plain(20.5m)))).Reason);
+            Assert.Equal((2, "2"), ((await Row()).LineCount, (await Row()).Difference));
             return true;
         });
         await Done();
@@ -540,7 +545,8 @@ public sealed partial class PartnerInvoiceTests
         (listing, currency, export) = (listing with { Amount = 21m, Currency = "USD" }, "USD", [11, 8]);
         for (var i = 0; i < 4; i++) await Tick(fake, adapter);
         Assert.Equal([12m, 8m], await Amounts(number));
-        Assert.StartsWith("incomplete:invoice-total", (await ImportState()).Problem);
+        // Nothing is compared across currencies, and keeping the lines is not a failure.
+        Assert.Null((await ImportState()).Problem);
         var row = Assert.Single((await admin.GetFromJsonAsync<JsonElement>(Root + "/sync", Token)).GetProperty("mismatches").EnumerateArray());
         Assert.Equal(("EUR", "20"), (Text(row, "currency"), Text(row, "lineSum")));
         Assert.Equal(JsonValueKind.Null, row.GetProperty("difference").ValueKind);
@@ -556,33 +562,191 @@ public sealed partial class PartnerInvoiceTests
     }
 
     [Fact]
-    public async Task Lines_that_no_mismatch_stored_are_replaced_only_by_lines_that_keep_them()
+    public async Task Lines_cleared_by_an_earlier_version_survive_every_export_that_does_not_add_up()
     {
-        // An earlier version cleared the verification marks of a relisted invoice. Those lines may have been verified.
         const string number = "EARLIER";
-        var tenant = Guid.NewGuid().ToString();
+        var day = Regions.Month.AddMonths(-1);
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var posted = new List<string>();
+        decimal[] export = [12, 8];
+        using var fake = Exports(posted, _ => File(number, customer.TenantId, "EUR", export.Select(Plain).ToArray()));
+        var listing = new Bill(number, day, 20m);
+        using var adapter = ListedBills(() => [listing]);
         await Fresh();
-        await host.UseDatabaseAsync(async db =>
-        {
-            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
-            var importer = new PartnerInvoiceImport(db, new AuditService(db));
-            async Task Publish(decimal listed, params Charge[] lines)
-            {
-                db.ChangeTracker.Clear();
-                await importer.Publish([new MemoryStream(File(number, tenant, "EUR", lines))], partner, new PartnerInvoiceSync
-                    { InvoiceNumber = number, InvoiceDate = Regions.Month, Currency = "EUR", Revision = sync.Revision, ExpectedTotal = listed }, Token);
-            }
-            await Publish(20, Plain(12), Plain(8));
-            await db.Set<PartnerInvoice>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Complete, false)
-                .SetProperty(x => x.MatchedAmount, (string?)null), Token);
-            await Assert.ThrowsAsync<SyncProblem>(() => Publish(21, Plain(11), Plain(8)));
-            Assert.Equal([12m, 8m], await Amounts(number));
-            await Publish(21, Plain(8), Plain(12));
-            var replaced = await db.Set<PartnerInvoice>().AsNoTracking().SingleAsync(Token);
-            Assert.Equal((false, 21m, "1"), (replaced.WasVerified, replaced.ListedAmount, replaced.Difference));
-            return true;
-        });
+        for (var i = 0; i < 3; i++) await Tick(fake, adapter);
+        // Version 0.4.20 cleared both marks when the list changed. Those lines were verified.
+        await host.UseDatabaseAsync(db => db.Set<PartnerInvoice>().ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.Complete, false).SetProperty(x => x.MatchedAmount, (string?)null), Token));
+
+        listing = listing with { Amount = 21m };
+        for (var i = 0; i < 3; i++) await Tick(fake, adapter);
+        Assert.Equal([12m, 8m], await Amounts(number));
+        Assert.Equal((21m, "1"), ((await Stored(number)).ListedAmount, (await Stored(number)).Difference));
+
+        // The second export finds the row looking like any stored mismatch. It still keeps the lines.
+        export = [11, 8];
+        await NextDay(fake, adapter);
+        for (var i = 0; i < 2; i++) await Tick(fake, adapter);
+        Assert.Equal(3, posted.Count);
+        Assert.Equal([12m, 8m], await Amounts(number));
+        Assert.Equal((false, "1"), ((await Stored(number)).Complete, (await Stored(number)).Difference));
         await Done();
+    }
+
+    [Fact]
+    public async Task Three_exports_that_do_not_add_up_keep_the_first_lines_until_one_does()
+    {
+        const string number = "THREE";
+        var day = Regions.Month.AddMonths(-1);
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var posted = new List<string>();
+        decimal[] export = [12, 8];
+        using var fake = Exports(posted, _ => File(number, customer.TenantId, "EUR", export.Select(Plain).ToArray()));
+        using var adapter = ListedBills(() => [new(number, day, 25m)]);
+        await Fresh();
+        for (var i = 0; i < 3; i++) await Tick(fake, adapter);
+        var first = await Stored(number);
+        Assert.Equal((false, "5"), (first.Complete, first.Difference));
+
+        foreach (var later in new decimal[][] { [12, 9], [13, 9, 1] })
+        {
+            export = later;
+            await NextDay(fake, adapter);
+            for (var i = 0; i < 2; i++) await Tick(fake, adapter);
+            Assert.Equal([12m, 8m], await Amounts(number));
+            Assert.Equal((false, "5", first.ImportedAt),
+                ((await Stored(number)).Complete, (await Stored(number)).Difference, (await Stored(number)).ImportedAt));
+            Assert.Null((await ImportState()).Problem);
+        }
+        Assert.Equal(3, posted.Count);
+
+        export = [12, 13];
+        await NextDay(fake, adapter);
+        for (var i = 0; i < 2; i++) await Tick(fake, adapter);
+        Assert.Equal([12m, 13m], await Amounts(number));
+        Assert.Equal((true, (decimal?)null), ((await Stored(number)).Complete, (await Stored(number)).ListedAmount));
+        await Done();
+    }
+
+    [Fact]
+    public async Task Lines_imported_without_a_listed_amount_are_not_replaced_by_another_import_by_number()
+    {
+        const string number = "UNLISTED";
+        var day = Regions.Month.AddMonths(-1);
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var posted = new List<string>();
+        using var fake = Exports(posted, _ => File(number, customer.TenantId, "EUR", Plain(10)));
+        using var adapter = ListedBills(() => []);
+        var (admin, api) = await AdminWithJobs();
+        await using var _ = api;
+        await Fresh();
+        Assert.Equal(HttpStatusCode.Accepted, await ImportByNumber(admin, number, day));
+        for (var i = 0; i < 2; i++) await Tick(fake, adapter);
+        Assert.False((await Stored(number)).Complete);
+
+        await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s =>
+            s.SetProperty(x => x.LastAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-2)), Token));
+        using var refused = await admin.PostAsJsonAsync(Root + "/sync/run",
+            new { revision = (await ImportState()).Revision, invoiceNumber = number, invoiceDate = day }, Token);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("Choose Check now", await refused.Content.ReadAsStringAsync(Token));
+        Assert.Single(posted);
+        await Done();
+    }
+
+    [Fact]
+    public async Task An_export_that_spells_the_listed_number_with_another_case_is_accepted()
+    {
+        var day = Regions.Month.AddMonths(-1);
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var posted = new List<string>();
+        using var fake = Exports(posted, _ => File("Case-1", customer.TenantId, "EUR", Plain(10)));
+        using var adapter = ListedBills(() => [new("CASE-1", day, 10m)]);
+        await Fresh();
+        for (var i = 0; i < 3; i++) await Tick(fake, adapter);
+        Assert.Null((await ImportState()).Problem);
+        Assert.True((await Stored("CASE-1")).Complete);
+        Assert.Equal([10m], await Amounts("CASE-1"));
+        await Done();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_second_spelling_is_counted_once_before_and_after_the_list_check(bool bothVerified)
+    {
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var day = Regions.Month.AddMonths(-1);
+        var posted = new List<string>();
+        using var fake = Exports(posted, _ => throw new InvalidOperationException());
+        using var adapter = ListedBills(() => [new("BASE", day.AddMonths(-1), 5m), new("CASE-1", day, 10m)]);
+        var (admin, api) = await AdminWithJobs();
+        await using var _ = api;
+        await Fresh();
+        // Two rows for one number, as version 0.4.20 could store them. The newer verified one counts.
+        await Seed("BASE", day.AddMonths(-1), null, 5, true, DateTimeOffset.UtcNow);
+        await Seed("Case-1", day, customer, 10, bothVerified, DateTimeOffset.UtcNow.AddDays(-2));
+        await Seed("CASE-1", day, customer, 10, true, DateTimeOffset.UtcNow.AddDays(-1));
+
+        async Task CountedOnce()
+        {
+            var history = await admin.GetFromJsonAsync<JsonElement>(
+                $"{Root}/customers/{customer.Id}/history?from={day.AddMonths(-1):yyyy-MM}&to={day:yyyy-MM}", Token);
+            Assert.Equal(10m, history.GetProperty("totals")[0].GetProperty("to").GetDecimal());
+            var month = history.GetProperty("months").EnumerateArray().Single(x => x.GetProperty("month").GetString() == $"{day:yyyy-MM}");
+            Assert.Equal((1, 0), (month.GetProperty("invoices").GetInt32(), month.GetProperty("unverified").GetInt32()));
+            var end = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{customer.Id}/end-service", Token);
+            Assert.Equal(1, end.GetProperty("invoices").GetInt32());
+
+            var rows = (await admin.GetFromJsonAsync<JsonElement>(Root, Token)).EnumerateArray()
+                .ToDictionary(x => x.GetProperty("invoiceNumber").GetString()!, x => x.GetProperty("copyOf").GetString());
+            Assert.Equal(("CASE-1", null, null), (rows["Case-1"], rows["CASE-1"], rows["BASE"]));
+            var detail = await admin.GetFromJsonAsync<JsonElement>(Root + "/Case-1", Token);
+            Assert.Equal("CASE-1", detail.GetProperty("invoice").GetProperty("copyOf").GetString());
+            var report = await admin.GetFromJsonAsync<JsonElement>(Root + "/Case-1/reconciliation", Token);
+            Assert.Equal(("cannotCheck", "This is a second copy of invoice CASE-1 and is not counted."),
+                (report.GetProperty("result").GetString(), report.GetProperty("reason").GetString()));
+            Assert.Empty((await admin.GetFromJsonAsync<JsonElement>(Root + "/sync", Token)).GetProperty("mismatches").EnumerateArray());
+            Assert.DoesNotContain("not verified", (await InvoiceConnection(admin)).Reason);
+        }
+
+        await CountedOnce();
+        for (var i = 0; i < 2; i++) await Tick(fake, adapter);
+        await CountedOnce();
+
+        var extra = await Stored("Case-1");
+        Assert.Equal((false, (string?)null, (decimal?)null), (extra.Complete, extra.MatchedAmount, extra.ListedAmount));
+        Assert.Equal([10m], await Amounts("Case-1"));
+        Assert.True((await Stored("CASE-1")).Complete);
+        var state = await ImportState();
+        Assert.Null(state.Problem);
+        Assert.Contains(day, state.CoveredMonths);
+        Assert.Empty(posted);
+        await Done();
+    }
+
+    private Task Seed(string number, DateOnly day, Customer? customer, decimal amount, bool complete, DateTimeOffset imported) =>
+        host.UseDatabaseAsync(async db =>
+        {
+            db.Add(new PartnerInvoice { InvoiceNumber = number, InvoiceDate = day, Currency = "EUR", LineCount = 1, Subtotal = amount,
+                Total = amount, Complete = complete, MatchedAmount = "total", ImportedAt = imported });
+            await db.SaveChangesAsync(Token);
+            db.Add(new PartnerInvoiceLine { InvoiceNumber = number, LineNumber = 1, CustomerId = customer?.Id,
+                TenantId = customer == null ? Guid.NewGuid() : Guid.Parse(customer.TenantId), SubscriptionId = "sub",
+                ProductId = "product", SkuId = "sku", ChargeType = "new", Subtotal = amount, Total = amount });
+            return await db.SaveChangesAsync(Token);
+        });
+
+    [Fact]
+    public void The_copy_that_counts_is_verified_then_verified_before_then_newest()
+    {
+        var now = DateTimeOffset.UtcNow;
+        PartnerInvoice Row(string number, bool complete, string? matched, int age) =>
+            new() { InvoiceNumber = number, Complete = complete, MatchedAmount = matched, ImportedAt = now.AddDays(-age) };
+        Assert.Equal("A-1", PartnerInvoice.Copies([Row("a-1", false, "total", 0), Row("A-1", true, "total", 9)])["a-1"]);
+        Assert.Equal("B-1", PartnerInvoice.Copies([Row("b-1", false, null, 0), Row("B-1", false, "total", 9)])["b-1"]);
+        Assert.Equal("c-1", PartnerInvoice.Copies([Row("c-1", false, null, 0), Row("C-1", false, null, 9)])["C-1"]);
+        Assert.Empty(PartnerInvoice.Copies([Row("D-1", true, "total", 0), Row("D-2", true, "total", 0)]));
     }
 
     // The multipart, rounding, tax and adjustment shapes that were refused before. Each value is one part with one line.
@@ -743,8 +907,9 @@ public sealed partial class PartnerInvoiceTests
         await Tick(fake, adapter);
         var state = await ImportState();
         Assert.Null(state.Problem);
-        Assert.DoesNotContain(day, state.CoveredMonths);
+        Assert.Contains(day, state.CoveredMonths);
         Assert.Equal(2, (await Numbers()).Length);
+        Assert.False((await Stored("Case-1")).Complete);
         await Done();
     }
 

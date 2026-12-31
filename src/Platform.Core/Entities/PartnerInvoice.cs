@@ -29,6 +29,24 @@ public sealed class PartnerInvoice
     /// </summary>
     [Column("listed_amount"), JsonIgnore] public decimal? ListedAmount { get; set; }
 
+    /// <summary>The number of the copy that counts, when this row is a second spelling of it. Not stored.</summary>
+    [NotMapped] public string? CopyOf { get; set; }
+
+    /// <summary>
+    /// The rows of one number, the one that counts first: verified, then verified before, then the newest. An
+    /// earlier version could store one number in two spellings.
+    /// </summary>
+    public static IOrderedEnumerable<PartnerInvoice> Ranked(IEnumerable<PartnerInvoice> rows) =>
+        rows.OrderByDescending(x => x.Complete).ThenByDescending(x => x.MatchedAmount != null)
+            .ThenByDescending(x => x.ImportedAt).ThenBy(x => x.InvoiceNumber, StringComparer.Ordinal);
+
+    /// <summary>Every row that does not count, with the number of the one that does.</summary>
+    public static Dictionary<string, string> Copies(IEnumerable<PartnerInvoice> rows) => rows
+        .GroupBy(x => x.InvoiceNumber, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
+        .Select(g => Ranked(g).ToArray())
+        .SelectMany(g => g.Skip(1).Select(x => (x.InvoiceNumber, Counted: g[0].InvoiceNumber)))
+        .ToDictionary(x => x.InvoiceNumber, x => x.Counted, StringComparer.Ordinal);
+
     // Get-only properties are not stored. Amounts of a comparison are exact decimal text: a JSON number loses
     // digits in a browser, and a difference must never read as zero.
     [JsonPropertyName("matchedAmount")] public string? VerifiedSum => Complete ? MatchedAmount : null;

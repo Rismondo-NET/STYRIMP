@@ -10,7 +10,7 @@ import UnusualCosts from "./UnusualCosts"
 import { count, date, money } from "@/lib/billing"
 import type { BilledHistory } from "@/lib/billed-history"
 import {
-  apiFilters, changeRows, checkRows, compareAdvice, comparisonCounts, csvPath, exact, exactSigned, invoiceHref, invoiceState, keptNote, mismatchOf, monthLabel, nameIndex, tabHref,
+  apiFilters, changeRows, checkRows, compareAdvice, comparisonCounts, csvPath, exact, exactSigned, extraCopyNote, invoiceHref, invoiceState, keptNote, mismatchOf, storedNote, monthLabel, nameIndex, tabHref,
   type Invoice, type InvoiceLine, type InvoicePage, type InvoiceSync, type LineFilters, type Reconciliation, type UnusualReport,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -40,7 +40,7 @@ function Heading({ number, invoice, csv }: { number: string; invoice: Invoice | 
     <div>
       <h2>Invoice {number}</h2>
       {invoice && <p>Issued {date(invoice.invoiceDate)} · Total {money(invoice.total, invoice.currency)} · {count(invoice.lineCount)} lines ·{" "}
-        <Badge variant={invoice.complete ? "success" : "neutral"}>{invoiceState(invoice)}</Badge></p>}
+        <Badge variant={invoice.complete && !invoice.copyOf ? "success" : "neutral"}>{invoiceState(invoice)}</Badge></p>}
     </div>
     {csv && <a className="ui-button ui-button-default ui-button-size-default" href={csv} download>Export CSV</a>}
   </div>
@@ -56,7 +56,9 @@ function Invoices({ props, kept }: { props: PartnerInvoiceView & { view: "invoic
     <a className="summary-link" href={tabHref(kept)}>All Microsoft invoices</a>
     <Heading number={number} invoice={invoice} csv={csv} />
     {!page.data ? failed("This invoice") : <>
-      {mismatch ? <p className="notice-banner notice-banner-info">Not verified. {mismatch.wasVerified && keptNote + " "}
+      {invoice!.copyOf ? <p className="notice-banner notice-banner-info">{extraCopyNote(invoice!.copyOf)}{" "}
+        <a className="summary-link" href={invoiceHref(invoice!.copyOf, "lines", {}, kept)}>Open invoice {invoice!.copyOf}</a></p>
+        : mismatch ? <p className="notice-banner notice-banner-info">Not verified. {mismatch.wasVerified ? keptNote + " " : storedNote + " "}
         {mismatch.listedAmount != null && `Microsoft ${mismatch.wasVerified ? "now " : ""}lists ${exact(mismatch.listedAmount, invoice!.currency)}. `}
         {mismatch.sumLabel}: {exact(mismatch.lineSum, invoice!.currency)}.{" "}
         {mismatch.difference != null && `Difference: ${exactSigned(mismatch.difference, invoice!.currency)}. `}{compareAdvice}</p>

@@ -182,23 +182,23 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
         var rows = await db.Set<PartnerInvoice>().AsNoTracking().ToListAsync(token);
         var removed = rows.Select(i => i.InvoiceNumber).Where(voids.Contains).ToArray();
         rows.RemoveAll(i => voids.Contains(i.InvoiceNumber));
-        // A number is one invoice whatever its spelling. An earlier version could store two; the newest one counts.
-        var stored = rows.ToLookup(i => i.InvoiceNumber, StringComparer.OrdinalIgnoreCase);
+        // A number counts once, whatever its spelling.
+        var stored = rows.GroupBy(i => i.InvoiceNumber, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => PartnerInvoice.Ranked(g).First(), StringComparer.OrdinalIgnoreCase);
         static bool Matches(InvoiceHeader h, PartnerInvoice i) => i.Currency == h.Currency &&
             (i.MatchedAmount == "subtotal" ? i.Subtotal : i.Total) == h.Total && i.InvoiceDate == h.Date;
-        PartnerInvoice? Copy(InvoiceHeader h) => stored[h.Number].MaxBy(i => i.ImportedAt);
+        PartnerInvoice? Copy(InvoiceHeader h) => stored.GetValueOrDefault(h.Number);
         bool Ready(InvoiceHeader h) => Copy(h) is { Complete: true } i && Matches(h, i);
-        var stale = list.SelectMany(h => stored[h.Number].Where(i => i.Complete &&
-            (h.Kind != InvoiceKind.Billable || !Matches(h, i)))).Select(i => i.InvoiceNumber).ToArray();
+        var stale = list.Where(h => Copy(h) is { Complete: true } i && (h.Kind != InvoiceKind.Billable || !Matches(h, i)))
+            .Select(h => Copy(h)!.InvoiceNumber).ToArray();
         // Keep the listed amount of stored lines that do not add up to it in step with the list. A difference
         // means something only for a bill with the same date and currency.
         var relisted = new List<PartnerInvoice>();
         var released = new List<string>();
         foreach (var header in list)
-        foreach (var prior in stored[header.Number])
         {
             // Only lines that are or were verified, and stored mismatches, are compared with the list.
-            if (prior.ListedAmount == null && prior.MatchedAmount == null) continue;
+            if (Copy(header) is not { } prior || prior.ListedAmount == null && prior.MatchedAmount == null) continue;
             var comparable = header.Kind == InvoiceKind.Billable && header.Date == prior.InvoiceDate &&
                 header.Currency == prior.Currency && !PartnerInvoice.Implausible(header.Total);
             // Lines verified before are compared with either sum, like a new export.
@@ -215,7 +215,8 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
         {
             var bills = g.Where(h => h.Kind == InvoiceKind.Billable && !voids.Contains(h.Number)).ToArray();
             return g.Key < month && bills.Length > 0 && !g.Any(h => h.Kind == InvoiceKind.Unknown) &&
-                bills.All(Ready) && rows.Count(i => i.InvoiceDate >= g.Key && i.InvoiceDate < g.Key.AddMonths(1)) == bills.Length;
+                bills.All(Ready) &&
+                stored.Values.Count(i => i.InvoiceDate >= g.Key && i.InvoiceDate < g.Key.AddMonths(1)) == bills.Length;
         }).Select(g => g.Key).ToArray();
         string[] skip;
         // Persist the list independently of the export. A rejected credit must still invalidate its month.
@@ -223,6 +224,8 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
         {
             await Lock(db, token);
             await Check(db, state.Revision, token);
+            // Before the list changes anything, so that the same rows count as above.
+            await PartnerInvoiceImport.CountOnce(db, audit, token);
             if (stale.Length > 0)
             {
                 // The matched amount stays: it says that these lines were verified, and against which sum.

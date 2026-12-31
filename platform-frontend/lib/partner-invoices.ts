@@ -23,6 +23,8 @@ export type Mismatch = {
 export type Invoice = {
   invoiceNumber: string; currency: string; invoiceDate: string; lineCount: number
   subtotal: number; tax: number; total: number; importedAt: string; complete: boolean; matchedAmount: "total" | "subtotal" | null
+  /** The number of the copy that counts, when this row is a second spelling of it. */
+  copyOf?: string | null
   /** Set only when the invoice is not verified because of the amount in Microsoft's list. */
   wasVerified?: boolean; listedAmount?: string | null; lineSum?: string | null; comparedSum?: "total" | "subtotal" | null; difference?: string | null
 }
@@ -87,13 +89,19 @@ export const unverified = "Not verified"
 /** A finished import with a stored mismatch is neither "Up to date" nor still waiting for the first import. */
 export const syncLabel = ({ state, mismatches }: Pick<InvoiceSync, "state" | "mismatches">) =>
   mismatches?.length && (state === "ok" || state === "never") ? unverified : syncLabels[state]
-export const invoiceState = (invoice: Pick<Invoice, "complete">) => invoice.complete ? verified : unverified
+export const extraCopy = "Extra copy"
+export const extraCopyNote = (counted: string) =>
+  `This is a second copy of invoice ${counted}, stored with another spelling of the number. It is not counted.`
+export const invoiceState = ({ complete, copyOf }: Pick<Invoice, "complete" | "copyOf">) =>
+  copyOf ? extraCopy : complete ? verified : unverified
 /** What an invoice that is not verified says about the amount in Microsoft's list, otherwise null. */
-export const mismatchOf = ({ complete, wasVerified = false, listedAmount = null, lineSum, comparedSum, difference = null }: Invoice) => {
-  if (complete || lineSum == null || !wasVerified && (listedAmount == null || difference == null)) return null
+export const mismatchOf = ({ complete, copyOf, wasVerified = false, listedAmount = null, lineSum, comparedSum, difference = null }: Invoice) => {
+  if (complete || copyOf || lineSum == null || !wasVerified && (listedAmount == null || difference == null)) return null
   const sum = comparedSum === "subtotal" ? "before tax" : "with tax"
   return { wasVerified, listedAmount, lineSum, difference, sumLabel: wasVerified ? `Verified sum of the lines ${sum}` : `Sum of the lines ${sum}` }
 }
+/** A word joiner. Without it a long amount can wrap right after its sign. */
+const joined = "\u2060"
 /** An amount with every decimal place, so a tiny difference never reads as zero. */
 export function exact(value: string, currency: string) {
   const [whole, fraction = ""] = value.replace("-", "").split(".")
@@ -101,10 +109,12 @@ export function exact(value: string, currency: string) {
   const grouped = format.formatToParts(BigInt(whole)).filter(part => part.type === "integer" || part.type === "group")
     .map(part => part.value).join("")
   return format.formatToParts(value.startsWith("-") ? -1 : 1).map(part =>
-    part.type === "integer" ? grouped : part.type === "fraction" ? fraction.padEnd(2, "0") : part.value).join("")
+    part.type === "integer" ? grouped : part.type === "fraction" ? fraction.padEnd(2, "0")
+      : part.type === "minusSign" ? part.value + joined : part.value).join("")
 }
 export const exactSigned = (value: string, currency: string) =>
-  (value.startsWith("-") || !/[1-9]/.test(value) ? "" : "+") + exact(value, currency)
+  (value.startsWith("-") || !/[1-9]/.test(value) ? "" : "+" + joined) + exact(value, currency)
+export const storedNote = "The lines shown come from the first export STYRIMP stored, not necessarily the newest. Only an export that adds up replaces them."
 export const keptNote = "Microsoft's list changed after these lines were verified. STYRIMP keeps them until a newer export adds up, and none has so far."
 /** The line of one invoice in the notice above the list. */
 export const mismatchNote = ({ wasVerified, difference, currency }: Pick<Mismatch, "wasVerified" | "difference" | "currency">) =>

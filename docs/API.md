@@ -3052,7 +3052,9 @@ Before contacting Microsoft the worker saves a five-minute recovery deadline in
   `matchedAmount?` (total, subtotal or null when unverified). Total takes
   precedence if both sums match. Each amendment has its own invoice number.
   Boolean `wasVerified` means that the invoice is not verified now but its lines
-  were verified before the list changed. These lines are kept.
+  were verified before the list changed. These lines are kept. String `copyOf?` is
+  set on a second spelling of a number and names the row that counts. Such a row is
+  counted nowhere, whatever its `complete` says, and is left out of `mismatches`.
   `listedAmount?`, `lineSum?`, `comparedSum?` and `difference?` are null for a
   verified invoice. The amounts are decimal strings with every digit, for example
   `"-0.01"`, so that no client rounds a difference to zero. Without `wasVerified`,
@@ -3075,18 +3077,23 @@ Before contacting Microsoft the worker saves a five-minute recovery deadline in
   | false | total or subtotal | null or amount | Not verified, verified before: the list changed since, and the verified lines are kept |
   | true | any | amount | Never written |
 
-- A mismatch is stored only when every file and line was read and no verified or
-  longer import, and no other date or currency, would be replaced. Otherwise the
-  import fails with `invoice-total.<size>.<lines>`. Lines that were verified before
-  are never replaced by a mismatch: only the listed amount is updated. Lines that are
-  not verified and have neither mark are replaced by a mismatch only if their sums
-  are the same. The import compares invoice numbers without regard to case, and the stored
-  spelling is kept. A request for a specific invoice that was verified before and has
-  no listed amount answers 409. A check of the list reads it again. Each stored mismatch is audited as
-  `billing.partner_invoice.unverified` with line count, `Complete` false and outcome
-  `amountMismatch`, or `verifiedLinesKept` when the verified lines stayed. Other imports are `billing.partner_invoice.imported` with outcome
-  `verified` or `notListed`. A changed listed amount of stored lines is audited as
-  `billing.partner_invoice.relisted` with the number of invoices.
+- Stored lines are replaced only by an import that adds up to the listed amount.
+  An import with a mismatch stores its lines when the invoice has none. Over stored
+  lines it updates the listed amount only, which is null across another date or
+  currency. It fails with `invoice-total.<size>.<lines>` over a verified invoice.
+  An import without a listed amount over stored lines fails with `replacement`, and
+  a request for it answers 409. The import compares invoice numbers without regard
+  to case, and the stored spelling is kept. One number counts once: the verified
+  row, then one verified before, then the newest. A check of the list and every
+  import take the verification and both marks from the other rows.
+- Each stored mismatch is audited as `billing.partner_invoice.unverified` with line
+  count, `Complete` false and outcome `amountMismatch`, or `storedLinesKept` when the
+  stored lines stayed. Other imports are `billing.partner_invoice.imported` with
+  outcome `verified` or `notListed`. A changed listed amount of stored lines is
+  audited as `billing.partner_invoice.relisted` with the number of invoices, and
+  extra copies as `billing.partner_invoice.invalidated` with `duplicates` true.
+- Earlier versions, including 0.4.20, do not protect kept lines: their request for a
+  specific invoice can replace them with an export that was never checked against a listed amount.
 - Line returns `invoiceNumber`, integer `lineNumber`, `tenantId`, `customerId?`,
   strings `subscriptionId`, `productId`, `skuId`, `productName`, `skuName`,
   `chargeType`, decimals `quantity?`, `billableQuantity?`, `effectiveUnitPrice?`,

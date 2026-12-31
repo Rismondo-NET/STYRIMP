@@ -6,7 +6,7 @@ import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import { Badge } from "@/components/ui/badge"
 import { count, date, money, request } from "@/lib/billing"
 import {
-  compareAdvice, comparisonBadges, comparisonCounts, comparisonLabels, csvPath, exact, exactSigned, invoiceHref, invoiceState, keptNote, mismatchOf, unverified, verified,
+  compareAdvice, comparisonBadges, comparisonCounts, comparisonLabels, csvPath, exact, extraCopyNote, exactSigned, invoiceHref, invoiceState, keptNote, mismatchOf, storedNote, unverified, verified,
   type Comparison, type Invoice, type Reconciliation,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -41,18 +41,19 @@ type Row = Invoice & { id: string }
 function State({ row }: { row: Row }) {
   const mismatch = mismatchOf(row)
   return <span className={styles.state}>
-    <Badge variant={row.complete ? "success" : "neutral"}>{invoiceState(row)}</Badge>
+    <Badge variant={row.complete && !row.copyOf ? "success" : "neutral"}>{invoiceState(row)}</Badge>
     {mismatch?.difference != null && <small className={styles.muted}>Difference {exactSigned(mismatch.difference, row.currency)}</small>}
   </span>
 }
 
 function Verification({ row }: { row: Row }) {
   const mismatch = mismatchOf(row)
+  if (row.copyOf) return <p>{extraCopyNote(row.copyOf)}</p>
   if (mismatch) return <>
     {mismatch.listedAmount != null && <div><span>{mismatch.wasVerified ? "New listed amount" : "Listed amount"}</span>{exact(mismatch.listedAmount, row.currency)}</div>}
     <div><span>{mismatch.sumLabel}</span>{exact(mismatch.lineSum, row.currency)}</div>
     {mismatch.difference != null && <div><span>Difference</span>{exactSigned(mismatch.difference, row.currency)}</div>}
-    <p>{mismatch.wasVerified ? keptNote : "The lines do not add up to the amount in Microsoft's list."}
+    <p>{mismatch.wasVerified ? keptNote : "The lines do not add up to the amount in Microsoft's list. " + storedNote}
       {mismatch.difference != null && " The difference is the listed amount minus the lines."} {compareAdvice}</p>
   </>
   return <p>{row.complete

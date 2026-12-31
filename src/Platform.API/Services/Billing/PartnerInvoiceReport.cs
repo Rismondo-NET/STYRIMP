@@ -11,7 +11,8 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
     internal async Task<object> Reconcile(PartnerInvoice invoice, CancellationToken token)
     {
         var state = await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token);
-        var verified = invoice.Complete && !state.FailedInvoices.Contains(invoice.InvoiceNumber, StringComparer.OrdinalIgnoreCase) &&
+        var copyOf = (await PartnerInvoiceImport.Copies(db, token)).GetValueOrDefault(invoice.InvoiceNumber);
+        var verified = invoice.Complete && copyOf == null && !state.FailedInvoices.Contains(invoice.InvoiceNumber, StringComparer.OrdinalIgnoreCase) &&
             (!string.Equals(state.InvoiceNumber, invoice.InvoiceNumber, StringComparison.OrdinalIgnoreCase) || state.ExpectedTotal == (invoice.MatchedAmount == "subtotal" ? invoice.Subtotal : invoice.Total) &&
                 state.InvoiceDate == invoice.InvoiceDate && state.Currency == invoice.Currency);
         var source = db.Set<PartnerInvoiceLine>().AsNoTracking().Where(x => x.InvoiceNumber == invoice.InvoiceNumber);
@@ -53,7 +54,8 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
         };
         return new
         {
-            invoice.InvoiceNumber, invoice.Currency, result = Status(checks), reason = Reason(checks),
+            invoice.InvoiceNumber, invoice.Currency, result = Status(checks),
+            reason = copyOf == null ? Reason(checks) : $"This is a second copy of invoice {copyOf} and is not counted.",
             customers = checks.GroupBy(x => x.Key.Tenant).Select(g => new
             {
                 tenantId = g.Key, result = Status(g), reason = Reason(g),
@@ -140,8 +142,9 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
             return new { complete = false, reason = "Refresh the list and import four consecutive closed invoice months." + excluded, changes = Array.Empty<object>() };
         var earliest = month.AddMonths(-3);
         var until = month.AddMonths(1);
+        var extra = (await PartnerInvoiceImport.Copies(db, token)).Keys.ToArray();
         var totals = await (from l in db.Set<PartnerInvoiceLine>() join i in db.Set<PartnerInvoice>() on l.InvoiceNumber equals i.InvoiceNumber
-            where i.InvoiceDate >= earliest && i.InvoiceDate < until && i.Complete && l.CustomerId != null
+            where i.InvoiceDate >= earliest && i.InvoiceDate < until && i.Complete && !extra.Contains(i.InvoiceNumber) && l.CustomerId != null
             group l by new { l.TenantId, l.CustomerId, i.Currency, i.InvoiceDate.Year, i.InvoiceDate.Month } into g
             select new { g.Key, Value = g.Sum(l => l.Subtotal) }).ToArrayAsync(token);
         var readings = (await db.LicenseSeatObservations.AsNoTracking().Where(x => x.Month >= earliest && x.Month <= month)
@@ -166,7 +169,7 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
             var priorEnd = prior.AddMonths(1);
             var source = from l in db.Set<PartnerInvoiceLine>() join i in db.Set<PartnerInvoice>() on l.InvoiceNumber equals i.InvoiceNumber
                 where (i.InvoiceDate >= month && i.InvoiceDate < until || i.InvoiceDate >= prior && i.InvoiceDate < priorEnd) &&
-                    i.Currency == current.Currency && i.Complete && l.CustomerId == customer && l.TenantId == current.Tenant
+                    i.Currency == current.Currency && i.Complete && !extra.Contains(i.InvoiceNumber) && l.CustomerId == customer && l.TenantId == current.Tenant
                 select new { i.InvoiceDate, l.InvoiceNumber, l.LineNumber, l.ChargeType, l.Subtotal, l.SubscriptionId, l.ProductId, l.SkuId };
             var lines = await source.Where(x => x.InvoiceDate >= month).OrderByDescending(x => x.Subtotal)
                 .ThenBy(x => x.InvoiceNumber).ThenBy(x => x.LineNumber)

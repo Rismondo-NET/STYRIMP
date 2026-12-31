@@ -48,6 +48,8 @@ number and its issue date (DD.MM.YYYY) from Partner Center. The date must be wit
 24 months. An amendment has its own invoice number. Credit, adjustment and void notes are
 separate documents with their own dates. STYRIMP refuses numbers it knows to be unsupported.
 An invoice that is stored with a difference to the listed amount is compared with that amount again.
+If STYRIMP already has lines of an invoice and no listed amount to check new ones against, the
+request is refused. Choose **Check now**: it reads the invoice again while Microsoft's list shows it.
 An invoice that is not on Microsoft's list has no listed total to check against, so it stays
 **Not verified**. The next daily check imports it again with the listed total if the list shows
 it later. The worker checks for queued requests every minute.
@@ -61,6 +63,7 @@ and a state. Invoices in different currencies are never added up.
 | --- | --- |
 | Checked against Microsoft's list | The lines add up exactly to the total (or the subtotal) that Microsoft's list shows for this invoice, with the same date and currency. |
 | Not verified | The lines are shown as imported, but they do not match a listed amount now. The comparison cannot rely on them. |
+| Extra copy | A second spelling of a number that is stored already. It is not counted. |
 
 ### When the lines do not add up
 
@@ -87,21 +90,35 @@ An unverified invoice is left out of verified totals, the comparison with seats 
 **End service**. An older STYRIMP version that reads the same database also shows it as
 **Not verified**.
 
-Lines that were verified once are never replaced by lines that do not add up. If Microsoft
-changes the listed amount, date or currency of such an invoice, it shows as **Not verified**
-and keeps its verified lines until a newer export adds up. The page shows the verified sum of
-the lines and, when the date and currency still match, the new listed amount and the
-difference. **Import one invoice** is refused while there is no new amount to compare with.
-Choose **Check now** instead.
+**Stored lines are replaced only by an export that adds up** to the listed amount. A later
+export that does not add up changes nothing but the listed amount. So the lines and the
+difference shown come from the first export STYRIMP stored, not necessarily from the newest.
 
-A difference is not stored when the file would replace a verified import or would remove
-stored lines, or change their date or currency. Such an import stops with **Listed amount**
+The same applies to an invoice that was verified and then changed in Microsoft's list. It
+shows as **Not verified** and keeps its verified lines until a newer export adds up. The page
+shows the verified sum of the lines and, when the date and currency still match, the new listed
+amount and the difference. A verified invoice whose listed amount did not change stays as it
+is when an export does not add up: the import stops with **Listed amount**
 (see [below](#when-an-import-fails)). Damaged, empty, oversized, incomplete or
 undownloadable files, another currency or invoice number and unreadable lines also still stop
 the import.
 
+### One number in two spellings
+
+Earlier versions, including 0.4.20, could store one invoice twice when its number was written with another case.
+STYRIMP counts such an invoice once: the verified copy first, then one that was verified
+before, then the newest. The other copy shows as **Extra copy**. It keeps its lines, is not
+counted anywhere and loses its verification at the next check of the list.
+
+### Going back to an older version
+
+Earlier versions, including 0.4.20, do not know which lines were verified before. Their
+**Import one invoice** can replace the kept lines of a **Not verified** invoice with an export
+that was never checked against a listed amount. After going back to such a version, do not use
+**Import one invoice** for an invoice that showed **Not verified** before.
+
 STYRIMP keeps each occurrence of an identical line, including zero amounts and negative
-refunds. Importing the same invoice again replaces its lines together. It never adds
+refunds. An import that adds up replaces the lines of an invoice together. It never adds
 another copy of those lines. A zero total still needs at least one line.
 
 Open an invoice for its lines. The first 50 load with the page and the next 50 load when you
@@ -221,7 +238,7 @@ name. Keep the invoice, customer information and download links private.
 | Slow download | Each file may take three minutes and all files of one invoice 15 minutes. If the connection was too slow for the export (`download-too-slow`), check how fast this server downloads from Microsoft storage and whether a proxy or firewall slows HTTPS down. The running export tries again by itself once the connection is better. **Check now** is for after it has finished or expired; until then STYRIMP refuses it. |
 | File check | STYRIMP needs every file. An empty, damaged or oversized part stops the import, even when the other files are readable. |
 | Invoice line | Check the named field in the billed invoice reconciliation file in Partner Center. A line can also have dates in the wrong order or a total more than 0.02 away from its subtotal plus tax. |
-| Listed amount | Neither sum matched exactly and the file could not be stored as [Not verified](#when-the-lines-do-not-add-up): it would have replaced a verified import or changed stored lines. Compare the invoice and reconciliation file, including tax and adjustments. The message gives only the closer difference by range in invoice currency and whether the file had one line or several. |
+| Listed amount | Neither sum matched exactly for an invoice that is verified, which [stays as it is](#when-the-lines-do-not-add-up). Compare the invoice and reconciliation file, including tax and adjustments. The message gives only the closer difference by range in invoice currency and whether the file had one line or several. |
 | Replacement | Check the issue date, currency, verification and number of lines against the previous import. The earlier lines remain available. |
 | Saving | Check disk space and the database. If the message names duplicate tenant records, review the customer records. |
 

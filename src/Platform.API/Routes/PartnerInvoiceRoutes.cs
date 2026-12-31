@@ -68,15 +68,16 @@ public static class PartnerInvoiceRoutes
                     throw new BillingError("Choose a supported invoice or amendment from Partner Center.");
                 var prior = await PartnerInvoiceImport.Stored(db, input.InvoiceNumber, token);
                 if (prior != null && prior.InvoiceDate != day) throw new BillingError("Check the original invoice date.");
-                // Without an amount to compare with, an import could only replace lines that were verified.
-                if (prior is { WasVerified: true, ListedAmount: null })
-                    throw new BillingError("These lines were verified before and Microsoft's list has changed since. Choose Check now to read the invoice again.", 409);
+                // A stored mismatch is compared with its listed amount again.
+                var expected = prior?.Complete == true
+                    ? prior.MatchedAmount == "subtotal" ? prior.Subtotal : prior.Total : prior?.ListedAmount;
+                if (prior != null && expected == null)
+                    throw new BillingError("STYRIMP already has lines of this invoice and no listed amount to check new ones against. " +
+                        "Choose Check now: it reads the invoice again while Microsoft's list shows it.", 409);
                 state.InvoiceNumber = prior?.InvoiceNumber ?? input.InvoiceNumber;
                 state.InvoiceDate = day;
                 state.Currency = prior?.Currency;
-                // A stored mismatch is compared with its listed amount again.
-                state.ExpectedTotal = prior?.Complete == true
-                    ? prior.MatchedAmount == "subtotal" ? prior.Subtotal : prior.Total : prior?.ListedAmount;
+                state.ExpectedTotal = expected;
             }
             else state.FailedInvoices = [];
             state.RequestedAt = state.NextAttemptAt = now;
@@ -87,7 +88,12 @@ public static class PartnerInvoiceRoutes
             return Results.Accepted();
         });
         admin.MapGet("", async (PlatformDbContext db, CancellationToken token) =>
-            await db.Set<PartnerInvoice>().AsNoTracking().OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token));
+        {
+            var rows = await db.Set<PartnerInvoice>().AsNoTracking().OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token);
+            var copies = PartnerInvoice.Copies(rows);
+            foreach (var row in rows) row.CopyOf = copies.GetValueOrDefault(row.InvoiceNumber);
+            return rows;
+        });
         admin.MapGet("/unusual", async (DateOnly month, PlatformDbContext db, CancellationToken token) =>
         {
             if (month.Day != 1 || month >= Regions.Month || month < Regions.Month.AddMonths(-23))
@@ -120,6 +126,7 @@ public static class PartnerInvoiceRoutes
         {
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
             var invoice = await Find(db, number, token);
+            invoice.CopyOf = (await PartnerInvoiceImport.Copies(db, token)).GetValueOrDefault(invoice.InvoiceNumber);
             var rows = Filter(db, number, customerId, tenantId, subscriptionId, chargeType);
             var index = page ?? 1;
             if (index is < 1 or > 15000) throw new BillingError("Choose a valid page number starting at 1.");
@@ -175,6 +182,8 @@ public static class PartnerInvoiceRoutes
         var mismatches = await db.Set<PartnerInvoice>().AsNoTracking()
             .Where(i => !i.Complete && (i.ListedAmount != null || i.MatchedAmount != null))
             .OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token);
+        var copies = await PartnerInvoiceImport.Copies(db, token);
+        mismatches.RemoveAll(i => copies.ContainsKey(i.InvoiceNumber));
         var failure = s.Problem == null ? null : PartnerInvoiceFailure.Read(s.Problem);
         return new
         {

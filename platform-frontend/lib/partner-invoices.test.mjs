@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   apiFilters, changeRows, chargeLabel, chargeOptions, chargeWord, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState,
-  lineFilters, nameIndex, price, signed, tabHref, validMonth, validNumber, exactSigned, mismatchNote, mismatchOf, syncLabel,
+  lineFilters, nameIndex, price, signed, tabHref, validMonth, validNumber, exactSigned, extraCopyNote, mismatchNote, mismatchOf, syncLabel,
 } from "./partner-invoices.ts"
 
 const tenant = "00000000-0000-4000-8000-000000000101"
@@ -23,8 +23,8 @@ test("a mismatch shows the listed amount, the sum of the lines and the exact dif
   // Verified, or without a listed amount: nothing to compare, and never a zero in its place.
   for (const other of [{ ...invoice, complete: true }, { ...invoice, listedAmount: null }, { complete: false }])
     assert.equal(mismatchOf(other), null)
-  assert.match(exactSigned("0.01", "EUR"), /^\+€\s0,01$/)
-  assert.match(exactSigned("-0.01", "EUR"), /^-€\s0,01$/)
+  assert.match(exactSigned("0.01", "EUR"), /^\+\u2060€\s0,01$/)
+  assert.match(exactSigned("-0.01", "EUR"), /^-\u2060€\s0,01$/)
   assert.match(exactSigned("0.0000001", "USD"), /0,0000001$/)
   assert.match(exactSigned("4980", "EUR"), /4\.980,00$/)
 })
@@ -34,8 +34,16 @@ test("verified lines that are kept show their amount, also without a difference"
   assert.deepEqual(mismatchOf(kept), { wasVerified: true, listedAmount: "21", lineSum: "20", difference: "1", sumLabel: "Verified sum of the lines with tax" })
   const relisted = { ...kept, listedAmount: null, difference: null }
   assert.deepEqual(mismatchOf(relisted), { wasVerified: true, listedAmount: null, lineSum: "20", difference: null, sumLabel: "Verified sum of the lines with tax" })
-  assert.match(mismatchNote(kept), /^not verified, difference \+€\s1,00\. Microsoft's list changed after its lines were verified/)
+  assert.match(mismatchNote(kept), /^not verified, difference \+\u2060€\s1,00\. Microsoft's list changed after its lines were verified/)
   assert.match(mismatchNote(relisted), /^not verified\. Microsoft's list changed/)
+})
+
+test("a second spelling of a number is shown as an extra copy, not as a mismatch", () => {
+  const row = { complete: false, copyOf: "Case-1", currency: "EUR", wasVerified: true, listedAmount: "21", lineSum: "20", difference: "1" }
+  assert.equal(invoiceState(row), "Extra copy")
+  assert.equal(invoiceState({ ...row, complete: true }), "Extra copy")
+  assert.equal(mismatchOf(row), null)
+  assert.match(extraCopyNote("Case-1"), /second copy of invoice Case-1.*not counted/)
 })
 
 test("a nonzero difference never reads as zero and keeps every digit", () => {
@@ -43,7 +51,8 @@ test("a nonzero difference never reads as zero and keeps every digit", () => {
     ["-9999.9999999999999999999999999999", "999,9999999999999999999999999999"], ["4000000.000000000001", ",000000000001"]]) {
     const shown = exactSigned(value, "EUR")
     assert.ok(shown.endsWith(ending), shown)
-    assert.equal(shown.startsWith(value.startsWith("-") ? "-" : "+"), true, shown)
+    // The sign stays on the line of its number.
+    assert.equal(shown.startsWith(value.startsWith("-") ? "-\u2060€" : "+\u2060€"), true, shown)
   }
   assert.match(exactSigned("0", "EUR"), /^€\s0,00$/)
 })

@@ -138,7 +138,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices, kep
           <a className="summary-link" href={invoiceHref(item.invoiceNumber, "lines", {}, kept)}>Invoice {item.invoiceNumber}</a>: {mismatchNote(item)}</p>)}
         {mismatches.length > 3 && <p>{mismatches.length - 3} more in the list below are not verified either.</p>}
         <p>Compare {mismatches.length === 1 ? "it" : "them"} with Partner Center. {status.enabled
-          ? "STYRIMP checks again automatically." : "Turn on the import so STYRIMP can check again."}</p>
+          ? "STYRIMP checks again automatically." : "Turn on the import so STYRIMP can check again."} A difference is for the stored lines.</p>
       </div>
     </div>}
     {permission && <div>

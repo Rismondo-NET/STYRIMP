@@ -644,11 +644,14 @@ public sealed partial class PartnerInvoiceTests(DatabaseFactory host) : IClassFi
             await db.Set<PartnerInvoice>().ExecuteUpdateAsync(set => set.SetProperty(i => i.Complete, false).SetProperty(i => i.MatchedAmount, (string?)null), Token);
             db.ChangeTracker.Clear();
             sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
-            foreach (var listed in new decimal?[] { null, 9m })
-            {
-                Request(listed);
-                await Assert.ThrowsAnyAsync<Exception>(() => importer.Publish([new MemoryStream(corrected)], partner, sync, Token));
-            }
+            Request(null);
+            Assert.Equal("replacement", (await Assert.ThrowsAsync<SyncProblem>(() =>
+                importer.Publish([new MemoryStream(corrected)], partner, sync, Token))).Reason);
+            // A file that does not add up leaves the lines, and compares no amount across currencies.
+            Request(9m);
+            await importer.Publish([new MemoryStream(corrected)], partner, sync, Token);
+            var kept = await db.Set<PartnerInvoice>().AsNoTracking().SingleAsync(i => i.InvoiceNumber == "TEST1", Token);
+            Assert.Equal((false, 3, "EUR", (decimal?)null), (kept.Complete, kept.LineCount, kept.Currency, kept.ListedAmount));
             Request(8.37m);
             await importer.Publish([new MemoryStream(corrected)], partner, sync, Token);
             var replaced = await db.Set<PartnerInvoice>().AsNoTracking().SingleAsync(i => i.InvoiceNumber == "TEST1", Token);
