@@ -516,6 +516,44 @@ public sealed class NotificationDatabaseTests(DatabaseFactory host) : IClassFixt
     }
 
     [Fact]
+    public async Task A_save_with_an_old_revision_stores_nothing_and_one_without_stays_allowed()
+    {
+        await using var app = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(s => s.AddSingleton(Mail)));
+        using var api = app.CreateClient();
+        api.DefaultRequestHeaders.Authorization = (await host.AddPartnerAsync()).DefaultRequestHeaders.Authorization;
+        object With(string? revision, string server, string? password = null) => new
+        {
+            enabled = true, recipients = new[] { Address }, host = server, port = 587, security = "starttls",
+            from = "mail@example.test", username = "staff", password, revision
+        };
+        static string Revision(JsonElement settings) => settings.GetProperty("revision").GetString()!;
+        var first = Revision(await SaveAsync(api, With(null, "smtp.example.test", "first-fixture")));
+        Assert.Equal(first, Revision(await api.GetFromJsonAsync<JsonElement>(Path, Token)));
+        // Branding has its own save and leaves the revision.
+        var branded = await api.PostAsJsonAsync(Path + "/branding",
+            new { customerEnabled = true, brandName = "Contoso", brandColor = "", brandFooter = "" }, Token);
+        Assert.Equal(HttpStatusCode.OK, branded.StatusCode);
+        Assert.Equal(first, Revision(await branded.Content.ReadFromJsonAsync<JsonElement>(Token)));
+
+        var second = Revision(await SaveAsync(api, With(first, "other.example.test", "second-fixture")));
+        Assert.NotEqual(first, second);
+        var stale = await api.PostAsJsonAsync(Path, With(first, "stale.example.test", "stale-fixture"), Token);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("SETTINGS_CHANGED", (await stale.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("code").GetString());
+        var stored = await host.UseDatabaseAsync(db => db.NotificationSettings.SingleAsync(Token));
+        Assert.Equal("other.example.test", stored.Host);
+        Assert.Equal("second-fixture", Mail.Passwords.Read(stored));
+        // A new password alone is a change too.
+        var third = Revision(await SaveAsync(api, With(second, "other.example.test", "third-fixture")));
+        Assert.NotEqual(second, third);
+
+        // The tests share these settings.
+        await SaveAsync(api, Settings(true, [Address], removePassword: true));
+        await api.PostAsJsonAsync(Path + "/branding",
+            new { customerEnabled = false, brandName = "", brandColor = "", brandFooter = "" }, Token);
+    }
+
+    [Fact]
     public async Task Password_is_write_only_and_cannot_follow_a_server_change_without_reentry()
     {
         await using var app = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(s => s.AddSingleton(Mail)));

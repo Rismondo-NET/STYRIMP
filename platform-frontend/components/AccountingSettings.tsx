@@ -1,11 +1,14 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { Building2 } from "lucide-react"
 import SettingsNav from "@/components/SettingsNav"
 import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import { OverlayGuard } from "@/components/ui/overlay-guard"
 import { Button } from "@/components/ui/button"
+import { DiscardDialog } from "@/components/ui/discard-dialog"
+import { useLeaveGuard } from "@/components/ui/useLeaveGuard"
+import { useSaveRun } from "@/components/ui/useSaveRun"
 import { buildConsoleLinks } from "@/lib/navigation"
 
 type Row = { id: string; name: string; tenantId: string; status: string; number: string | null }
@@ -29,13 +32,50 @@ export default function AccountingSettings({ initial, preview = false }: { initi
   const [allow, setAllow] = useState(!!initial?.allowPrivateAddress)
   const [typed, setTyped] = useState(false)
   const [remove, setRemove] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [running, setRunning] = useState<"save" | "check" | "remove" | "link">()
+  const busy = Boolean(running)
+  const [linkDraft, setLinkDraft] = useState(false)
+  const [discarded, setDiscarded] = useState(0)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [feedbackFor, setFeedbackFor] = useState<string>()
   const secret = useRef<HTMLInputElement>(null)
+  // The typed token is cleared before its field goes away.
+  const tokenField = useCallback((input: HTMLInputElement) => {
+    secret.current = input
+    return () => { input.value = ""; secret.current = null }
+  }, [])
+  // Close and Escape on the customer details ask before a typed number is dropped.
+  const closing = useRef<HTMLDialogElement>(null)
+  const closeDetails = useRef<() => void>(undefined)
+  const keepNumber = () => { closeDetails.current = undefined; closing.current?.close() }
+  const discardNumber = () => { const close = closeDetails.current; keepNumber(); close?.() }
   const changed = address !== (saved?.address ?? "")
   const dirty = changed || typed || enabled !== saved?.enabled || allow !== saved?.allowPrivateAddress
+  const savedRef = useRef(saved)
+  useLayoutEffect(() => { savedRef.current = saved }, [saved])
+  const release = useCallback(() => setRunning(undefined), [])
+  const { start, cancel } = useSaveRun(release)
+  const discardEdits = useCallback(() => {
+    cancel()
+    const saved = savedRef.current
+    setAddress(saved?.address ?? "")
+    setEnabled(!!saved?.enabled)
+    setAllow(!!saved?.allowPrivateAddress)
+    setTyped(false)
+    if (secret.current) secret.current.value = ""
+    // A new key empties the customer number field.
+    setDiscarded(count => count + 1)
+    closeDetails.current = undefined
+    closing.current?.close()
+    setRemove(false)
+    setError("")
+    setNotice("")
+  }, [cancel])
+  const unsaved = Boolean(saved) && (dirty || linkDraft)
+  // A running write holds the page: leaving would cut off the request. A connection check writes nothing.
+  const writing = running !== undefined && running !== "check"
+  const { dialog, rememberField, keep, discard } = useLeaveGuard(unsaved, writing, discardEdits)
   const canCheck = !!saved?.enabled && saved.tokenState === "saved" && !dirty
   const help = changed && saved?.address ? "Changing the address removes the saved token. Enter a new one or turn off accounting." : tokenHelp[saved?.tokenState ?? "missing"]
 
@@ -44,7 +84,8 @@ export default function AccountingSettings({ initial, preview = false }: { initi
     setFeedbackFor(row?.id)
     setError("")
     setNotice("")
-    setBusy(true)
+    const signal = start()
+    setRunning(action)
     const check = action === "check"
     const deleting = action === "remove"
     const token = action === "save" ? secret.current?.value || undefined : undefined
@@ -54,9 +95,11 @@ export default function AccountingSettings({ initial, preview = false }: { initi
       if (!preview) {
         const response = await fetch(path + (row ? "/customers/" + encodeURIComponent(row.id) : check ? "/check" : ""), {
           method: check ? "POST" : "PUT", cache: "no-store", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...input, revision: saved.revision }),
+          // A write holds the page until it ends, so it must end.
+          body: JSON.stringify({ ...input, revision: saved.revision }), signal: check ? undefined : AbortSignal.timeout(15000),
         })
         const result = await response.json()
+        if (signal.aborted) return
         if (!response.ok) {
           setError(result.error?.message || result.message || "Reload the settings and try again.")
           return
@@ -72,22 +115,18 @@ export default function AccountingSettings({ initial, preview = false }: { initi
         setNotice(number ? "Customer number linked." : "Customer number unlinked.")
         return
       }
+      if (secret.current) secret.current.value = ""
+      setTyped(false)
       setEnabled(!deleting && enabled)
       setSaved({ ...saved, address: address || null, enabled: !deleting && enabled, allowPrivateAddress: allow, revision,
         tokenState: token ? "saved" : saved.tokenState === "unavailable" ? "unavailable" : deleting || changed ? "missing" : saved.tokenState })
       setRemove(false)
       setNotice(deleting ? "Token removed. Accounting is off." : "Accounting settings saved.")
-    } catch { setError("Could not confirm the change. Reload the page before trying again.") }
-    finally {
-      if (!row && !check) {
-        if (secret.current) secret.current.value = ""
-        setTyped(false)
-      }
-      setBusy(false)
-    }
+    } catch { if (!signal.aborted) setError("Could not confirm the change. Reload the page before trying again.") }
+    finally { if (!signal.aborted) setRunning(undefined) }
   }
 
-  return <div className="portal-page-stack billing-page">
+  return <div className="portal-page-stack billing-page" onFocusCapture={event => rememberField(event.target)}>
     <header className="portal-page-title"><h1 className="page-heading">Accounting</h1></header>
     <SettingsNav active="accounting" preview={preview} />
     {!saved ? <p role="alert" className="empty-panel">Could not read the accounting settings. Reload the page.</p> : <>
@@ -105,7 +144,7 @@ export default function AccountingSettings({ initial, preview = false }: { initi
                     setNotice("")
                   }} /></label>
               <label className="customer-field"><span className="field-label">Access token</span>
-                <input ref={secret} id="accounting-token" className="ui-input" type="password" autoComplete="new-password" maxLength={4096}
+                <input ref={tokenField} id="accounting-token" className="ui-input" type="password" autoComplete="new-password" maxLength={4096}
                   required={enabled && (changed || saved.tokenState !== "saved")} disabled={busy || remove || saved.tokenState === "unavailable"}
                   onChange={event => setTyped(!!event.target.value)} />
                 <span className="field-helper-text">{help}</span></label>
@@ -139,22 +178,29 @@ export default function AccountingSettings({ initial, preview = false }: { initi
       <div className="billing-heading"><div><h2>Customer numbers</h2><p>Select a customer to link their exact number. To show invoices in the portal, turn on Invoices in Portal permissions.</p></div></div>
       {!saved.customers.length ? <p className="empty-panel">Add a customer before linking a number.</p> :
         <SettingsInventory<Row> table="accounting" label="Customer numbers" noun="customers" rows={saved.customers} busy={busy}
+          guardClose={linkDraft && running !== "link" ? close => { closeDetails.current = close; closing.current?.showModal() } : undefined}
           icon={<Building2 size={20} aria-hidden="true" />} category="Link" status={status} secondary={row => row.status === "active" ? row.tenantId : "Suspended"}
           columns={[
             { key: "customer", label: "Customer", width: 310, min: 160, max: 500, text: row => row.name },
             { key: "number", label: "Customer number", width: 210, min: 140, max: 380, text: row => row.number ?? "Not linked" },
           ]}
-          details={row => <LinkNumber key={row.id + saved.revision} row={row} busy={busy} preview={preview} error={feedbackFor === row.id ? error : ""} notice={feedbackFor === row.id ? notice : ""}
+          details={row => <LinkNumber key={[row.id, saved.revision, discarded].join()} row={row} busy={busy} preview={preview} draft={setLinkDraft} error={feedbackFor === row.id ? error : ""} notice={feedbackFor === row.id ? notice : ""}
             save={number => change("link", row, number)} />} />}
     </>}
+    <DiscardDialog ref={dialog} keep={keep} discard={discard} />
+    <DiscardDialog ref={closing} keep={keepNumber} discard={discardNumber} />
   </div>
 }
 
-function LinkNumber({ row, busy, preview, error, notice, save }: {
-  row: Row; busy: boolean; preview: boolean; error: string; notice: string; save: (number: string | null) => Promise<void>
+function LinkNumber({ row, busy, preview, draft, error, notice, save }: {
+  row: Row; busy: boolean; preview: boolean; draft: (typed: boolean) => void; error: string; notice: string; save: (number: string | null) => Promise<void>
 }) {
   const [number, setNumber] = useState("")
   const [confirm, setConfirm] = useState(false)
+  useLayoutEffect(() => {
+    draft(Boolean(number))
+    return () => draft(false)
+  }, [draft, number])
   const links = buildConsoleLinks({ variant: "admin", roles: ["Partner.Admin"], customerId: row.id, preview })
   return <section className="customer-column">
     <OverlayGuard busy={busy} dirty={!!number || confirm} />

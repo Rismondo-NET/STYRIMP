@@ -67,9 +67,3 @@
   .dialog .closeEditor { display: none; }
   .dialog :global(.modal-footer) > :global(.ui-button-default) { width: 100%; }
 }
-
-.discard { margin: auto; width: min(400px, 92vw); padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--foreground); box-shadow: var(--console-shadow); }
-.discard::backdrop { background: var(--console-overlay); }
-.discard h3 { margin: 0; font-size: var(--font-size-dialog); font-weight: var(--weight-semibold); }
-.discard p { margin: 12px 0 20px; }
-.discard div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

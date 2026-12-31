@@ -2109,7 +2109,8 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   lists the five most recent staff batches (access, license, Azure or license reminders), newest first. Nullable
   `lastTest` reports the latest test separately. Both use the same delivery fields.
   These counts and `lastDelivery` exclude customer updates. Staff mail needs
-  `enabled`, saved recipients, `configured` and `jobsEnabled`. Additional fields
+  `enabled`, saved recipients, `configured` and `jobsEnabled`. `revision` is an
+  opaque name for the settings that the POST below replaces. Additional fields
   are `customerEnabled`, `brandName`, `brandColor`, `brandFooter`, `logoPresent`
   and `customerDeliveries`. The last field contains up to five recent decision
   deliveries, newest first, with only `status` and `at`.
@@ -2121,7 +2122,10 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   Omit to keep it. Send `removePassword: true` alone alongside the editable fields
   to remove it. Host, port, security and username changes require re-entry while
   a password is stored. Credentials require STARTTLS. This endpoint preserves
-  customer mail and branding settings and returns the GET shape.
+  customer mail and branding settings and returns the GET shape. Optional
+  `revision` from the last GET or save refuses the change with 409
+  `SETTINGS_CHANGED`, and stores nothing, if those settings have changed since.
+  Without it the settings are replaced as sent.
   GET also returns `renewalReminders` and `returnWindowReminders` (booleans,
   both initially false) and `renewalLeadDays` (integer 8–60, initially 30).
   POST accepts these fields and preserves omitted settings. An out-of-range

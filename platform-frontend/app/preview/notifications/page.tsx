@@ -34,6 +34,6 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
         test: false, sent: failed || state === "waiting" ? 1 : 2, total: 2,
         reason: failed ? "The mail server refused the message. Check the address and server settings." : null,
       } : null,
-    }} />
+    }} {...(state === "live" ? { preview: false } : {})} />
   </PortalShell>
 }

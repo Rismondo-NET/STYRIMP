@@ -14,10 +14,12 @@ type Props = {
   logoPresent: boolean
   preview: boolean
   busy: boolean
-  converting: (active: boolean) => void
+  /** Blocks the form while a logo is read. The signal is aborted when the result may no longer be applied. */
+  converting: () => AbortSignal
+  converted: () => void
 }
 
-export default function NotificationBranding({ value, change, savedLogo, logoPresent, preview, busy, converting }: Props) {
+export default function NotificationBranding({ value, change, savedLogo, logoPresent, preview, busy, converting, converted }: Props) {
   const file = useRef<HTMLInputElement>(null)
   const [issue, setIssue] = useState("")
   const [license, setLicense] = useState(false)
@@ -51,10 +53,13 @@ export default function NotificationBranding({ value, change, savedLogo, logoPre
 
   async function pick(image: File) {
     setIssue("")
-    converting(true)
-    try { change({ ...value, brandLogo: await encodeLogo(image), removeLogo: undefined }) }
-    catch { setIssue("Could not read the logo. Choose a PNG, JPEG, WebP or SVG image and try again.") }
-    finally { converting(false) }
+    const signal = converting()
+    try {
+      const brandLogo = await encodeLogo(image)
+      if (!signal.aborted) change({ ...value, brandLogo, removeLogo: undefined })
+    }
+    catch { if (!signal.aborted) setIssue("Could not read the logo. Choose a PNG, JPEG, WebP or SVG image and try again.") }
+    finally { if (!signal.aborted) converted() }
   }
 
   return <section className={styles.panel} aria-labelledby="branding-title">

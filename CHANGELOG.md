@@ -2,7 +2,7 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## 0.4.21 · unreleased
+## 0.4.21 · 31.12.2026
 
 ### New
 
@@ -29,6 +29,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Azure usage and Microsoft invoices.** Both workers check every minute. Turning on Azure sync queues the first run immediately. Follow each month in **Billing > Azure sync** and open estimates as soon as they are available.
 - **Microsoft invoices.** Failed imports now show what stopped the import, what to do next and a support line you can copy without sharing invoice data. When you import a failed invoice again and its amount is verified, the comparison is available at once.
 - **Invoices that do not add up.** A Microsoft invoice whose lines differ from the listed amount is now stored and shown as **Not verified**, with the exact difference. It is left out of verified totals. Lines that were verified once stay until a newer export adds up, and a number stored in two spellings is counted once. After going back to an earlier version, do not use **Import one invoice** for such an invoice. See [when the lines do not add up](docs/PARTNER-INVOICES.md#when-the-lines-do-not-add-up).
+- **Settings forms.** General, Notifications, Accounting and customer numbers ask before typed input is discarded and stay open while a save is running. Notifications keeps what another administrator changed while you were editing, and does not send a mail password to a server that changed meanwhile. If the host restores the previous general settings, your edits stay in the form.
 - **Registering devices.** STYRIMP asks before it discards devices you typed or chose and have not sent.
 - **Slow downloads.** Azure usage and Microsoft invoice downloads end after 15 minutes per export, store nothing partial and say when the connection was too slow. A slow month no longer holds back the other one.
 - **First installation.** Setup asks for the console name, certificate and two required apps. It checks each secret immediately and lets you correct one value or pause while consent takes effect. Use `--advanced` for optional settings. Status shows machine readiness, administrator sign-in and the last saved Partner Center result separately. Switching or returning to an MSP app requires a fresh administrator sign-in.

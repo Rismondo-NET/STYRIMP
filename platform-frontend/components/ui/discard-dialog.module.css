@@ -1,0 +1,6 @@
+.discard { margin: auto; width: min(400px, 92vw); padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--foreground); box-shadow: var(--console-shadow); }
+.discard::backdrop { background: var(--console-overlay); }
+.discard h3 { margin: 0; font-size: var(--font-size-dialog); font-weight: var(--weight-semibold); }
+/* The element name outranks the paragraph spacing of the page around the dialog. */
+dialog.discard p { margin: 12px 0 20px; }
+.discard div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
