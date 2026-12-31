@@ -270,8 +270,7 @@ internal static class ChangeRequestRoutes
     }
 
     private static bool Name(string? value, bool required) => required
-        ? value?.Trim().Length is > 0 and <= 120 && !value.EnumerateRunes().Any(r =>
-            Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format) : value == null;
+        ? AccountRequestPolicy.ValidName(value) : value == null;
     private static bool Text(string? value) => value == null || value.Length <= 500 &&
         !value.Any(c => c is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069' or '\u200E' or '\u200F' or '\u061C' ||
             char.IsControl(c) && c is not ('\n' or '\r' or '\t'));
