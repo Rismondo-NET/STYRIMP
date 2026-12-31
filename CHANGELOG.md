@@ -24,6 +24,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 - **Azure usage and Microsoft invoices.** Both workers check every minute. Turning on Azure sync queues the first run immediately. Follow each month in **Billing > Azure sync** and open estimates as soon as they are available.
 - **Microsoft invoices.** Failed imports now show what stopped the import, what to do next and a support line you can copy without sharing invoice data. When you import a failed invoice again and its amount is verified, the comparison is available at once.
+- **Slow downloads.** Azure usage and Microsoft invoice downloads end after 15 minutes per export, store nothing partial and say when the connection was too slow. A slow month no longer holds back the other one.
 - **First installation.** Setup asks for the console name, certificate and two required apps. It checks each secret immediately and lets you correct one value or pause while consent takes effect. Use `--advanced` for optional settings. Status shows machine readiness, administrator sign-in and the last saved Partner Center result separately. Switching or returning to an MSP app requires a fresh administrator sign-in.
 - **Reinstalling with retained data.** If the original MSP or Partner Center registration was retired, setup continues when it can verify an active replacement for that app.
 - **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.
@@ -39,6 +40,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 ### Fixed
 
 - **FLYTIMP.** An answer without an app list or an issue list counts as a failed read. STYRIMP keeps the last software report instead of replacing it with an incomplete one.
+- **Sync times in the future.** A device or license sync dated ahead of the server clock no longer counts as current and no longer blocks a new sync.
 - **Safer device moves.** STYRIMP checks every page before removal, requires an existing destination and leaves at least one device in each source group. It blocks separate removals from the groups involved and can restore the saved profile when a new registration has none. Older moves that already removed a device can try once to create a missing group. If a device is missing, a return fails or a move is unconfirmed, Operations names the original group and explains what to check before registering again.
 - **Webhooks and setup.** A request that could not be completed is no longer reported as rejected. Setup refuses host names that are too long for a Microsoft sign-in address.
 
