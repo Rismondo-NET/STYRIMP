@@ -19,7 +19,9 @@ export function readDrafts(storage: Storage, keys: ReturnType<typeof draftKeys>)
   const drafts = rows.filter(row => typeof row?.id === "string" && typeof row.actionType === "string"
     && typeof row.targetSkuId === "string" && row.actionType !== "azure_billing_scope_request")
   // A cart stored with seat readings is cleaned at once.
-  if (drafts.some(row => Object.keys(row).some(key => key.startsWith("assignedSeats")))) saveDrafts(storage, keys.owned!, drafts)
+  if (drafts.some(row => Object.keys(row).some(key => key.startsWith("assignedSeats")))) {
+    try { saveDrafts(storage, keys.owned!, drafts) } catch { /* Full or read-only storage must not lose the cart. */ }
+  }
   return drafts.map(row => withoutSeatFields(row))
 }
 

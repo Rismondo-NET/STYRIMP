@@ -108,6 +108,15 @@ public sealed class AssignedSeatsTests(DatabaseFactory host) : IClassFixture<Dat
     }
 
     [Fact]
+    public async Task Approving_an_older_reduction_keeps_its_direction()
+    {
+        var test = await Seed();
+        (await test.Admin.PostAsJsonAsync($"{test.Staff}/{test.Id}/decision", new { decision = "approve" }, Token)).EnsureSuccessStatusCode();
+        Assert.True((await Metadata(test.Id)).GetProperty("seatReduction").GetBoolean());
+        Assert.Equal(6, (await Evidence(test)).GetProperty("requestedTotal").GetInt32());
+    }
+
+    [Fact]
     public async Task An_increase_has_no_entry_and_accepts_none()
     {
         var test = await Seed(quantity: 12);

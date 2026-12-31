@@ -586,6 +586,8 @@ public sealed partial class LicenseCommerceService
             return null;
         }
 
+        // An older request proves its direction only through the starting count that a decision may clear below.
+        if (IsSeatReduction(action, metadata)) metadata.SeatReduction = true;
         if (decision == "approve" && metadata.RequestedChange != null)
         {
             var evidence = (await EvidenceForAsync([action], cancellationToken)).SingleOrDefault();

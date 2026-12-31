@@ -37,6 +37,13 @@ test("a seat reading never reaches browser storage and is removed from stored ca
   assert.deepEqual(JSON.parse(saved.get(keys.owned)), [plain])
 })
 
+test("a cart with a stored reading opens even when the browser refuses to store the cleaned cart", () => {
+  const plain = { id: "item", actionType: "change_quantity", targetSkuId: "sku" }
+  const keys = draftKeys("admin", "tenant", "user")
+  const storage = { getItem: () => JSON.stringify([{ ...plain, assignedSeats: "8" }]), setItem() { throw new Error("full") }, removeItem() {} }
+  assert.deepEqual(readDrafts(storage, keys), [plain])
+})
+
 test("subscription changes follow the current status in both editors", () => {
   assert.deepEqual(subscriptionChanges(" Active "), ["change_quantity", "suspend", "cancel"])
   assert.deepEqual(subscriptionChanges(" Active ", true), ["suspend", "cancel"])
