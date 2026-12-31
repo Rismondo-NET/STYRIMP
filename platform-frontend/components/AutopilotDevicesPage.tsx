@@ -6,6 +6,7 @@ import { AutopilotOperations, MoveDevicesDialog } from "@/components/AutopilotOp
 import Modal from "@/components/ui/modal"
 import { usePathname, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
+import { Tabs } from "@/components/ui/tabs"
 import { DeviceExport, DeviceInventory, useDeviceInventory } from "@/components/devices/DeviceInventory"
 import { keepInAddress } from "@/lib/address"
 import { useRetryWait } from "@/components/useRetryWait"
@@ -27,6 +28,7 @@ import { removeDevices, unknownRemoval, unknownWrite } from "@/lib/autopilot-ope
 import { canChangeDevices } from "@/lib/navigation"
 import { DeviceGroups } from "@/components/devices/DeviceGroups"
 import { Registration, NEW_GROUP, type Launcher } from "@/components/devices/Registration"
+import { registrationDrafts } from "@/lib/registration-drafts"
 import { AutopilotDataRequests, collectAutopilotDevicePages, type AutopilotDeviceProgress } from "@/lib/autopilot-data"
 import type { MeResponse } from "@/types/modules"
 
@@ -116,6 +118,8 @@ function buildBasePath(mode: "customer" | "admin", customerId: string) {
     : `/api/v1/customers/${customerId}/devices/autopilot`
 }
 
+const tabLabels = { devices: [Laptop, "Devices"], groups: [Layers, "Device groups"], operations: [Activity, "Operations"] } as const
+
 function TableSkeleton() {
   return (
     <div className="table-skeleton">
@@ -181,8 +185,8 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
   })
   const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null)
   const registration = useRef<Launcher>(null)
-  const [savedDraft, setSavedDraft] = useState({ owner: "", label: "" })
   const owner = selectedCustomerId + ":" + me.userId
+  const [savedDraft, setSavedDraft] = useState(() => ({ owner, label: registrationDrafts.get(owner)?.label ?? "" }))
   const draft = savedDraft.owner === owner ? savedDraft.label : ""
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false)
   const [moveDevices, setMoveDevices] = useState<AutopilotDevice[] | null>(null)
@@ -563,21 +567,10 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
         <p className="notice-banner notice-banner-info">No device group is available. Ask a partner administrator to create one.</p>}
       {actionNotice ? <div className={"notice-banner notice-banner-" + actionNotice.tone} role="status"><p className="notice-title">{actionNotice.title}</p><p>{actionNotice.message}</p>{actionNotice.details?.length ? <ul>{actionNotice.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul> : null}</div> : null}
 
-      <div className="autopilot-workspace-tabs" role="tablist" aria-label="Autopilot workspace" onKeyDown={(event) => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
-        event.preventDefault()
-        const direction = event.key === "ArrowRight" ? 1 : -1
-        const nextView = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[tabs.length - 1] :
-          tabs[(tabs.indexOf(workspaceView) + direction + tabs.length) % tabs.length]
-        changeView(nextView)
-        document.getElementById("autopilot-tab-" + nextView)?.focus()
-      }}>
-        <button type="button" id="autopilot-tab-devices" role="tab" aria-controls="autopilot-panel-devices" tabIndex={workspaceView === "devices" ? 0 : -1} aria-selected={workspaceView === "devices"} className={workspaceView === "devices" ? "is-active" : ""} onClick={() => changeView("devices")}><Laptop size={16} aria-hidden="true" />Devices</button>
-        <button type="button" id="autopilot-tab-groups" role="tab" aria-controls="autopilot-panel-groups" tabIndex={workspaceView === "groups" ? 0 : -1} aria-selected={workspaceView === "groups"} className={workspaceView === "groups" ? "is-active" : ""} onClick={() => changeView("groups")}><Layers size={16} aria-hidden="true" />Device groups</button>
-        {canUseOperations ? <button type="button" id="autopilot-tab-operations" role="tab" aria-controls="autopilot-panel-operations"
-          tabIndex={workspaceView === "operations" ? 0 : -1} aria-selected={workspaceView === "operations"}
-          className={workspaceView === "operations" ? "is-active" : ""} onClick={() => changeView("operations")}><Activity size={16} aria-hidden="true" />Operations</button> : null}
-      </div>
+      <Tabs id="autopilot" label="Autopilot workspace" active={workspaceView} onChange={changeView} tabs={tabs.map(key => {
+        const [Icon, label] = tabLabels[key]
+        return { key, label: <><Icon size={16} aria-hidden="true" />{label}</> }
+      })} />
 
       {workspaceView === "operations" && canUseOperations ?
         <AutopilotOperations key={selectedCustomerId + operationId} basePath={buildBasePath(mode, selectedCustomerId)}
@@ -621,7 +614,7 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
         {devicesError ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesError}</p></div> : null}
       </div>}
 
-      {canUseOperations && <Registration key={owner} ref={registration} customer={customerName ?? me.customer?.name}
+      {canUseOperations && <Registration key={owner} draftKey={owner} ref={registration} customer={customerName ?? me.customer?.name}
         groups={sortedDeviceGroups} enabled={canStartUpload} loading={isLoading || isRefreshing} create={Boolean(capabilities?.canCreateDeviceGroup)}
         upload={Boolean(capabilities?.canUploadToExistingDeviceGroup)} request={requestData} base={buildBasePath(mode, selectedCustomerId)}
         uncertain={() => {

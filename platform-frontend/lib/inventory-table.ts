@@ -1,7 +1,8 @@
 export const pageSize = 50
 export const rowHeights = [48, 56, 64]
 
-// Include a position only when two row actions would otherwise sound the same.
+// Include a position only when two row actions would otherwise sound the same. It is the row's aria-rowindex,
+// so it matches the row number a screen reader announces. The header is row 1.
 export function rowSubjects<T>(rows: readonly T[], name: (row: T) => string) {
   const subjects = new Map<T, string>()
   const seen = new Set<string>()
@@ -12,11 +13,12 @@ export function rowSubjects<T>(rows: readonly T[], name: (row: T) => string) {
     seen.add(subject)
     subjects.set(row, subject)
   }
-  rows.forEach((row, index) => {
-    const subject = subjects.get(row)!
-    if (repeated.has(subject)) subjects.set(row, `${subject}, row ${index + 1}`)
-  })
-  return (row: T) => subjects.get(row) ?? name(row)
+  // A table that sorts, filters or pages passes the position. Without one, the given order is the shown order.
+  const order = new Map(rows.map((row, index) => [row, index + 2]))
+  return (row: T, position = order.get(row)) => {
+    const subject = subjects.get(row) ?? name(row)
+    return position && repeated.has(subject) ? `${subject}, row ${position}` : subject
+  }
 }
 
 export type ColumnSize = { key: string; width: number; min: number; max: number }

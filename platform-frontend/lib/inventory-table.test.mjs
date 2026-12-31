@@ -5,7 +5,10 @@ import { fitColumns, moveColumn, pageSize, parseLayout, rowSubjects, sortRows, s
 test("row actions distinguish equal subjects and keep unique names short", () => {
   const rows = [{ title: "Teams" }, { title: "Azure plan" }, { title: "Teams" }]
   const subject = rowSubjects(rows, row => row.title)
-  assert.deepEqual(rows.map(subject), ["Teams, row 1", "Azure plan", "Teams, row 3"])
+  assert.deepEqual(rows.map(row => subject(row)), ["Teams, row 2", "Azure plan", "Teams, row 4"])
+  // A sorted or partly rendered table passes the aria-rowindex it shows.
+  assert.equal(subject(rows[0], 128), "Teams, row 128")
+  assert.equal(subject(rows[1], 128), "Azure plan")
   assert.equal(subject({ title: "Linked order" }), "Linked order")
 })
 
