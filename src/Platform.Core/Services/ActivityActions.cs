@@ -123,6 +123,8 @@ public static class ActivityActions
         ["billing.partner_invoice.waiting"] = new("billing", ActivityAudience.Administrator, "Waited for Microsoft to prepare a partner invoice."),
         ["billing.partner_invoice.failed"] = new("billing", ActivityAudience.Administrator, "Partner invoice sync failed."),
         ["billing.partner_invoice.imported"] = new("billing", ActivityAudience.Administrator, "Imported a partner invoice."),
+        ["billing.partner_invoice.unverified"] = new("billing", ActivityAudience.Administrator, "Imported a partner invoice that does not match the listed amount."),
+        ["billing.partner_invoice.relisted"] = new("billing", ActivityAudience.Administrator, "Updated the listed amount of unverified partner invoices."),
         ["billing.partner_invoice.export"] = new("billing", ActivityAudience.Administrator, "Requested a partner invoice CSV."),
         ["billing.partner_invoice.retention"] = new("billing", ActivityAudience.Administrator, "Removed expired partner invoices."),
         ["billing.azure_sync.enabled"] = new("billing", ActivityAudience.Partner, "Enabled Azure costs sync.", "billing"),

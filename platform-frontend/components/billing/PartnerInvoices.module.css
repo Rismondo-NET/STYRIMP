@@ -8,6 +8,7 @@
 .form label { display: grid; gap: 6px; min-width: 0; }
 .form :global(.ui-input) { width: 100%; max-width: none; }
 .muted { color: var(--muted-foreground); font-size: var(--font-size-label); }
+.state { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .lines, .comparison { display: grid; gap: var(--space-3); min-width: 0; }
 .lines table tbody tr[aria-hidden="true"] { padding: 0; border: 0; }
 .filters { align-items: end; }

@@ -23,7 +23,9 @@ export const invoiceList: Invoice[] = [
     const total = 4000 + i * 90 + (i === 12 ? 1800 : 0)
     return { invoiceNumber: `INV-FIC-${day.slice(0, 4)}${day.slice(5, 7)}A`, currency: "EUR", invoiceDate: day, lineCount: i === 12 ? 120 : 40 + i,
       subtotal: Math.round(total / 1.2 * 100) / 100, tax: Math.round(total / 6 * 100) / 100, total, importedAt: `${day}T04:12:00Z`,
-      complete: i !== 13 && i !== 2, matchedAmount: i === 13 || i === 2 ? null : "total" as const }
+      complete: i !== 13 && i !== 2, matchedAmount: i === 13 || i === 2 ? null : "total" as const,
+      // The newest one does not add up to the listed amount.
+      ...(i === 13 && { listedAmount: total + 0.01, lineSum: total, comparedSum: "total" as const, difference: 0.01 }) }
   }),
   { invoiceNumber: "INV-FIC-202611B", currency: "USD", invoiceDate: "2026-11-09", lineCount: 6, subtotal: 410, tax: 0, total: 410,
     importedAt: "2026-11-09T04:12:00Z", complete: true, matchedAmount: "subtotal" } satisfies Invoice,
@@ -122,6 +124,8 @@ export function syncFixture(state?: string): InvoiceSync {
   const enabled = state !== "off"
   const none = state === "off" || state === "first"
   return {
+    mismatches: mismatch || none || failed ? [] : invoiceList.flatMap(({ invoiceNumber, currency, invoiceDate, listedAmount, lineSum, comparedSum, difference }) =>
+      listedAmount == null ? [] : [{ invoiceNumber, currency, invoiceDate, listedAmount, lineSum: lineSum!, comparedSum: comparedSum!, difference: difference! }]),
     enabled, revision: 4, problem: mismatch ? "invalid" : state === "permission" ? "permission" : state === "failed" ? "list" : null,
     state: !enabled ? "off" : failed ? "failed" : state === "first" ? "never" : state === "waiting" ? "waiting" : state === "running" ? "running" : "ok",
     ...(mismatch && {

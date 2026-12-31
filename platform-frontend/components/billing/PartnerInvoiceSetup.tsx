@@ -8,7 +8,7 @@ import Modal from "@/components/ui/modal"
 import { useServerNow } from "@/lib/server-clock"
 import { useBusy } from "@/lib/busy"
 import { date } from "@/lib/billing"
-import { importRequest, invoices, syncLabels, type InvoiceSync } from "@/lib/partner-invoices"
+import { exactSigned, importRequest, invoiceHref, invoices, syncLabel, unverified, type InvoiceSync } from "@/lib/partner-invoices"
 import { sourceLink } from "@/lib/source"
 import costs from "../azure/Costs.module.css"
 import styles from "./PartnerInvoices.module.css"
@@ -22,7 +22,7 @@ async function reply(response: Response, fallback: string) {
 }
 
 /** The setup of the import, laid out like the Azure cost sync. */
-export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: { initial: InvoiceSync | null; preview?: boolean; hasInvoices: boolean }) {
+export default function PartnerInvoiceSetup({ initial, preview, hasInvoices, kept }: { initial: InvoiceSync | null; preview?: boolean; hasInvoices: boolean; kept: string }) {
   const router = useRouter()
   const [status, setStatus] = useState(initial)
   const [busy, setBusy] = useState(false)
@@ -31,6 +31,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
   const [importing, setImporting] = useState(false)
   useBusy(busy)
   const lastSuccess = useRef(initial?.lastSuccessAt)
+  const lastMismatches = useRef(JSON.stringify(initial?.mismatches ?? []))
   // The wait for Microsoft ends by itself, so the page has to notice the time passing.
   const now = useServerNow(undefined, [Date.parse(status?.pollAt ?? ""), Date.parse(status?.nextAttemptAt ?? "")])
   const field = useId()
@@ -46,9 +47,11 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
         const next: InvoiceSync = await response.json()
         setStatus(next)
         setError("")
-        // New invoices arrived while the page was open.
-        if (next.lastSuccessAt !== lastSuccess.current) {
+        // New invoices arrived while the page was open. One that is not verified does not move the last success.
+        const mismatches = JSON.stringify(next.mismatches ?? [])
+        if (next.lastSuccessAt !== lastSuccess.current || mismatches !== lastMismatches.current) {
           lastSuccess.current = next.lastSuccessAt
+          lastMismatches.current = mismatches
           router.refresh()
         }
       } catch {
@@ -103,6 +106,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
     ? waitingUntil : status?.nextAttemptAt
   const permission = !status?.enabled || status.problem === "permission" || status.problem === "signin"
   if (!status) return <p role="alert">The import status is unavailable. Reload the page to try again.</p>
+  const mismatches = status.mismatches ?? []
   return <section className={styles.setup} aria-label="Import setup">
     <div className={costs.row}>
       <label><input className="customers-switch" type="checkbox" role="switch" checked={status.enabled}
@@ -115,7 +119,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
     {error && <p role="alert" className="notice-banner notice-banner-error">{error}</p>}
     {notice && !error && <p role="status" className="notice-banner notice-banner-success">{notice}</p>}
     <div className={costs.summary} role="status">
-      <div>Status<strong>{syncLabels[status.state]}</strong></div>
+      <div>Status<strong>{syncLabel(status)}</strong></div>
       <div>Last successful import (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
       <div>Earliest next check<strong>{!status.enabled ? "Not scheduled"
         : earliest && Date.parse(earliest) > now ? date(earliest, "seconds") : "Due now"}</strong></div>
@@ -126,6 +130,15 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
       <div className={styles.failure}>
         <p>{status.message} {status.nextStep}</p>
         {status.diagnostic && <SupportLine key={status.diagnostic} line={status.diagnostic} />}
+      </div>
+    </div>}
+    {mismatches.length > 0 && <div role="status" className="notice-banner notice-banner-info">
+      <div className={styles.failure}>
+        {mismatches.slice(0, 3).map(item => <p key={item.invoiceNumber}>
+          <a className="summary-link" href={invoiceHref(item.invoiceNumber, "lines", {}, kept)}>Invoice {item.invoiceNumber}</a>: {unverified.toLowerCase()}, difference {exactSigned(item.difference, item.currency)}.</p>)}
+        {mismatches.length > 3 && <p>{mismatches.length - 3} more in the list below are not verified either.</p>}
+        <p>Compare {mismatches.length === 1 ? "it" : "them"} with Partner Center. {status.enabled
+          ? "STYRIMP checks again automatically." : "Turn on the import so STYRIMP can check again."}</p>
       </div>
     </div>}
     {permission && <div>

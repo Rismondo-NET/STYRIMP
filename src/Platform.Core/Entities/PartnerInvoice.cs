@@ -16,8 +16,22 @@ public sealed class PartnerInvoice
     [Column("imported_at")] public DateTimeOffset ImportedAt { get; set; }
     [Column("complete")] public bool Complete { get; set; }
     [Column("matched_amount")] public string? MatchedAmount { get; set; }
-    /// <summary>The amount Microsoft listed, kept only when the lines do not add up to it.</summary>
+    /// <summary>
+    /// The amount Microsoft listed, kept only when the lines do not add up to it. Such an invoice is never
+    /// <see cref="Complete"/>, so every reader of verified figures, also an older version, leaves it out.
+    /// </summary>
     [Column("listed_amount")] public decimal? ListedAmount { get; set; }
+
+    // Get-only properties are not stored. They describe a mismatch and are null without one.
+    /// <summary>The sum of the lines closer to the listed amount, "total" (with tax) when both are as close.</summary>
+    public string? ComparedSum => ListedAmount is not { } listed || Complete ? null :
+        Math.Abs(listed - Subtotal) < Math.Abs(listed - Total) ? "subtotal" : "total";
+    public decimal? LineSum => ComparedSum switch { "total" => Total, "subtotal" => Subtotal, _ => null };
+    /// <summary>Listed amount minus the sum of the lines, in the currency of the invoice.</summary>
+    public decimal? Difference => ListedAmount - LineSum;
+
+    /// <summary>A listed amount beyond any possible sum of lines. It could overflow a subtraction and is never stored.</summary>
+    public static bool Implausible(decimal listed) => Math.Abs(listed) > 1e16m;
 }
 
 [Table("partner_invoice_lines"), PrimaryKey(nameof(InvoiceNumber), nameof(LineNumber))]

@@ -29,7 +29,7 @@ public static class PartnerInvoiceRoutes
             return await BillingRoutes.HandleAsync(context, next);
         });
         admin.MapGet("/sync", async (PlatformDbContext db, CancellationToken token) =>
-            Status(await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token)));
+            await Status(db, await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token), token));
         admin.MapPut("/sync", async (HttpContext http, PlatformDbContext db, IAuditService audit, CancellationToken token) =>
         {
             var input = await BillingRoutes.ReadAsync<Settings>(http, token);
@@ -46,7 +46,7 @@ public static class PartnerInvoiceRoutes
                     "partner_invoice", null, "success", new { enabled, state.Revision }, token);
                 await tx.CommitAsync(token);
             }
-            return Status(state);
+            return await Status(db, state, token);
         });
         admin.MapPost("/sync/run", async (HttpContext http, PlatformDbContext db, IAuditService audit, IConfiguration config, CancellationToken token) =>
         {
@@ -71,7 +71,9 @@ public static class PartnerInvoiceRoutes
                 state.InvoiceNumber = input.InvoiceNumber;
                 state.InvoiceDate = day;
                 state.Currency = prior?.Currency;
-                state.ExpectedTotal = prior?.Complete == true ? prior.MatchedAmount == "subtotal" ? prior.Subtotal : prior.Total : null;
+                // A stored mismatch is compared with its listed amount again.
+                state.ExpectedTotal = prior?.Complete == true
+                    ? prior.MatchedAmount == "subtotal" ? prior.Subtotal : prior.Total : prior?.ListedAmount;
             }
             else state.FailedInvoices = [];
             state.RequestedAt = state.NextAttemptAt = now;
@@ -165,8 +167,10 @@ public static class PartnerInvoiceRoutes
         return state;
     }
 
-    private static object Status(PartnerInvoiceSync s)
+    private static async Task<object> Status(PlatformDbContext db, PartnerInvoiceSync s, CancellationToken token)
     {
+        var mismatches = await db.Set<PartnerInvoice>().AsNoTracking().Where(i => i.ListedAmount != null && !i.Complete)
+            .OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token);
         var failure = s.Problem == null ? null : PartnerInvoiceFailure.Read(s.Problem);
         return new
         {
@@ -175,7 +179,9 @@ public static class PartnerInvoiceRoutes
             state = !s.Enabled ? "off" : failure != null ? "failed" : s.OperationId != null ? "running" :
                 s.RequestedAt != null || s.PollAt > DateTimeOffset.UtcNow ? "waiting" : s.LastSuccessAt == null ? "never" : "ok",
             problem = failure?.Problem, message = failure?.Message, stage = failure?.Stage, reason = failure?.Reason,
-            nextStep = failure?.NextStep, diagnostic = failure?.Diagnostic
+            nextStep = failure?.NextStep, diagnostic = failure?.Diagnostic,
+            mismatches = mismatches.Select(i => new { i.InvoiceNumber, i.Currency, i.InvoiceDate, i.ListedAmount,
+                i.LineSum, i.ComparedSum, i.Difference })
         };
     }
 

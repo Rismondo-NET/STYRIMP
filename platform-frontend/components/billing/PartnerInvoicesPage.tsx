@@ -10,7 +10,7 @@ import UnusualCosts from "./UnusualCosts"
 import { count, date, money } from "@/lib/billing"
 import type { BilledHistory } from "@/lib/billed-history"
 import {
-  apiFilters, changeRows, checkRows, comparisonCounts, csvPath, invoiceHref, invoiceState, monthLabel, nameIndex, tabHref,
+  apiFilters, changeRows, checkRows, compareAdvice, comparisonCounts, csvPath, exact, exactSigned, invoiceHref, invoiceState, mismatchOf, monthLabel, nameIndex, tabHref,
   type Invoice, type InvoiceLine, type InvoicePage, type InvoiceSync, type LineFilters, type Reconciliation, type UnusualReport,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -51,11 +51,13 @@ function Invoices({ props, kept }: { props: PartnerInvoiceView & { view: "invoic
   const invoice = page.data?.invoice ?? null
   const names = nameIndex(props.directory)
   const csv = !invoice ? undefined : csvPath(number, part === "lines" ? filters : {})
+  const mismatch = invoice && mismatchOf(invoice)
   return <>
     <a className="summary-link" href={tabHref(kept)}>All Microsoft invoices</a>
     <Heading number={number} invoice={invoice} csv={csv} />
     {!page.data ? failed("This invoice") : <>
-      {!invoice!.complete && <p className="notice-banner notice-banner-info">This invoice has not been matched to Microsoft&apos;s list yet. Its lines are shown as imported, and the comparison cannot rely on them.</p>}
+      {mismatch ? <p className="notice-banner notice-banner-info">Not verified. Microsoft lists {exact(mismatch.listedAmount, invoice!.currency)}. {mismatch.sumLabel}: {exact(mismatch.lineSum, invoice!.currency)}. Difference: {exactSigned(mismatch.difference, invoice!.currency)}. {compareAdvice}</p>
+        : !invoice!.complete && <p className="notice-banner notice-banner-info">This invoice has not been matched to Microsoft&apos;s list yet. Its lines are shown as imported, and the comparison cannot rely on them.</p>}
       <nav className="autopilot-workspace-tabs link-tabs" aria-label="Invoice">
         {tab("Lines", invoiceHref(number, "lines", {}, kept), part === "lines")}
         {tab("Comparison", invoiceHref(number, "comparison", {}, kept), part === "comparison")}
@@ -113,7 +115,7 @@ export default function PartnerInvoicesPage(props: PartnerInvoiceView) {
     <BillingTabs tab="invoices" />
     {view === "invoice" ? <Invoices props={props} kept={kept} /> : <>
       <p className={styles.intro}>This is what Microsoft charges you: the monthly invoices that Microsoft sends to your company, with their lines. It is not an invoice to a customer.</p>
-      <PartnerInvoiceSetup initial={sync} preview={props.preview} hasInvoices={Boolean(list?.length)} />
+      <PartnerInvoiceSetup initial={sync} preview={props.preview} hasInvoices={Boolean(list?.length)} kept={kept} />
       <nav className="autopilot-workspace-tabs link-tabs" aria-label="Microsoft invoices">
         {tab("Invoices", tabHref(kept), view === "invoices")}
         {tab("Unusual costs", tabHref(kept, { view: "unusual" }), view === "unusual")}

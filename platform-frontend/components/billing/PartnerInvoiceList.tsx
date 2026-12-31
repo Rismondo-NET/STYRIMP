@@ -6,7 +6,7 @@ import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import { Badge } from "@/components/ui/badge"
 import { count, date, money, request } from "@/lib/billing"
 import {
-  comparisonBadges, comparisonCounts, comparisonLabels, csvPath, invoiceHref, invoiceState, unverified, verified,
+  compareAdvice, comparisonBadges, comparisonCounts, comparisonLabels, csvPath, exact, exactSigned, invoiceHref, invoiceState, mismatchOf, unverified, verified,
   type Comparison, type Invoice, type Reconciliation,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -37,6 +37,28 @@ function ComparisonSummary({ number, preview }: { number: string; preview?: Reco
 
 type Row = Invoice & { id: string }
 
+/** "Not verified" with the difference beside it, so that the list already says how far apart the amounts are. */
+function State({ row }: { row: Row }) {
+  const mismatch = mismatchOf(row)
+  return <span className={styles.state}>
+    <Badge variant={row.complete ? "success" : "neutral"}>{invoiceState(row)}</Badge>
+    {mismatch && <small className={styles.muted}>Difference {exactSigned(mismatch.difference, row.currency)}</small>}
+  </span>
+}
+
+function Verification({ row }: { row: Row }) {
+  const mismatch = mismatchOf(row)
+  if (mismatch) return <>
+    <div><span>Listed amount</span>{exact(mismatch.listedAmount, row.currency)}</div>
+    <div><span>{mismatch.sumLabel}</span>{exact(mismatch.lineSum, row.currency)}</div>
+    <div><span>Difference</span>{exactSigned(mismatch.difference, row.currency)}</div>
+    <p>The lines do not add up to the amount in Microsoft&apos;s list. The difference is the listed amount minus the lines. {compareAdvice}</p>
+  </>
+  return <p>{row.complete
+    ? `The lines add up to the ${row.matchedAmount === "subtotal" ? "subtotal" : "total"} that Microsoft's list shows for this invoice.`
+    : "The lines have not been matched to the amount in Microsoft's list. The comparison cannot rely on them until they are."}</p>
+}
+
 export default function PartnerInvoiceList({ rows, kept, comparisons }: {
   rows: Invoice[]; kept: string
   /** Fixture comparisons, by invoice number. Only for the preview. */
@@ -52,7 +74,7 @@ export default function PartnerInvoiceList({ rows, kept, comparisons }: {
       { key: "amount", label: "Amount", width: 150, min: 110, max: 260, text: row => money(row.total, row.currency), ...(single ? { sort: row => row.total } : { sortable: false as const }) },
       { key: "lines", label: "Lines", width: 90, min: 70, max: 160, text: row => count(row.lineCount), sort: row => row.lineCount },
       { key: "state", label: "State", width: 250, min: 150, max: 380, text: row => invoiceState(row),
-        cell: row => <Badge variant={row.complete ? "success" : "neutral"}>{invoiceState(row)}</Badge> },
+        cell: row => <State row={row} /> },
       { key: "subtotal", label: "Subtotal", width: 140, min: 100, max: 260, text: row => money(row.subtotal, row.currency) },
       { key: "tax", label: "Tax", width: 120, min: 90, max: 220, text: row => money(row.tax, row.currency) },
       { key: "imported", label: "Imported (Vienna time)", width: 190, min: 130, max: 300, text: row => date(row.importedAt, true) },
@@ -65,9 +87,7 @@ export default function PartnerInvoiceList({ rows, kept, comparisons }: {
       <div><span>Lines</span>{count(row.lineCount)}</div>
       <div><span>Imported</span>{date(row.importedAt, true)}</div>
       <div><span>State</span><Badge variant={row.complete ? "success" : "neutral"}>{row.complete ? verified : unverified}</Badge></div>
-      <p>{row.complete
-        ? `The lines add up to the ${row.matchedAmount === "subtotal" ? "subtotal" : "total"} that Microsoft's list shows for this invoice.`
-        : "The lines have not been matched to the amount in Microsoft's list. The comparison cannot rely on them until they are."}</p>
+      <Verification row={row} />
       <h3>Comparison with STYRIMP&apos;s figures</h3>
       <ComparisonSummary number={row.invoiceNumber} preview={comparisons?.[row.invoiceNumber]} />
     </>}

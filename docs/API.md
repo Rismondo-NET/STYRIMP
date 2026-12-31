@@ -2118,8 +2118,10 @@ The console maps the destination to a local page. Values are `general`, `custome
   so it can belong to a different customer from the one with a problem. The three
   aggregate fields are null when unavailable or inapplicable.
 
-No account, tenant, receiver or deployment identifiers, provider messages, addresses,
-invoice amounts or usage costs are included. See [Connection status](INSTALL.md#connection-status)
+Microsoft invoices whose lines do not add up to the listed amount give the status
+`Not verified` (or keep `Needs attention` beside a failure) and name up to three
+differences with their currency. No account, tenant, receiver, deployment or invoice
+identifiers, provider messages, addresses, other invoice amounts or usage costs are included. See [Connection status](INSTALL.md#connection-status)
 for the freshness rules and follow-up checks.
 
 ## Partner administrator general settings
@@ -3024,7 +3026,11 @@ Before contacting Microsoft the worker saves a five-minute recovery deadline in
 - Sync returns boolean `enabled`, integer `revision`, timestamps `lastAttemptAt?`,
   `lastSuccessAt?`, `nextAttemptAt?`, `pollAt?` (provider wait), and strings
   `invoiceNumber?`, `state` (off, never, waiting, running, ok, failed),
-  `problem?` and `message?`. A problem remains a short code. On failure,
+  `problem?` and `message?`. `mismatches` lists the stored invoices whose lines do
+  not add up to the listed amount, newest issue date first, each
+  `{invoiceNumber, currency, invoiceDate, listedAmount, lineSum, comparedSum, difference}`.
+  A mismatch is not a failure: `state` and `problem` report the import alone, and
+  `lastSuccessAt` does not move when such an invoice is imported. A problem remains a short code. On failure,
   `invoiceNumber` is null even when the worker keeps an operation for retry.
   Optional strings `stage?`, `reason?`, `nextStep?` and `diagnostic?` explain the
   failure. Show the message and next step together. Copy only `diagnostic` for support.
@@ -3043,6 +3049,29 @@ Before contacting Microsoft the worker saves a five-minute recovery deadline in
   `importedAt`, boolean `complete` (verified against the list) and string
   `matchedAmount?` (total, subtotal or null when unverified). Total takes
   precedence if both sums match. Each amendment has its own invoice number.
+  `listedAmount?`, `lineSum?`, `comparedSum?` and `difference?` are set only when
+  the lines do not add up to the listed amount. `comparedSum` names the sum closer
+  to it, `total` (also on a tie) or `subtotal`, `lineSum` is that sum and
+  `difference` is `listedAmount` minus `lineSum`, exact and in `currency`.
+- The verification of an invoice is stored as three values. Only `complete` makes
+  an invoice count in history, comparison, change report, covered months and end of
+  service. A version that does not know `listedAmount` reads `complete` and
+  `matchedAmount` only and therefore never takes a mismatch for verified.
+
+  | `complete` | `matchedAmount` | `listedAmount` | Meaning |
+  | --- | --- | --- | --- |
+  | true | total or subtotal | null | Verified |
+  | false | null | null | Not verified, nothing to compare: imported by number without a listed amount, or the listed date or currency changed |
+  | false | null | amount | Not verified: the lines do not add up to the listed amount |
+  | true | any | amount | Never written |
+
+- A mismatch is stored only when every file and line was read and no verified or
+  longer import, and no other date or currency, would be replaced. Otherwise the
+  import fails with `invoice-total.<size>.<lines>`. Each stored mismatch is audited as
+  `billing.partner_invoice.unverified` with line count, `Complete` false and outcome
+  `amountMismatch`. Other imports are `billing.partner_invoice.imported` with outcome
+  `verified` or `notListed`. A changed listed amount of stored lines is audited as
+  `billing.partner_invoice.relisted` with the number of invoices.
 - Line returns `invoiceNumber`, integer `lineNumber`, `tenantId`, `customerId?`,
   strings `subscriptionId`, `productId`, `skuId`, `productName`, `skuName`,
   `chargeType`, decimals `quantity?`, `billableQuantity?`, `effectiveUnitPrice?`,

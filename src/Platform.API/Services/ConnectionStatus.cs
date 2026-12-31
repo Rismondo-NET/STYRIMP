@@ -233,13 +233,34 @@ internal sealed class ConnectionStatus(PlatformDbContext db, IConfiguration conf
         var s = await db.Set<PartnerInvoiceSync>().Select(x => new { x.Enabled, x.LastSuccessAt, Failed = x.Problem != null,
             Incomplete = x.Problem == "incomplete" || x.Problem != null && x.Problem.StartsWith("incomplete:"),
             Waiting = x.OperationId != null || x.RequestedAt != null || x.PollAt > now }).SingleAsync(token);
+        Reading reading;
         if (s.Enabled && s.Incomplete)
         {
             var issue = PartnerInvoiceFailure.Read("incomplete");
-            return new(Attention, issue.Message + (s.Waiting ? " A sync is still pending." : ""), issue.NextStep, Confirmed(s.LastSuccessAt));
+            reading = new(Attention, issue.Message + (s.Waiting ? " A sync is still pending." : ""), issue.NextStep, Confirmed(s.LastSuccessAt));
         }
-        return Sync(s.Enabled, s.Failed, s.Waiting, s.LastSuccessAt);
+        else reading = Sync(s.Enabled, s.Failed, s.Waiting, s.LastSuccessAt);
+        if (!s.Enabled) return reading;
+
+        // Stored invoices whose lines do not add up to the listed amount are neither a failure nor a success.
+        var mismatches = await db.Set<PartnerInvoice>().AsNoTracking().Where(i => i.ListedAmount != null && !i.Complete)
+            .OrderByDescending(i => i.InvoiceDate).ThenBy(i => i.InvoiceNumber).ToListAsync(token);
+        if (mismatches.Count == 0) return reading;
+        // Only the differences leave this report, no invoice numbers. Each keeps its currency and none are added up.
+        var differences = string.Join("; ", mismatches.Take(3).Select(i => $"{Exact(i.Difference!.Value)} {i.Currency}"));
+        var text = mismatches.Count == 1 ? $"1 invoice is not verified. Difference: {differences}."
+            : $"{mismatches.Count} invoices are not verified. Differences: {differences}{(mismatches.Count > 3 ? " and more" : "")}.";
+        var next = "Open Microsoft invoices and compare with Partner Center. " + (FirstCustomerSync.JobsEnabled(config)
+            ? "STYRIMP checks it again automatically." : "Turn on background jobs in General so STYRIMP can check it again.");
+        // A real failure or an overdue sync keeps its own state and next step.
+        return reading.State == Attention
+            ? reading with { Reason = reading.Reason + " " + text }
+            : new(Unknown, text + (s.Waiting ? " A sync is still pending." : ""), next, reading.LastSuccessAt);
     }
+
+    // Every decimal place of the difference, in the German notation of the console.
+    private static string Exact(decimal value) =>
+        value.ToString("#,##0.00##########################", System.Globalization.CultureInfo.GetCultureInfo("de-AT"));
 
     private async Task<Reading> Accounting()
     {

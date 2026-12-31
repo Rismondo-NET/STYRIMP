@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   apiFilters, changeRows, chargeLabel, chargeOptions, chargeWord, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState,
-  lineFilters, nameIndex, price, signed, tabHref, validMonth, validNumber,
+  lineFilters, nameIndex, price, signed, tabHref, validMonth, validNumber, exactSigned, mismatchOf, syncLabel,
 } from "./partner-invoices.ts"
 
 const tenant = "00000000-0000-4000-8000-000000000101"
@@ -13,6 +13,30 @@ const now = new Date("2026-12-30T09:00:00Z")
 test("an invoice is checked or not verified, nothing in between", () => {
   assert.equal(invoiceState({ complete: true }), "Checked against Microsoft's list")
   assert.equal(invoiceState({ complete: false }), "Not verified")
+})
+
+test("a mismatch shows the listed amount, the sum of the lines and the exact difference", () => {
+  const invoice = { complete: false, currency: "EUR", listedAmount: 20.01, lineSum: 20, comparedSum: "total", difference: 0.01 }
+  assert.equal(invoiceState(invoice), "Not verified")
+  assert.deepEqual(mismatchOf(invoice), { listedAmount: 20.01, lineSum: 20, difference: 0.01, sumLabel: "Sum of the lines with tax" })
+  assert.equal(mismatchOf({ ...invoice, comparedSum: "subtotal" }).sumLabel, "Sum of the lines before tax")
+  // Verified, or without a listed amount: nothing to compare, and never a zero in its place.
+  for (const other of [{ ...invoice, complete: true }, { ...invoice, listedAmount: null }, { complete: false }])
+    assert.equal(mismatchOf(other), null)
+  assert.match(exactSigned(0.01, "EUR"), /^\+€\s0,01$/)
+  assert.match(exactSigned(-0.01, "EUR"), /^-€\s0,01$/)
+  assert.match(exactSigned(0.0000001, "USD"), /0,0000001$/)
+  assert.match(exactSigned(4980, "EUR"), /4\.980,00$/)
+})
+
+test("a stored mismatch is shown neither as a failure nor as up to date", () => {
+  const mismatches = [{ invoiceNumber: "I", currency: "EUR", difference: 0.01 }]
+  assert.equal(syncLabel({ state: "ok", mismatches }), "Not verified")
+  assert.equal(syncLabel({ state: "never", mismatches }), "Not verified")
+  assert.equal(syncLabel({ state: "failed", mismatches }), "Import failed")
+  assert.equal(syncLabel({ state: "running", mismatches }), "Importing")
+  assert.equal(syncLabel({ state: "ok", mismatches: [] }), "Up to date")
+  assert.equal(syncLabel({ state: "ok" }), "Up to date")
 })
 
 test("invoice numbers follow the rule of the API", () => {

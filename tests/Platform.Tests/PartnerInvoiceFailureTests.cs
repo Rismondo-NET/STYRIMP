@@ -132,7 +132,7 @@ public sealed partial class PartnerInvoiceTests
     [InlineData("10", "21", 2, "medium.several")]
     [InlineData("-1", "-2.01", 1, "large.one")]
     [InlineData("10", "22", 2, "large.several")]
-    public async Task Neither_sum_matches_and_only_the_size_band_and_line_class_leave_the_import(
+    public async Task A_refused_mismatch_leaves_only_the_size_band_and_line_class(
         string value, string header, int count, string suffix)
     {
         var rows = string.Concat(Enumerable.Repeat(Row(Guid.NewGuid().ToString(), amount: value), count));
@@ -141,6 +141,10 @@ public sealed partial class PartnerInvoiceTests
             var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             var prior = sync.Enabled;
             sync.Enabled = true;
+            // A mismatch is stored, except over verified lines. That import stays refused.
+            await db.Set<PartnerInvoiceLine>().Where(x => x.InvoiceNumber == "TEST1").ExecuteDeleteAsync(Token);
+            await db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == "TEST1").ExecuteDeleteAsync(Token);
+            db.Add(new PartnerInvoice { InvoiceNumber = "TEST1", InvoiceDate = Regions.Month, Currency = "EUR", Complete = true });
             await db.SaveChangesAsync(Token);
             var request = new PartnerInvoiceSync { InvoiceNumber = "TEST1", InvoiceDate = Regions.Month, Revision = sync.Revision,
                 ExpectedTotal = InvoiceHeader.NumberValue(header) };
@@ -150,6 +154,7 @@ public sealed partial class PartnerInvoiceTests
             Assert.Equal(("invoice", "invoice-total." + suffix), (failure.Stage, failure.Reason));
             Assert.DoesNotContain(header, failure.Diagnostic);
             Assert.DoesNotContain("TEST1", failure.Diagnostic);
+            await db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == "TEST1").ExecuteDeleteAsync(Token);
             sync.Enabled = prior;
             return await db.SaveChangesAsync(Token);
         });
@@ -176,8 +181,6 @@ public sealed partial class PartnerInvoiceTests
     [InlineData("array", "rows", "row-json")]
     [InlineData("duplicate", "rows", "row-json")]
     [InlineData("field", "rows", "type.ProductName")]
-    [InlineData("rounded", "invoice", "invoice-total.small.one")]
-    [InlineData("invoice tax", "invoice", "invoice-total.large.several")]
     [InlineData("expired month", "invoice", "invoice-old")]
     [InlineData("storage", "storing", "storage")]
     [InlineData("database", "storing", "storage")]
@@ -200,8 +203,6 @@ public sealed partial class PartnerInvoiceTests
             "array" => Zip("[]"),
             "duplicate" => Zip(row.Replace("{", """{"Total":0,""")),
             "field" => Zip(row.Replace(JsonSerializer.Serialize("=1+2"), """{"discard-marker":true}""")),
-            "rounded" => Zip(Charge("8.374")),
-            "invoice tax" => Zip(Charge("9.75") + Charge("10.25")),
             _ => Zip(row)
         };
         // An empty gzip member has a header, an empty DEFLATE block, CRC and size. Zero wire bytes fail earlier.
@@ -238,10 +239,13 @@ public sealed partial class PartnerInvoiceTests
         using var adapter = PartnerCenterAdapterTests.CreateWithHandler(_ => throw new InvalidOperationException());
         await host.UseDatabaseAsync(async db =>
         {
+            // The status also names stored mismatches of other tests. This test reads only its own failure.
+            await db.Set<PartnerInvoice>().Where(x => x.ListedAmount != null)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.ListedAmount, (decimal?)null), Token);
             var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             sync.Enabled = true;
             sync.FailedInvoices = [];
-            (sync.InvoiceNumber, sync.Currency, sync.ExpectedTotal) = (number, "EUR", shape == "invoice tax" ? 22m : 8.37m);
+            (sync.InvoiceNumber, sync.Currency, sync.ExpectedTotal) = (number, "EUR", 8.37m);
             sync.InvoiceDate = Regions.Month.AddMonths(shape == "expired month" ? -24 : -1);
             (sync.OperationId, sync.StartedAt) = ("op", DateTimeOffset.UtcNow);
             return await db.SaveChangesAsync(Token);

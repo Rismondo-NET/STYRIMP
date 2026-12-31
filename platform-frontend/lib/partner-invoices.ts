@@ -10,10 +10,18 @@ export type InvoiceSync = {
   enabled: boolean; revision: number; state: SyncState; problem: string | null; message: string | null
   stage?: string | null; reason?: string | null; nextStep?: string | null; diagnostic?: string | null
   lastAttemptAt: string | null; lastSuccessAt: string | null; nextAttemptAt: string | null; pollAt: string | null; invoiceNumber: string | null
+  /** Stored invoices whose lines do not add up to the listed amount. */
+  mismatches?: Mismatch[]
+}
+export type Mismatch = {
+  invoiceNumber: string; currency: string; invoiceDate: string; listedAmount: number; lineSum: number
+  comparedSum: "total" | "subtotal"; difference: number
 }
 export type Invoice = {
   invoiceNumber: string; currency: string; invoiceDate: string; lineCount: number
   subtotal: number; tax: number; total: number; importedAt: string; complete: boolean; matchedAmount: "total" | "subtotal" | null
+  /** Set only when the lines do not add up to the amount in Microsoft's list. */
+  listedAmount?: number | null; lineSum?: number | null; comparedSum?: "total" | "subtotal" | null; difference?: number | null
 }
 export type InvoiceLine = {
   invoiceNumber: string; lineNumber: number; tenantId: string; customerId: string | null; subscriptionId: string
@@ -73,7 +81,19 @@ export const syncLabels: Record<SyncState, string> = {
 }
 export const verified = "Checked against Microsoft's list"
 export const unverified = "Not verified"
+/** A finished import with a stored mismatch is neither "Up to date" nor still waiting for the first import. */
+export const syncLabel = ({ state, mismatches }: Pick<InvoiceSync, "state" | "mismatches">) =>
+  mismatches?.length && (state === "ok" || state === "never") ? unverified : syncLabels[state]
 export const invoiceState = (invoice: Pick<Invoice, "complete">) => invoice.complete ? verified : unverified
+/** The amounts of an invoice whose lines do not add up to the listed amount, otherwise null. */
+export const mismatchOf = ({ complete, listedAmount, lineSum, comparedSum, difference }: Invoice) =>
+  complete || listedAmount == null || lineSum == null || difference == null ? null
+    : { listedAmount, lineSum, difference, sumLabel: comparedSum === "subtotal" ? "Sum of the lines before tax" : "Sum of the lines with tax" }
+/** A mismatch amount with every decimal place, so a tiny difference never reads as zero. */
+export const exact = (value: number, currency: string) =>
+  value.toLocaleString("de-AT", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 12 })
+export const exactSigned = (value: number, currency: string) => (value > 0 ? "+" : "") + exact(value, currency)
+export const compareAdvice = "Compare it with Partner Center. STYRIMP checks it again automatically while the daily import is on."
 export const noSubscription = "No subscription ID"
 export const unknownCustomer = "Unknown customer"
 

@@ -47,6 +47,7 @@ If Microsoft's list lacks an invoice, choose **Import one invoice** and enter th
 number and its issue date (DD.MM.YYYY) from Partner Center. The date must be within the last
 24 months. An amendment has its own invoice number. Credit, adjustment and void notes are
 separate documents with their own dates. STYRIMP refuses numbers it knows to be unsupported.
+An invoice that is stored with a difference to the listed amount is compared with that amount again.
 An invoice that is not on Microsoft's list has no listed total to check against, so it stays
 **Not verified**. The next daily check imports it again with the listed total if the list shows
 it later. The worker checks for queued requests every minute.
@@ -60,6 +61,37 @@ and a state. Invoices in different currencies are never added up.
 | --- | --- |
 | Checked against Microsoft's list | The lines add up exactly to the total (or the subtotal) that Microsoft's list shows for this invoice, with the same date and currency. |
 | Not verified | The lines are shown as imported, but they were not matched to a listed amount. The comparison cannot rely on them. |
+
+### When the lines do not add up
+
+If every file and every line can be read and only the sums differ from the listed amount,
+STYRIMP stores the invoice as **Not verified**. The page shows the **listed amount**, the
+**sum of the lines** and the exact **difference**: the listed amount minus the sum, in the
+currency of the invoice. The sum is the total with tax or the subtotal before tax, whichever
+is closer to the listed amount. The difference is also shown beside the state in the list, at
+the top of the page and in **Settings > Connection status**, which names up to three
+differences without invoice numbers. It is not reported as a failed
+import. **Status** reads **Not verified** and **Last successful import** does not move for it.
+A real failure of the same or another invoice stays visible beside it.
+
+Compare the invoice and its reconciliation file in Partner Center. STYRIMP checks the invoice
+again while the import is on and Microsoft's list shows it: once a day, and when you choose
+**Check now**. When the lines then add up, the invoice is checked against Microsoft's list and
+the difference is gone. If Microsoft changes the listed amount, the difference follows at the
+next check of the list. If the new amount equals the stored sum, the invoice is read again
+right away. If Microsoft changes the date or currency, no difference is shown, because amounts
+in different currencies are never compared.
+
+An unverified invoice is left out of verified totals, the comparison with seats and prices,
+**Billed cost**, **Unusual costs** and the covered months, and the count under
+**End service**. An older STYRIMP version that reads the same database also shows it as
+**Not verified**.
+
+A difference is not stored when the file would replace a verified import or would remove
+stored lines, or change their date or currency. Such an import stops with **Listed amount**
+(see [below](#when-an-import-fails)). Damaged, empty, oversized, incomplete or
+undownloadable files, another currency or invoice number and unreadable lines also still stop
+the import.
 
 STYRIMP keeps each occurrence of an identical line, including zero amounts and negative
 refunds. Importing the same invoice again replaces its lines together. It never adds
@@ -82,7 +114,8 @@ spreadsheet formulas.
 ## Comparison
 
 If Microsoft changes the listed date, currency or amount, the previous import stays
-**Not verified** until a replacement is checked successfully. A failed retry leaves
+**Not verified** until a replacement is checked successfully. A new amount with the same date
+and currency shows as a [difference](#when-the-lines-do-not-add-up). A failed retry leaves
 the previous lines available for inspection. An invoice that later disappears from the list keeps
 its last result, because Microsoft's list may be incomplete.
 
@@ -181,14 +214,14 @@ name. Keep the invoice, customer information and download links private.
 | Slow download | Each file may take three minutes and all files of one invoice 15 minutes. If the connection was too slow for the export (`download-too-slow`), check how fast this server downloads from Microsoft storage and whether a proxy or firewall slows HTTPS down. The running export tries again by itself once the connection is better. **Check now** is for after it has finished or expired; until then STYRIMP refuses it. |
 | File check | STYRIMP needs every file. An empty, damaged or oversized part stops the import, even when the other files are readable. |
 | Invoice line | Check the named field in the billed invoice reconciliation file in Partner Center. A line can also have dates in the wrong order or a total more than 0.02 away from its subtotal plus tax. |
-| Listed amount | Compare the invoice and reconciliation file, including tax and adjustments. Neither sum matched exactly. The message gives only the closer difference by range in invoice currency and whether the file had one line or several. |
+| Listed amount | Neither sum matched exactly and the file could not be stored as [Not verified](#when-the-lines-do-not-add-up): it would have replaced a verified import or changed stored lines. Compare the invoice and reconciliation file, including tax and adjustments. The message gives only the closer difference by range in invoice currency and whether the file had one line or several. |
 | Replacement | Check the issue date, currency, verification and number of lines against the previous import. The earlier lines remain available. |
 | Saving | Check disk space and the database. If the message names duplicate tenant records, review the customer records. |
 
 Microsoft describes [invoice-only tax and differences caused by rounding](https://learn.microsoft.com/en-us/partner-center/billing/read-your-bill).
 As a made-up example, two lines add up to 20.00 before tax and 22.01 with line taxes.
 A listed amount of 20.00 verifies the subtotal. A listed amount of 22.00 matches
-neither sum, so the import stops even though the difference is only 0.01.
+neither sum, so the invoice is stored as **Not verified** with a difference of -0.01.
 Check the [charges and credits](https://learn.microsoft.com/en-us/partner-center/billing/recon-file-charge-types)
 and any [adjustments in the listed amount](https://learn.microsoft.com/en-us/partner-center/developer/invoice-resources).
 STYRIMP does not infer a missing tax or adjustment from the difference.
@@ -216,7 +249,7 @@ of skipped invoices. Earlier failures are recorded in **Activity**.
 | Import failed: check the integration app and billing permission | Recheck the app ID, the Application permission and the tenant consent in [Azure costs](AZURE-COSTS.md#entra-administrator), and the current secret. Then choose **Check now**. |
 | Import failed without details | An older installation may have saved only a general failure. Check the next import for a more specific reason. |
 | Microsoft asked STYRIMP to wait | Wait until the shown time. **Check now** and **Import one invoice** are available afterwards. |
-| An invoice is Not verified | It was imported by number or does not match the listed total. Check the next daily import. |
+| An invoice is Not verified | It was imported by number or does not match the listed total. A shown [difference](#when-the-lines-do-not-add-up) is checked again automatically. Compare it with Partner Center. |
 | Billed cost says No data for a month | Import the invoice of that month, or wait for the daily import, and wait until it is checked against Microsoft's list. |
 | No unusual costs report | Import four consecutive finished months and wait for a successful check. |
 | **Check now** is refused | Turn the import on, enable background jobs and wait for a running export or the one-minute pause. |

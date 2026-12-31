@@ -133,17 +133,28 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         invoice.MatchedAmount = state.ExpectedTotal == invoice.Total ? "total" :
             state.ExpectedTotal == invoice.Subtotal ? "subtotal" : null;
         if (invoice.LineCount == 0) throw Invalid("no-files");
-        if (state.ExpectedTotal is { } expected && invoice.MatchedAmount == null)
+        // Every part was read and every line is valid. Only the sums differ from the listed amount.
+        var mismatch = state.ExpectedTotal.HasValue && invoice.MatchedAmount == null;
+        if (mismatch)
         {
-            // Compare both candidates. A header beyond any possible sum can overflow decimal subtraction.
-            var gap = Math.Abs(expected) > 1e16m ? 2m : Math.Min(Math.Abs(expected - invoice.Total), Math.Abs(expected - invoice.Subtotal));
-            var size = gap <= .05m ? "small" : gap <= 1m ? "medium" : "large";
-            throw Invalid("invoice-total." + size + (invoice.LineCount == 1 ? ".one" : ".several"));
+            var expected = state.ExpectedTotal!.Value;
+            // Such a file is stored as unverified, but never over verified lines and never to change the date,
+            // currency or number of stored lines. Those imports stay refused.
+            if (PartnerInvoice.Implausible(expected) || await prior.AnyAsync(x => x.Complete || x.InvoiceDate != invoice.InvoiceDate ||
+                    x.Currency != invoice.Currency || x.LineCount > invoice.LineCount, token))
+            {
+                // Compare both candidates. A header beyond any possible sum can overflow decimal subtraction.
+                var gap = PartnerInvoice.Implausible(expected) ? 2m : Math.Min(Math.Abs(expected - invoice.Total), Math.Abs(expected - invoice.Subtotal));
+                var size = gap <= .05m ? "small" : gap <= 1m ? "medium" : "large";
+                throw Invalid("invoice-total." + size + (invoice.LineCount == 1 ? ".one" : ".several"));
+            }
+            invoice.Complete = false;
+            invoice.ListedAmount = expected;
         }
         if (invoice.InvoiceDate < Regions.Month.AddMonths(-23)) throw Invalid("invoice-old");
         // Microsoft may correct the date, currency or lines. Only a file that adds up to the listed amount may do that,
         // and only after the list has shown the change and marked the stored copy unverified.
-        if (await prior.AnyAsync(x => x.Complete && !invoice.Complete || (x.Complete || !invoice.Complete) &&
+        if (!mismatch && await prior.AnyAsync(x => x.Complete && !invoice.Complete || (x.Complete || !invoice.Complete) &&
                 (x.InvoiceDate != invoice.InvoiceDate || x.Currency != invoice.Currency || x.LineCount > invoice.LineCount), token))
             throw Invalid("replacement");
         await prior.ExecuteDeleteAsync(token);
@@ -153,17 +164,29 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         // A manual retry can verify a previously failed invoice before the daily reset.
         // Remove only this number in the database: the daily reset can run during a download, and a list read
         // before it would bring other failures back. Never restore comparison for an unverified import.
+        var held = PartnerInvoiceJob.Held(invoice.InvoiceNumber);
         if (invoice.Complete)
             await db.Database.ExecuteSqlAsync($"""
-                UPDATE partner_invoice_sync SET failed_invoices = array_remove(failed_invoices, {invoice.InvoiceNumber})
+                UPDATE partner_invoice_sync SET failed_invoices = array_remove(array_remove(failed_invoices, {invoice.InvoiceNumber}), {held})
+                WHERE id = {state.Id}
+                """, token);
+        // A mismatch is tried again after the daily reset or Check now, as a refused one was. Its mark differs
+        // from a failure, so a later failed attempt for the same invoice stays visible.
+        else if (mismatch)
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE partner_invoice_sync
+                SET failed_invoices = array_append(array_remove(array_remove(failed_invoices, {invoice.InvoiceNumber}), {held}), {held})
                 WHERE id = {state.Id}
                 """, token);
         state.CoveredMonths = state.CoveredMonths.Where(m => m != invoice.InvoiceDate.AddDays(1 - invoice.InvoiceDate.Day)).ToArray();
-        state.LastSuccessAt = DateTimeOffset.UtcNow;
-        state.NextAttemptAt = state.LastSuccessAt.Value.AddMinutes(5);
+        var now = DateTimeOffset.UtcNow;
+        // "Last successful import" never moves for an invoice that could not be verified.
+        if (!mismatch) state.LastSuccessAt = now;
+        state.NextAttemptAt = now.AddMinutes(5);
         PartnerInvoiceJob.Reset(state);
-        await audit.WriteAsync(null, null, "billing.partner_invoice.imported", "partner_invoice", null, "success",
-            new { invoice.LineCount, invoice.Complete }, token);
+        await audit.WriteAsync(null, null, mismatch ? "billing.partner_invoice.unverified" : "billing.partner_invoice.imported",
+            "partner_invoice", null, "success", new { invoice.LineCount, invoice.Complete,
+                outcome = mismatch ? "amountMismatch" : invoice.Complete ? "verified" : "notListed" }, token);
         await tx.CommitAsync(token);
     }
 }
