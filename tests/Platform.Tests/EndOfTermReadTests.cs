@@ -1,0 +1,480 @@
+using System.Net;
+using Platform.Core.Entities;
+using Platform.Core.Modules.Customers;
+
+namespace Platform.Tests;
+
+public sealed class EndOfTermReadTests
+{
+    // 03:15 UTC on 15.01.2027, the same day in Vienna.
+    private static readonly DateTimeOffset Now = new(2027, 1, 15, 3, 15, 0, TimeSpan.Zero);
+    private static readonly DateOnly Today = new(2027, 1, 15);
+
+    [Fact]
+    public void Only_active_customers_with_the_module_and_sync_on_are_read()
+    {
+        var good = Customer();
+        var suspended = Customer();
+        suspended.Status = "suspended";
+        var noModule = Customer();
+        noModule.AllowedModules = ["autopilot"];
+        var noSync = Customer();
+        noSync.LicensesSyncEnabled = false;
+
+        var plan = Choose(Candidate(good), Candidate(suspended), Candidate(noModule), Candidate(noSync));
+
+        Assert.Equal(good.Id, Assert.Single(plan).CustomerId);
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    [InlineData(60, true)]
+    [InlineData(61, false)]
+    public void The_term_has_to_end_within_60_days(int days, bool chosen) =>
+        Assert.Equal(chosen ? 1 : 0, Choose(Candidate(Customer(), days)).Count);
+
+    [Fact]
+    public void Rows_without_a_readable_term_or_without_seats_are_left_out()
+    {
+        var customer = Customer();
+        EndOfTermCandidate Changed(Action<LicenseSubscription> change)
+        {
+            var candidate = Candidate(customer);
+            change(candidate.Subscription);
+            return candidate;
+        }
+
+        Assert.Empty(Choose(
+            Changed(s => s.Status = "suspended"),
+            Changed(s => s.Status = "deleted"),
+            Changed(s => s.Status = "not_returned"),
+            Changed(s => s.IsAzurePlan = true),
+            Changed(s => s.CommitmentEndAt = null),
+            Changed(s => s.RawPayload = "{"),
+            Changed(s => s.PartnerCenterSubscriptionId = "not-an-id"),
+            Changed(s => s.CustomerId = Guid.NewGuid())));
+    }
+
+    [Fact]
+    public void One_provider_subscription_stored_twice_is_read_once()
+    {
+        var customer = Customer();
+        var old = Candidate(customer);
+        var current = Candidate(customer);
+        current.Subscription.PartnerCenterSubscriptionId = old.Subscription.PartnerCenterSubscriptionId.ToUpperInvariant();
+        current.Subscription.LastSeenAt = Now;
+
+        Assert.Equal(current.Subscription.Id, Assert.Single(Choose(old, current)).SubscriptionId);
+
+        current.Subscription.Status = "deleted";
+        Assert.Empty(Choose(old, current));
+    }
+
+    [Fact]
+    public void Never_read_comes_first_then_the_oldest_read_then_the_sooner_end()
+    {
+        var customer = Customer();
+        var yesterday = Read(Candidate(customer, 5), Now.AddDays(-1));
+        var lastWeek = Read(Candidate(customer, 50), Now.AddDays(-7));
+        var later = Candidate(customer, 40);
+        var sooner = Candidate(customer, 10);
+
+        var plan = Choose(yesterday, lastWeek, later, sooner);
+
+        Assert.Equal(Ids(sooner, later, lastWeek, yesterday), plan.Select(r => r.SubscriptionId));
+    }
+
+    [Fact]
+    public void The_order_does_not_depend_on_the_order_of_the_input()
+    {
+        var customers = Enumerable.Range(0, 7).Select(_ => Customer()).ToArray();
+        var candidates = Enumerable.Range(0, 140).Select(i => Candidate(customers[i % 7], i % 3)).ToArray();
+
+        var expected = EndOfTermReadPlan.Choose(candidates, Now);
+        var shuffled = EndOfTermReadPlan.Choose(candidates.OrderBy(c => c.Subscription.Id).Reverse(), Now);
+
+        Assert.Equal(expected, shuffled);
+    }
+
+    [Fact]
+    public void A_run_has_at_most_50_reads_and_one_large_customer_does_not_take_them_all()
+    {
+        var large = Customer();
+        // The large customer's terms end first, so plain ordering would give it every place.
+        var candidates = Enumerable.Range(0, 200).Select(_ => Candidate(large, 1))
+            .Concat(Enumerable.Range(0, 45).Select(_ => Candidate(Customer(), 30))).ToArray();
+
+        var plan = EndOfTermReadPlan.Choose(candidates, Now);
+
+        Assert.Equal(50, plan.Count);
+        Assert.Equal(EndOfTermReadPlan.PerCustomer, plan.Count(r => r.CustomerId == large.Id));
+        Assert.Equal(40, plan.Count(r => r.CustomerId != large.Id));
+    }
+
+    [Fact]
+    public void Free_places_go_to_the_large_customer()
+    {
+        var large = Customer();
+        var candidates = Enumerable.Range(0, 200).Select(_ => Candidate(large))
+            .Append(Candidate(Customer())).ToArray();
+
+        var plan = EndOfTermReadPlan.Choose(candidates, Now);
+
+        Assert.Equal(50, plan.Count);
+        Assert.Equal(49, plan.Count(r => r.CustomerId == large.Id));
+    }
+
+    [Fact]
+    public void Customers_alternate_when_nothing_else_separates_their_subscriptions()
+    {
+        var customers = Enumerable.Range(0, 6).Select(_ => Customer()).ToArray();
+
+        var plan = EndOfTermReadPlan.Choose(Enumerable.Range(0, 120).Select(i => Candidate(customers[i % 6])), Now);
+
+        Assert.All(customers, c => Assert.InRange(plan.Count(r => r.CustomerId == c.Id), 8, 9));
+    }
+
+    [Fact]
+    public void Every_subscription_gets_a_turn_over_the_following_days()
+    {
+        var large = Customer();
+        var candidates = Enumerable.Range(0, 120).Select(_ => Candidate(large, 40))
+            .Concat(Enumerable.Range(0, 80).Select(_ => Candidate(Customer(), 40))).ToArray();
+        var seen = new HashSet<Guid>();
+
+        // Ten a day for the large customer, after a first day on which others may go first.
+        for (var day = 0; day < 13; day++)
+        {
+            var now = Now.AddDays(day);
+            foreach (var read in EndOfTermReadPlan.Choose(candidates, now))
+            {
+                seen.Add(read.SubscriptionId);
+                var i = Array.FindIndex(candidates, c => c.Subscription.Id == read.SubscriptionId);
+                candidates[i] = Read(candidates[i], now);
+            }
+        }
+
+        Assert.Equal(200, seen.Count);
+    }
+
+    [Fact]
+    public void A_subscription_is_tried_once_per_Vienna_day()
+    {
+        var customer = Customer();
+        // 23:30 UTC on 14.01. is already 15.01. in Vienna.
+        var today = Now.AddHours(-3).AddMinutes(-45);
+        var yesterday = Now.AddHours(-4).AddMinutes(-45);
+
+        Assert.Empty(Choose(Read(Candidate(customer), today)));
+        Assert.Empty(Choose(Candidate(customer) with { Stored = new(FailedAt: today) }));
+        Assert.Single(Choose(Read(Candidate(customer), yesterday)));
+        Assert.Single(Choose(Candidate(customer) with { Stored = new(FailedAt: yesterday) }));
+    }
+
+    [Fact]
+    public void Failing_subscriptions_wait_behind_older_reads()
+    {
+        var customer = Customer();
+        var failing = Candidate(customer, 1) with { Stored = new(FailedAt: Now.AddDays(-1)) };
+        var old = Read(Candidate(customer, 50), Now.AddDays(-3));
+        var never = Candidate(customer, 50);
+
+        Assert.Equal(Ids(never, old, failing), Choose(failing, old, never).Select(r => r.SubscriptionId));
+    }
+
+    [Fact]
+    public void A_read_far_in_the_future_counts_as_not_read()
+    {
+        var customer = Customer();
+        var wrong = Read(Candidate(customer, 40), Now.AddDays(3));
+        var failed = Candidate(customer, 41) with { Stored = new(FailedAt: Now.AddDays(3)) };
+        var old = Read(Candidate(customer, 1), Now.AddDays(-30));
+
+        Assert.False(wrong.Stored!.Reading!.IsCurrent(wrong.Subscription, Now));
+        Assert.Equal(Ids(wrong, failed, old), Choose(old, failed, wrong).Select(r => r.SubscriptionId));
+        // A few minutes of drift are still a read of today.
+        Assert.Empty(Choose(Read(Candidate(customer), Now.AddMinutes(4))));
+    }
+
+    [Fact]
+    public void A_changed_or_ended_term_makes_the_stored_read_obsolete()
+    {
+        var customer = Customer();
+        var candidate = Read(Candidate(customer, 20), Now.AddDays(-1));
+        var older = Read(Candidate(customer, 1), Now.AddDays(-10));
+        var reading = candidate.Stored!.Reading!;
+        Assert.True(reading.IsCurrent(candidate.Subscription, Now));
+        Assert.False(reading.IsCurrent(candidate.Subscription, Now.AddDays(21)));
+
+        candidate.Subscription.CommitmentEndAt = End(21);
+        Assert.False(reading.IsCurrent(candidate.Subscription, Now));
+        // It now counts as never read, so it comes before a much older read.
+        Assert.Equal(Ids(candidate, older), Choose(older, candidate).Select(r => r.SubscriptionId));
+    }
+
+    [Fact]
+    public void A_term_that_started_after_the_read_makes_it_obsolete()
+    {
+        var item = Candidate(Customer(), 20).Subscription;
+        var reading = new EndOfTermReading("renew", Today.AddDays(20), null, Now.AddDays(-2));
+        item.RawPayload = $$"""{"commitmentStartDate":"2027-01-14T00:00:00Z","commitmentEndDate":"{{Today.AddDays(20):yyyy-MM-dd}}T00:00:00Z"}""";
+
+        Assert.False(reading.IsCurrent(item, Now));
+        Assert.True((reading with { ReadAt = Now }).IsCurrent(item, Now));
+    }
+
+    [Theory]
+    [InlineData("renew", null)]
+    [InlineData("change", 7)]
+    [InlineData("extended", null)]
+    [InlineData("cancel", null)]
+    [InlineData("unknown", null)]
+    public void Only_action_date_seats_and_read_time_are_kept(string state, int? quantity)
+    {
+        var details = new SubscriptionDetails(new(3, []), new(state, quantity, Now.AddDays(10)), false, Now.AddDays(10), Now);
+
+        var value = EndOfTermReading.From(details, Today.AddDays(10), Now)!;
+
+        Assert.Equal(new(state, Today.AddDays(10), quantity, Now), value);
+        var json = value.ToJson();
+        Assert.Equal($$"""{"action":"{{state}}","effectiveDate":"2027-01-25","quantity":{{quantity?.ToString() ?? "null"}}}""", json);
+        Assert.Equal(value, EndOfTermReading.Parse(json, Now));
+    }
+
+    [Fact]
+    public void An_answer_has_to_belong_to_the_term_that_was_planned()
+    {
+        var last = Today.AddDays(10);
+        EndOfTermReading? From(DateTimeOffset? effective, DateTimeOffset? end) =>
+            EndOfTermReading.From(new(null, new("cancel", null, effective), null, end), last, Now);
+
+        Assert.NotNull(From(null, End(10)));
+        Assert.NotNull(From(End(10), null));
+        // The day the next term starts.
+        Assert.Equal(last, From(End(11), End(10))!.EffectiveDate);
+        Assert.Null(From(null, null));
+        Assert.Null(From(null, End(11)));
+        Assert.Null(From(End(12), End(10)));
+        Assert.Null(From(End(9), null));
+        Assert.Null(EndOfTermReading.From(new(null, new("change"), null, End(10)), last, Now));
+        Assert.Null(EndOfTermReading.From(new(null, new("surprise"), null, End(10)), last, Now));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{")]
+    [InlineData("[]")]
+    [InlineData("""{"action":"renew"}""")]
+    [InlineData("""{"action":"other","effectiveDate":"2027-01-25"}""")]
+    [InlineData("""{"action":"renew","effectiveDate":"25.01.2027"}""")]
+    [InlineData("""{"action":"change","effectiveDate":"2027-01-25"}""")]
+    [InlineData("""{"action":"change","effectiveDate":"2027-01-25","quantity":"5"}""")]
+    [InlineData("""{"action":"cancel","effectiveDate":"2027-01-25","quantity":5}""")]
+    [InlineData("""{"action":"cancel","action":"renew","effectiveDate":"2027-01-25"}""")]
+    public void A_broken_stored_value_counts_as_never_read(string? json) =>
+        Assert.Null(EndOfTermReading.Parse(json, Now));
+
+    [Fact]
+    public void A_stored_value_without_a_read_time_counts_as_never_read() =>
+        Assert.Null(EndOfTermReading.Parse("""{"action":"renew","effectiveDate":"2027-01-25"}""", null));
+
+    [Fact]
+    public void A_failed_read_keeps_the_last_good_value_and_only_a_newer_value_replaces_it()
+    {
+        var read = new EndOfTermRead(Guid.NewGuid(), Guid.NewGuid().ToString(), Guid.NewGuid(), Guid.NewGuid(), Today);
+        var good = new EndOfTermReading("cancel", Today, null, Now.AddDays(-2));
+        var stored = new EndOfTermStored(good);
+
+        foreach (var result in new[] { EndOfTermResult.Unknown, EndOfTermResult.RenewalInProgress })
+            Assert.Equal(new(good, Now), stored.Apply(new(read, result, Now), Now));
+
+        var older = good with { Action = "renew", ReadAt = Now.AddDays(-3) };
+        Assert.Equal(stored, stored.Apply(new(read, EndOfTermResult.Read, older.ReadAt, older), Now));
+        var newer = good with { Action = "renew", ReadAt = Now };
+        Assert.Equal(new(newer), new EndOfTermStored(good, Now.AddDays(-1)).Apply(new(read, EndOfTermResult.Read, Now, newer), Now));
+        // A value dated far ahead must not block every later one.
+        var wrong = new EndOfTermStored(good with { ReadAt = Now.AddDays(5) });
+        Assert.Equal(new(newer), wrong.Apply(new(read, EndOfTermResult.Read, Now, newer), Now));
+    }
+
+    [Fact]
+    public async Task Reads_are_spaced()
+    {
+        var clock = new ManualClock();
+        var times = new List<DateTimeOffset>();
+        var run = EndOfTermReadRunner.RunAsync(Plan(clock, 3), (read, _) =>
+        {
+            times.Add(clock.GetUtcNow());
+            return Answer(read);
+        }, clock, Token);
+
+        Assert.Single(times);
+        clock.Advance(EndOfTermReadRunner.Spacing - TimeSpan.FromMilliseconds(50));
+        Assert.Single(times);
+
+        var result = await Finish(run, clock);
+
+        Assert.Equal(3, result.Results.Count);
+        Assert.All(times.Zip(times.Skip(1)), pair => Assert.True(pair.Second - pair.First >= EndOfTermReadRunner.Spacing));
+        Assert.All(result.Results, r => Assert.Equal("renew", r.Reading!.Action));
+        Assert.Null(result.RetryAt);
+    }
+
+    [Fact]
+    public async Task A_throttle_stops_the_run_and_names_the_retry_time()
+    {
+        var clock = new ManualClock();
+        var calls = 0;
+        var result = await Finish(EndOfTermReadRunner.RunAsync(Plan(clock, 5), (read, _) => ++calls == 3
+            ? throw new PartnerCenterApiException("busy", null, HttpStatusCode.TooManyRequests, "600")
+            : Answer(read), clock, Token), clock);
+
+        Assert.Equal(3, calls);
+        Assert.Equal(2, result.Results.Count);
+        Assert.InRange(result.RetryAt!.Value - clock.GetUtcNow(), TimeSpan.FromMinutes(9), TimeSpan.FromMinutes(10));
+        Assert.False(result.Cancelled);
+    }
+
+    [Fact]
+    public async Task A_throttled_sign_in_stops_the_run_too()
+    {
+        var clock = new ManualClock();
+        var calls = 0;
+        var result = await Finish(EndOfTermReadRunner.RunAsync(Plan(clock, 3), (_, _) =>
+        {
+            calls++;
+            throw new PartnerCenterAuthorizationException("no", null, HttpStatusCode.TooManyRequests);
+        }, clock, Token), clock);
+
+        Assert.Equal(1, calls);
+        Assert.Empty(result.Results);
+        Assert.NotNull(result.RetryAt);
+    }
+
+    [Fact]
+    public async Task Failed_reads_are_unknown_and_the_run_goes_on()
+    {
+        var clock = new ManualClock();
+        var errors = new Exception[]
+        {
+            new PartnerCenterApiException("gone", "raw", HttpStatusCode.NotFound),
+            new PartnerCenterApiException("renewing", "raw", HttpStatusCode.Conflict),
+            new PartnerCenterAuthorizationException("no access", "raw", HttpStatusCode.Forbidden),
+            new HttpRequestException("offline"),
+            new System.Text.Json.JsonException("broken"),
+            new TaskCanceledException("timeout"),
+            new InvalidOperationException("odd")
+        };
+        var plan = Plan(clock, errors.Length + 2);
+        var calls = 0;
+
+        var result = await Finish(EndOfTermReadRunner.RunAsync(plan, (read, _) =>
+        {
+            var i = calls++;
+            if (i < errors.Length) throw errors[i];
+            // The last but one is no longer eligible.
+            return i == errors.Length ? Task.FromResult<SubscriptionDetails?>(null) : Answer(read);
+        }, clock, Token), clock);
+
+        Assert.Equal(errors.Length + 1, result.Results.Count);
+        Assert.Equal(EndOfTermResult.RenewalInProgress, result.Results[1].Result);
+        Assert.Equal("Renewal is in progress. Check again tomorrow.", result.Results[1].Message);
+        Assert.All(result.Results.Where((_, i) => i != 1).SkipLast(1), r =>
+        {
+            Assert.Equal(EndOfTermResult.Unknown, r.Result);
+            Assert.Null(r.Reading);
+        });
+        Assert.Equal(EndOfTermResult.Read, result.Results[^1].Result);
+        Assert.Equal(plan[^1], result.Results[^1].Read);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancellation_keeps_finished_reads(bool duringTheRead)
+    {
+        var clock = new ManualClock();
+        using var stop = new CancellationTokenSource();
+        var calls = 0;
+        var run = EndOfTermReadRunner.RunAsync(Plan(clock, 4), (read, token) =>
+        {
+            if (++calls == 2 && duringTheRead) stop.Cancel();
+            token.ThrowIfCancellationRequested();
+            return Answer(read);
+        }, clock, stop.Token);
+        // Otherwise the cancellation arrives in the pause after the first read.
+        if (!duringTheRead) stop.Cancel();
+
+        var result = await Finish(run, clock);
+
+        Assert.True(result.Cancelled);
+        Assert.Single(result.Results);
+        Assert.Equal(duringTheRead ? 2 : 1, calls);
+    }
+
+    [Fact]
+    public async Task A_run_never_makes_more_than_50_reads()
+    {
+        var clock = new ManualClock();
+        var calls = 0;
+        await Finish(EndOfTermReadRunner.RunAsync(Plan(clock, 60), (read, _) =>
+        {
+            calls++;
+            return Answer(read);
+        }, clock, Token), clock);
+
+        Assert.Equal(50, calls);
+    }
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private static async Task<EndOfTermRun> Finish(Task<EndOfTermRun> run, ManualClock clock)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        limit.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!run.IsCompleted)
+        {
+            clock.Advance(EndOfTermReadRunner.Spacing);
+            await Task.Delay(1, limit.Token);
+        }
+        return await run;
+    }
+
+    private static EndOfTermRead[] Plan(TimeProvider clock, int count)
+    {
+        var last = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime).AddDays(10);
+        return Enumerable.Range(0, count)
+            .Select(_ => new EndOfTermRead(Guid.NewGuid(), Guid.NewGuid().ToString(), Guid.NewGuid(), Guid.NewGuid(), last))
+            .ToArray();
+    }
+
+    private static Task<SubscriptionDetails?> Answer(EndOfTermRead read) =>
+        Task.FromResult<SubscriptionDetails?>(new(null, new("renew"), null,
+            new DateTimeOffset(read.LastDay.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)));
+
+    private static DateTimeOffset End(int days) =>
+        new(Today.AddDays(days).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+
+    private static Customer Customer() => new()
+    {
+        Id = Guid.NewGuid(), PartnerCenterId = Guid.NewGuid().ToString(), Status = "active",
+        AllowedModules = ["licenses"], LicensesSyncEnabled = true
+    };
+
+    private static EndOfTermCandidate Candidate(Customer customer, int days = 30) => new(customer, new LicenseSubscription
+    {
+        Id = Guid.NewGuid(), CustomerId = customer.Id, PartnerCenterSubscriptionId = Guid.NewGuid().ToString(),
+        Status = "active", CommitmentEndAt = End(days), LastSeenAt = Now.AddHours(-1)
+    });
+
+    private static EndOfTermCandidate Read(EndOfTermCandidate candidate, DateTimeOffset at) => candidate with
+    {
+        Stored = new(new("renew", DateOnly.FromDateTime(candidate.Subscription.CommitmentEndAt!.Value.UtcDateTime), null, at))
+    };
+
+    private static IReadOnlyList<EndOfTermRead> Choose(params EndOfTermCandidate[] candidates) =>
+        EndOfTermReadPlan.Choose(candidates, Now);
+
+    private static IEnumerable<Guid> Ids(params EndOfTermCandidate[] candidates) => candidates.Select(c => c.Subscription.Id);
+}
