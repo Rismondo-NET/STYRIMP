@@ -7,6 +7,9 @@ public enum FakeOperation { Any, FindUser, Address, UserState, Roles, Groups, Sk
 /// <summary>A healthy, enabled, cloud-only user without roles, groups or licenses. Set null to make a field unknown.</summary>
 public sealed record FakeUser(Guid Id, string Address)
 {
+    public string? UserPrincipalName { get; init; }
+    public string? DisplayName { get; init; }
+    public DateTimeOffset? CreatedAt { get; init; }
     public bool? AccountEnabled { get; init; } = true;
     public string? UsageLocation { get; init; } = "US";
     public bool? Synced { get; init; } = false;
@@ -147,7 +150,10 @@ public sealed class FakeM365Provider : IM365Provider
         Run(tenantId, FakeOperation.UserState, cancellationToken, t =>
         {
             var user = User(t, userId);
-            return new M365UserState(user.AccountEnabled, user.UsageLocation, user.Synced, user.Type);
+            return new M365UserState(user.AccountEnabled, user.UsageLocation, user.Synced, user.Type)
+            {
+                UserPrincipalName = user.UserPrincipalName, DisplayName = user.DisplayName, CreatedAt = user.CreatedAt
+            };
         });
 
     public Task<M365Read<IReadOnlyList<string>?>> GetDirectRolesAsync(string tenantId, Guid userId, CancellationToken cancellationToken) =>

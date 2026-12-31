@@ -109,8 +109,8 @@ public sealed class M365UserLookupTests
         Assert.Equal(3, result.Users.Count);
         Assert.True(result.Users[0].AccountEnabled);
         Assert.Equal(M365UserType.Member, result.Users[0].UserType);
-        Assert.Equal(new M365DirectoryLicense(Product, M365AssignmentSource.Direct, M365AssignmentState.Active), result.Users[0].Licenses![0]);
-        Assert.Equal(new M365DirectoryLicense(Product, M365AssignmentSource.Group, M365AssignmentState.Error), result.Users[0].Licenses![1]);
+        Assert.Equal(new M365DirectoryLicense(Product, M365LicenseSource.Direct, M365AssignmentState.Active), result.Users[0].Licenses![0]);
+        Assert.Equal(new M365DirectoryLicense(Product, M365LicenseSource.Group, M365AssignmentState.Error), result.Users[0].Licenses![1]);
         Assert.False(result.Users[1].AccountEnabled);
         Assert.Equal(M365UserType.Guest, result.Users[1].UserType);
         Assert.Empty(result.Users[1].Licenses!);

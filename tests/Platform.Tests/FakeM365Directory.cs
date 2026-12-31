@@ -11,8 +11,8 @@ internal sealed class FakeM365Directory : IM365DirectoryReader
     public List<M365DirectoryUser> Users { get; } =
     [
         new("Example One", "one@first.test", true, M365UserType.Member,
-            [new(Product, M365AssignmentSource.Direct, M365AssignmentState.Active),
-             new(Product, M365AssignmentSource.Group, M365AssignmentState.Error)]),
+            [new(Product, M365LicenseSource.Direct, M365AssignmentState.Active),
+             new(Product, M365LicenseSource.Group, M365AssignmentState.Error)]),
         new("Example Two", "two@first.test", false, M365UserType.Guest, []),
         new("Example Three", "three@first.test", null, M365UserType.Unknown, null),
         new("O'Example + & #%", "special+tag@first.test", true, M365UserType.Member, [])

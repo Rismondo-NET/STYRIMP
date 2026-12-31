@@ -17,10 +17,10 @@ public interface IM365DirectoryReader
         string? continuation, CancellationToken cancellationToken);
 }
 
-public enum M365AssignmentSource { Unknown = 0, Direct, Group }
+public enum M365LicenseSource { Unknown = 0, Direct, Group }
 public enum M365AssignmentState { Unknown = 0, Active, Disabled, Error, ActiveWithError }
 
-public sealed record M365DirectoryLicense(Guid SkuId, M365AssignmentSource Source, M365AssignmentState State)
+public sealed record M365DirectoryLicense(Guid SkuId, M365LicenseSource Source, M365AssignmentState State)
 {
     public override string ToString() => nameof(M365DirectoryLicense);
 }

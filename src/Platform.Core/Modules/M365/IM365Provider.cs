@@ -53,7 +53,13 @@ public enum M365SkuStatus { Unknown = 0, Enabled, Warning, Suspended, Deleted, L
 /// <c>OnPremisesSynced</c>: Graph documents a null <c>onPremisesSyncEnabled</c> as "never synced". The real provider must
 /// therefore request the property explicitly, map a returned null to false and a missing property to null (unknown).
 /// </summary>
-public sealed record M365UserState(bool? AccountEnabled, string? UsageLocation, bool? OnPremisesSynced, M365UserType UserType);
+public sealed record M365UserState(bool? AccountEnabled, string? UsageLocation, bool? OnPremisesSynced, M365UserType UserType)
+{
+    // Optional evidence for reconciling creation. An address lookup alone may have matched an alias.
+    public string? UserPrincipalName { get; init; }
+    public string? DisplayName { get; init; }
+    public DateTimeOffset? CreatedAt { get; init; }
+}
 
 /// <summary>One subscribed SKU as the tenant reports it. Warning and suspended units are read but never count as free.</summary>
 public sealed record M365Sku(Guid SkuId, string PartNumber, string? DisplayName, M365SkuStatus Status,
