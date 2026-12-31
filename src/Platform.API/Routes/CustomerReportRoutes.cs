@@ -1,10 +1,13 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.API.Services.Billing;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
+using Platform.Core.Models;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
 
 namespace Platform.API.Routes;
 
@@ -13,21 +16,25 @@ internal static class CustomerReportRoutes
     // Only these fields can reach the handout. Never serialize entities, audit details or partner estimates.
     private sealed record Report(string Customer, string Month, DateTimeOffset AsOf, Seats? Seats,
         Inventory? Licenses, Request[]? Requests, Devices? Devices, Azure? Azure);
-    private sealed record Seats(DateTimeOffset? BeforeAt, DateTimeOffset? ReadAt, Seat[] Items);
-    private sealed record Seat(string Name, int? Before, int? After, int? Change);
+    private sealed record Seats(DateTimeOffset? BeforeAt, DateTimeOffset? ReadAt, Seat[] Items,
+        bool BeforeUnreadable, bool Unreadable);
+    private sealed record Seat(string Name, long? Before, long? After, long? Change);
     private sealed record Inventory(DateTimeOffset? ReadAt, bool SyncFailed, bool ShowPrices, DateOnly? ListMonth,
-        License[] Items);
+        License[] Items, bool Stale);
     private sealed record License(string Name, int? Quantity, string Cycle, DateOnly? Renewal, bool RenewalUnknown,
-        string? Currency, decimal? SellingPrice);
-    private sealed record Request(DateTimeOffset CreatedAt, string Kind, string Outcome);
-    private sealed record Devices(DateTimeOffset? ReadAt, int? Count, Activity[] Changes);
-    private sealed record Activity(string Kind, int Count);
-    private sealed record Azure(DateTimeOffset? ReadAt, DateOnly? DataThrough, string? Currency, decimal? Amount);
+        string? Currency, decimal? SellingPrice, DateOnly? TermEnd, bool NoEndDate, bool? AutoRenew);
+    private sealed record Request(DateTimeOffset CreatedAt, string Kind, string Outcome, string? Product,
+        int? Quantity = null, int? SeatDelta = null, DateOnly? RenewalDate = null, DateTimeOffset? CompletedAt = null);
+    private sealed record Devices(DateTimeOffset? ReadAt, int? Count, Activity[] Changes, bool Incomplete,
+        bool SyncFailed, bool Stale);
+    private sealed record Activity(string Kind, long Count);
+    private sealed record Azure(DateTimeOffset? ReadAt, DateOnly? DataThrough, string? Currency, decimal? Amount, bool Stale);
 
     internal static void MapCustomerReportRoutes(this IEndpointRouteBuilder app, Func<int, string, IResult> jsonMessage)
     {
         app.MapGet("/api/v1/admin/customers/{customerId:guid}/service-report", async (Guid customerId,
-            string? month, HttpContext http, PlatformDbContext db, EstimateService estimates, CancellationToken token) =>
+            string? month, HttpContext http, PlatformDbContext db, EstimateService estimates, ILicenseCommerceService orders,
+            ICustomerAdminService customers, CancellationToken token) =>
         {
             var actor = http.GetRequiredResolvedRequestContext();
             if (!actor.IsPartnerUser || !actor.Roles.Contains("Partner.Admin", StringComparer.Ordinal))
@@ -55,8 +62,8 @@ internal static class CustomerReportRoutes
                 var report = new Report(customer.Name, month!, now,
                     licenses ? await ReadSeats(db, customerId, start, token) : null,
                     licenses || prices ? await ReadLicenses(estimates, customerId, prices, now, today, token) : null,
-                    await ReadRequests(db, customerId, from, until, licenses, Enabled("azure"), Enabled("change-requests"), token),
-                    Enabled("autopilot") ? await ReadDevices(db, customerId, from, until, token) : null,
+                    await ReadRequests(db, orders, customerId, from, until, licenses, Enabled("azure"), Enabled("change-requests"), token),
+                    Enabled("autopilot") ? await ReadDevices(db, customers, customerId, from, until, now, token) : null,
                     Enabled("azure-costs") ? await ReadAzure(db, customer, start, token) : null);
                 await snapshot.CommitAsync(token);
                 return Results.Ok(report);
@@ -78,28 +85,12 @@ internal static class CustomerReportRoutes
         var prior = month.AddMonths(-1);
         var readings = await db.LicenseSeatObservations.AsNoTracking()
             .Where(s => s.CustomerId == id && (s.Month == prior || s.Month == month)).ToDictionaryAsync(s => s.Month, token);
-        (DateTimeOffset? Date, Dictionary<string, StoredSeat> Items) Read(DateOnly day)
-        {
-            if (!readings.TryGetValue(day, out var saved)) return (null, []);
-            var rows = StoredSeat.Read(saved.FormatVersion, saved.Rows);
-            var read = SubscriptionDates.LocalDate(saved.ReadAt);
-            if (read.Year != day.Year || read.Month != day.Month || rows == null ||
-                rows.Any(r => string.IsNullOrWhiteSpace(r.SubscriptionId) || r.Quantity < 0))
-                throw new InvalidDataException();
-            return (saved.ReadAt, rows.Where(r => !r.Departed).ToDictionary(r => r.SubscriptionId, StringComparer.OrdinalIgnoreCase));
-        }
-        var before = Read(prior);
-        var after = Read(month);
-        // History has no billing cycle. Compare individual subscriptions, never combine same-name offers.
-        var items = after.Items.Keys.Union(before.Items.Keys, StringComparer.OrdinalIgnoreCase).Select(key =>
-        {
-            before.Items.TryGetValue(key, out var first);
-            after.Items.TryGetValue(key, out var last);
-            var old = first == null && before.Date != null ? 0 : first?.Quantity;
-            var current = last == null && after.Date != null ? 0 : last?.Quantity;
-            return new Seat(last?.Name ?? first?.Name ?? "License subscription", old, current, current - old);
-        }).OrderBy(s => s.Name).ToArray();
-        return new(before.Date, after.Date, items);
+        SeatObservation? Read(DateOnly day) => readings.TryGetValue(day, out var saved)
+            ? LicenseRoutes.ReadSeatObservation(id, saved) : null;
+        var comparison = SeatComparison.Compare(id, Read(prior), Read(month));
+        var items = comparison.Rows.Select(row => new Seat(row.Name, row.Before.Quantity, row.After.Quantity, row.Delta)).ToArray();
+        return new(comparison.Before?.ReadAt, comparison.After?.ReadAt, items,
+            comparison.Before == null && readings.ContainsKey(prior), comparison.After == null && readings.ContainsKey(month));
     }
 
     private static async Task<Inventory> ReadLicenses(EstimateService estimates, Guid id, bool prices,
@@ -117,34 +108,37 @@ internal static class CustomerReportRoutes
                 "ONE_TIME" or "ONETIME" => "Once", _ => "Unknown"
             };
             return new License(s.Name, s.Quantity, cycle, renewal, unknown, prices ? s.Currency : null,
-                prices && s.Quantity != null ? s.Total : null);
+                prices && s.Quantity != null ? s.Total : null, end, s.NoEndDate, s.AutoRenew);
         }).OrderBy(x => x.Renewal == null).ThenBy(x => x.Renewal).ThenBy(x => x.Name).ToArray();
-        return new(estimate.SubscriptionsReadAt, estimate.LastSyncStatus == "failed", prices,
-            prices ? estimate.ListMonth : null, rows);
+        return new(estimate.SubscriptionsReadAt, estimate.LastSyncStatus?.Trim().ToLowerInvariant() is "failed" or "error", prices,
+            prices ? estimate.ListMonth : null, rows, !RenewalWorkflow.Fresh(estimate.SubscriptionsReadAt, now));
     }
 
-    private static async Task<Request[]?> ReadRequests(PlatformDbContext db, Guid id, DateTimeOffset from,
+    private static async Task<Request[]?> ReadRequests(PlatformDbContext db, ILicenseCommerceService orders, Guid id, DateTimeOffset from,
         DateTimeOffset until, bool licenses, bool azure, bool changes, CancellationToken token)
     {
         if (!licenses && !azure && !changes) return null;
         List<Request> result = [];
         if (licenses || azure)
         {
-            var actions = db.LicenseCommerceActions.Where(a => a.CustomerId == id && a.CreatedAt >= from && a.CreatedAt < until);
-            var rows = await LicenseRequestPolicy.VisibleRequests(actions, azure, !licenses)
-                .Select(a => new { a.CreatedAt, a.ActionType, a.Status }).ToListAsync(token);
+            // Project as the customer. Orders applies the Azure filter, latest decision, product lookup
+            // and renewal checks. Only the handout fields below leave this method.
+            var audience = new AuthenticatedUserContext { Customer = new() { Id = id }, CanOpenAzure = azure };
+            var rows = await orders.ListActionsAsync(id, audience, !licenses, token, (from, until));
             result.AddRange(rows.Select(a => new Request(a.CreatedAt, a.ActionType switch
             {
                 "buy" => "Order licenses", "change_quantity" => "Change seats", "suspend" => "Suspend subscription",
                 "reactivate" => "Reactivate subscription", "cancel" => "Cancel subscription",
                 "azure_plan_create" => "Create Azure plan", "azure_subscription_create" => "Create Azure subscription",
                 _ => "Subscription request"
-            }, Outcome(a.Status))));
+            }, Outcome(a), a.ProductTitle ?? (a.AzureSubscription ? "Azure subscription" : null),
+                a.RequestedQuantity, a.RequestedSeatDelta, a.Renewal?.Date,
+                a.Renewal == null && a.Status == "executed" ? a.ExecutedAt : null)));
         }
         if (changes)
         {
             var rows = await db.ChangeRequests.Where(c => c.CustomerId == id && c.CreatedAt >= from && c.CreatedAt < until)
-                .Select(c => new { c.CreatedAt, c.Kind, c.Status }).ToListAsync(token);
+                .Select(c => new { c.CreatedAt, c.Kind, c.Status, c.ProductTitle, c.CompletedAt }).ToListAsync(token);
             result.AddRange(rows.Select(c => new Request(c.CreatedAt, c.Kind switch
             {
                 "assign_license" => "Assign license", "remove_license" => "Remove license",
@@ -153,34 +147,77 @@ internal static class CustomerReportRoutes
                 "add_mailbox_member" or "remove_mailbox_member" => "Change mailbox access",
                 "add_group_member" or "remove_group_member" or "add_group_owner" or "remove_group_owner" => "Change group access",
                 _ => "Microsoft 365 change"
-            }, Outcome(c.Status))));
+            }, c.Status switch
+            {
+                "pending" => "Waiting for approval", "approved" => "Approved", "completed" => "Completed",
+                "rejected" => "Rejected", "cancelled" => "Withdrawn", _ => "Unknown"
+            }, c.ProductTitle, CompletedAt: c.CompletedAt)));
         }
         return result.OrderBy(r => r.CreatedAt).ToArray();
     }
 
-    private static string Outcome(string status) => status switch
+    // Customer Orders labels. A staff completion at renewal records scheduling, not execution.
+    internal static string Outcome(LicenseCommerceActionSummary request)
     {
-        "executed" or "completed" => "Completed", "approved" or "renewal_approved" => "Approved",
-        "rejected" => "Rejected", "cancelled" => "Withdrawn", "failed" => "Could not complete",
-        "executing" => "In progress", "pending" => "Pending",
-        _ when LicenseRequestPolicy.WaitingStates.Contains(status) => "Pending", _ => "Unknown"
-    };
+        if (request.CouldNotComplete) return "Could not complete";
+        if (request.Renewal is { } renewal) return renewal.State switch
+        {
+            "waiting" => "Waiting for approval", "approved" => "Approved", "due_soon" => "Due soon", "due" => "Due",
+            "needs_review" => "Check needed", "unconfirmed" => "Cannot be confirmed",
+            "completed" => "Scheduled", "closed" => "Closed", _ => "Unknown"
+        };
+        return request.Status switch
+        {
+            "executed" => "Completed", "approved" or "renewal_approved" => "Awaiting order",
+            "rejected" => "Rejected", "cancelled" => "Withdrawn", "failed" => "Failed",
+            "executing" => "Awaiting an update",
+            _ when LicenseRequestPolicy.WaitingStates.Contains(request.Status) => "Waiting for approval", _ => "Unknown"
+        };
+    }
 
-    private static async Task<Devices> ReadDevices(PlatformDbContext db, Guid id, DateTimeOffset from,
-        DateTimeOffset until, CancellationToken token)
+    private const string Upload = "autopilot.upload.result", Move = "autopilot.move.device_result",
+        Removal = "autopilot.partner_center.devices.removed";
+
+    private static int? SuccessfulDevices(string action, string? result, string? detail)
     {
-        var devices = await db.AutopilotPartnerCenterDevices.Where(d => d.CustomerId == id).GroupBy(d => d.CustomerId)
-            .Select(g => new { Count = g.Count(), ReadAt = g.Max(d => d.SyncedAt) }).SingleOrDefaultAsync(token);
-        var events = db.AuditEvents.Where(e => e.CustomerId == id && e.Result == "success");
-        var readAt = devices?.ReadAt ?? await events.Where(e => e.Action == "autopilot.partner_center_sync.completed")
-            .MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
-        const string upload = "autopilot.upload.result", move = "autopilot.move.device_result",
-            removal = "autopilot.partner_center.devices.removed";
-        var changes = await events.Where(e => e.CreatedAt >= from && e.CreatedAt < until &&
-                (e.Action == upload || e.Action == move || e.Action == removal)).GroupBy(e => e.Action)
-            .Select(g => new { Action = g.Key, Count = g.Count() }).OrderBy(x => x.Action).ToListAsync(token);
-        return new(readAt, readAt == null ? null : devices?.Count ?? 0, changes.Select(c =>
-            new Activity(c.Action switch { upload => "Completed uploads", move => "Devices moved", _ => "Removal operations" }, c.Count)).ToArray());
+        // Moves record one result per device. Uploads and removals can partially succeed.
+        if (action == Move) return result == "success" ? 1 : 0;
+        if (detail == null) return null;
+        try
+        {
+            using var json = JsonDocument.Parse(detail);
+            var row = json.RootElement;
+            if (row.ValueKind != JsonValueKind.Object) return null;
+            var key = action == Upload ? "Succeeded" : "succeededCount";
+            return row.TryGetProperty(key, out var number) && number.ValueKind == JsonValueKind.Number &&
+                number.TryGetInt32(out var count) && count >= 0 ? count : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static async Task<Devices> ReadDevices(PlatformDbContext db, ICustomerAdminService customers, Guid id,
+        DateTimeOffset from, DateTimeOffset until, DateTimeOffset now, CancellationToken token)
+    {
+        var customer = await customers.SelectedCustomerAsync(id, token) ?? throw new InvalidDataException();
+        var readAt = customer.AutopilotPartnerCenterLastSyncedAt;
+        var failed = customer.AutopilotPartnerCenterLastFailedAt is { } failure && (readAt == null || failure > readAt);
+        var events = db.AuditEvents.Where(e => e.CustomerId == id && e.CreatedAt >= from && e.CreatedAt < until &&
+                (e.Action == Upload || e.Action == Move || e.Action == Removal) && (e.Result == "success" || e.Result == "failure"))
+            .Select(e => new { e.Action, e.Result, e.Detail }).AsAsyncEnumerable();
+        var totals = new SortedDictionary<string, long>();
+        var incomplete = false;
+        await foreach (var e in events.WithCancellation(token))
+        {
+            if (SuccessfulDevices(e.Action, e.Result, e.Detail) is not { } succeeded)
+            {
+                incomplete = true;
+                continue;
+            }
+            var kind = e.Action switch { Upload => "Devices registered", Move => "Devices moved", _ => "Devices removed" };
+            totals[kind] = totals.GetValueOrDefault(kind) + succeeded;
+        }
+        return new(readAt, readAt == null ? null : customer.AutopilotPartnerCenterDeviceCount,
+            totals.Select(t => new Activity(t.Key, t.Value)).ToArray(), incomplete, failed, !RenewalWorkflow.Fresh(readAt, now));
     }
 
     private static async Task<Azure> ReadAzure(PlatformDbContext db, Customer customer, DateOnly month, CancellationToken token)
@@ -189,12 +226,13 @@ internal static class CustomerReportRoutes
         var billed = await (from cost in db.AzureCosts
                             join snapshot in db.AzureCostSnapshots on cost.SnapshotId equals snapshot.Id
                             where cost.CustomerId == customer.Id && snapshot.Month == month && snapshot.Billed
-                            group cost by new { snapshot.SyncedAt, snapshot.DataThrough, snapshot.Currency } into g
-                            select new { g.Key.SyncedAt, g.Key.DataThrough, g.Key.Currency, Sum = g.Sum(c => c.Cost) })
+                            group cost by new { snapshot.SyncedAt, snapshot.DataThrough, snapshot.Currency, snapshot.KeptEarlierData } into g
+                            select new { g.Key.SyncedAt, g.Key.DataThrough, g.Key.Currency, g.Key.KeptEarlierData, Sum = g.Sum(c => c.Cost) })
             .SingleOrDefaultAsync(token);
-        if (billed == null) return new(null, null, null, null);
+        if (billed == null) return new(null, null, null, null, false);
         var rate = Pricing.AzureMarkup(customer, await db.BillingSettings.AsNoTracking().SingleAsync(token));
         return new(billed.SyncedAt, billed.DataThrough, billed.Currency,
-            rate == null ? null : Pricing.RoundPrice(billed.Sum * (1 + rate.Value / 100)));
+            rate == null ? null : Pricing.RoundPrice(billed.Sum * (1 + rate.Value / 100)),
+            await AzureCostReport.IsStaleAsync(db, billed.KeptEarlierData, token));
     }
 }

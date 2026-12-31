@@ -434,15 +434,21 @@ missing, ask an administrator to [restore its registration and profile](INSTALL.
 
 As a partner administrator, open **Customers**, choose an active customer and select **Preview report**.
 Choose one of the last 24 months and select **Preview report** again. Check the customer name and dates.
-Choose **Print or save PDF** and turn off browser headers and footers to omit the console address.
-STYRIMP does not save or send a copy.
+Optionally enter up to 200 characters in **Prepared by**. This line prints under the title and stays
+in this browser tab for this customer and sign-in. Choose **Print or save PDF** and turn off browser
+headers and footers to omit the console address. STYRIMP does not save or send a copy.
 
-Seat changes compare each subscription’s last saved reading for the selected Vienna month with the
-previous month. Missing readings leave changes unknown. Requests opened that month show their current
-outcome. Devices show the latest count and successful operations recorded in STYRIMP that month.
-Upcoming renewals and estimated license prices use the latest inventory and current prices.
-The customer’s portal settings control which sections and prices appear. Provisional Azure usage
-does not count as billed usage. The report is not an invoice.
+The current month covers the period to date in Vienna. Seat changes compare each product’s last
+saved reading with the previous month. Missing or unreadable readings leave changes unknown.
+The report lists only requests opened that month, with their current outcome. **Scheduled** means
+a change was arranged for renewal. Check the date before treating the change as complete.
+
+Devices show the latest count and successful changes recorded that month, including individual
+successes in partly failed batches. Check warnings about missing results, failed updates and
+inventories older than 48 hours. Upcoming renewals and estimated totals use the latest inventory
+and current prices. The customer’s portal settings control which sections and prices appear.
+Azure excludes reservations and savings plans. Provisional usage does not count as billed usage.
+The report is not an invoice.
 
 ## End service for a customer
 

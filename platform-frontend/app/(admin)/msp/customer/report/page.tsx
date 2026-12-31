@@ -30,6 +30,6 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   const report = valid ? await loadOptionalJson<ServiceReport>(
     `/api/v1/admin/customers/${customerId}/service-report?month=${selected}`) : null
   const back = buildLinks({ variant: "admin", roles: session.user.roles, customerId }).customer
-  return <CustomerReport key={customerId + selected} customerId={customerId} back={back} months={months}
+  return <CustomerReport key={customerId + selected} customerId={customerId} signedInAt={session.user.signedInAt} back={back} months={months}
     selected={valid ? selected : months[0]} report={report?.data ?? null} invalid={!valid} />
 }

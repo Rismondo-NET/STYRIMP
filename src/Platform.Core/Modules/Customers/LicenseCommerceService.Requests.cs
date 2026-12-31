@@ -337,8 +337,9 @@ public sealed partial class LicenseCommerceService
             .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).SingleOrDefaultAsync(token);
 
     public Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId,
-        AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken)
-        => ReadActionsAsync(customerId, actor, azure, null, cancellationToken);
+        AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken,
+        (DateTimeOffset From, DateTimeOffset Until)? opened = null)
+        => ReadActionsAsync(customerId, actor, azure, null, cancellationToken, opened);
 
     private async Task<(HashSet<Guid> Unconfirmed, HashSet<Guid> ConfirmCancellation, Dictionary<Guid, VisibleLicenseChange> Visible)>
         RequestChecksAsync(IEnumerable<LicenseCommerceAction> requests, AuthenticatedUserContext actor, CancellationToken token)
@@ -374,10 +375,12 @@ public sealed partial class LicenseCommerceService
     }
 
     private async Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ReadActionsAsync(Guid customerId,
-        AuthenticatedUserContext actor, bool azure, Guid[]? ids, CancellationToken cancellationToken)
+        AuthenticatedUserContext actor, bool azure, Guid[]? ids, CancellationToken cancellationToken,
+        (DateTimeOffset From, DateTimeOffset Until)? opened = null)
     {
         var requests = dbContext.LicenseCommerceActions.AsNoTracking().Where(a => a.CustomerId == customerId);
         if (ids != null) requests = requests.Where(a => ids.Contains(a.Id));
+        if (opened is { } range) requests = requests.Where(a => a.CreatedAt >= range.From && a.CreatedAt < range.Until);
         requests = LicenseRequestPolicy.VisibleRequests(requests, actor.CanOpenAzure, azure);
         var subscriptions = LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions, actor.CanOpenAzure);
         var rows = await requests.OrderByDescending(a => a.UpdatedAt).ThenBy(a => a.Id)

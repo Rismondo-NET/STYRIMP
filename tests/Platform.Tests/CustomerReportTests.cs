@@ -92,8 +92,8 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
                 foreach (var m in new[] { 2, 3 })
                     db.LicenseSeatObservations.Add(new() { CustomerId = key, Month = new(2024, m, 1), FormatVersion = 1,
                         ReadAt = new(2024, m, 21, 12, 0, 0, TimeSpan.Zero), Rows = JsonSerializer.Serialize(new[] {
-                            new StoredSeat("private", "private:1", key == id ? "Product" : "private", m),
-                            new StoredSeat("other", "private:1", "Product", null) }) });
+                            new StoredSeat("private" + m, m == 2 ? "private:01" : "private:1", key == id ? "Product" : "private", m),
+                            new StoredSeat("other", "private:2", "Product", null) }) });
             }
             return await db.SaveChangesAsync(Token);
         });
@@ -116,11 +116,12 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
         Assert.Equal(432.21m, items.Single(x => x.GetProperty("cycle").GetString() == "Annual").GetProperty("sellingPrice").GetDecimal());
         Assert.Equal("GBP", report.GetProperty("azure").GetProperty("currency").GetString());
         Assert.Equal(33m, report.GetProperty("azure").GetProperty("amount").GetDecimal());
+        Assert.True(report.GetProperty("azure").GetProperty("stale").GetBoolean());
         Assert.Equal(1, report.GetProperty("devices").GetProperty("count").GetInt32());
         Assert.Equal(1, Assert.Single(report.GetProperty("devices").GetProperty("changes").EnumerateArray()).GetProperty("count").GetInt32());
         Assert.Equal(2, report.GetProperty("requests").GetArrayLength());
         Assert.Equal("Completed", report.GetProperty("requests")[0].GetProperty("outcome").GetString());
-        Assert.Equal("Pending", report.GetProperty("requests")[1].GetProperty("outcome").GetString());
+        Assert.Equal("Waiting for approval", report.GetProperty("requests")[1].GetProperty("outcome").GetString());
 
         await host.UseDatabaseAsync(async db =>
         {
@@ -159,7 +160,7 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
     }
 
     [Fact]
-    public async Task Missing_previous_month_never_means_zero_and_unreadable_history_is_a_failed_read()
+    public async Task Missing_previous_month_never_means_zero_and_unreadable_history_is_local_to_seats()
     {
         var id = (await host.AddCustomerAsync()).Customer.Id;
         using var admin = await host.AddPartnerAsync();
@@ -179,8 +180,174 @@ public sealed class CustomerReportTests(DatabaseFactory host) : IClassFixture<Da
             (await db.LicenseSeatObservations.SingleAsync(x => x.CustomerId == id, Token)).Rows = """{"private":true}""";
             return await db.SaveChangesAsync(Token);
         });
-        using var response = await admin.GetAsync(Path(id), Token);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.DoesNotContain("private", await response.Content.ReadAsStringAsync(Token));
+        var partial = await Read(admin, id);
+        Assert.True(partial.GetProperty("seats").GetProperty("unreadable").GetBoolean());
+        Assert.False(partial.GetProperty("seats").GetProperty("beforeUnreadable").GetBoolean());
+        Assert.Equal(JsonValueKind.Object, partial.GetProperty("licenses").ValueKind);
+        Assert.DoesNotContain("private", partial.GetRawText());
+    }
+
+    [Fact]
+    public async Task Monthly_outcomes_follow_customer_Orders_including_the_last_decision_and_scheduled_cancellations()
+    {
+        var customer = await host.AddCustomerAsync();
+        var id = customer.Customer.Id;
+        using var admin = await host.AddPartnerAsync();
+        var date = new DateTimeOffset(2024, 3, 5, 0, 0, 0, TimeSpan.Zero);
+        string[] statuses = ["draft", "pending_confirmation", "pending_approval", "blocked_provider_writes_disabled",
+            "approved", "executing", "executed", "failed", "cancelled", "rejected", "rejected", "renewal_pending",
+            "renewal_approved", "executed", "rejected"];
+        await host.UseDatabaseAsync(db =>
+        {
+            for (var i = 0; i < statuses.Length; i++)
+            {
+                var renewal = i >= 11;
+                var at = date.AddHours(i);
+                db.LicenseCommerceActions.Add(new()
+                {
+                    CustomerId = id, Status = statuses[i], CreatedAt = at, UpdatedAt = at,
+                    ActionType = renewal ? "cancel" : "buy", RequestedQuantity = renewal ? null : 8,
+                    ExecutedAt = statuses[i] == "executed" ? at.AddMinutes(2) : null,
+                    RenewalDate = renewal ? new(2024, 5, 1) : null, RenewalSeats = renewal ? 5 : null,
+                    PartnerCenterSubscriptionId = renewal ? $"private-{i}" : null,
+                    RenewalCommitmentStart = renewal ? date.AddMonths(-10) : null,
+                    Metadata = JsonSerializer.Serialize(new
+                    {
+                        productTitle = "Example plan",
+                        decisions = new[]
+                        {
+                            new { decisionType = "reject", couldNotComplete = i == 9, displayName = "private", note = "private" },
+                            new { decisionType = "reject", couldNotComplete = i == 10, displayName = "private", note = "private" }
+                        }
+                    })
+                });
+            }
+            db.LicenseCommerceActions.AddRange(
+                new LicenseCommerceAction { CustomerId = id, CreatedAt = date, ActionType = "azure_subscription_create" },
+                new LicenseCommerceAction { CustomerId = id, CreatedAt = date, ActionType = "cancel", Metadata = """{"azureSubscription":true}""" });
+            return db.SaveChangesAsync(Token);
+        });
+        var portal = (await customer.Client.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{id}/licenses/actions", Token))
+            .EnumerateArray().OrderBy(row => row.GetProperty("createdAt").GetDateTimeOffset()).ToArray();
+        var rows = (await Read(admin, id)).GetProperty("requests");
+        Assert.Equal(statuses.Length, portal.Length);
+        Assert.Equal(portal.Length, rows.GetArrayLength());
+        Assert.DoesNotContain("private", rows.GetRawText());
+        Assert.DoesNotContain("couldNotComplete", rows.GetRawText());
+        for (var i = 0; i < statuses.Length; i++)
+        {
+            var order = portal[i];
+            var row = rows[i];
+            Assert.Equal(statuses[i], order.GetProperty("status").GetString());
+            Assert.Equal("Example plan", row.GetProperty("product").GetString());
+            Assert.Equal(order.GetProperty("requestedQuantity").ToString(), row.GetProperty("quantity").ToString());
+            Assert.Equal(order.GetProperty("createdAt").ToString(), row.GetProperty("createdAt").ToString());
+            var label = order.TryGetProperty("couldNotComplete", out var incomplete) && incomplete.GetBoolean()
+                ? "Could not complete"
+                : order.GetProperty("renewal").ValueKind == JsonValueKind.Object
+                    ? order.GetProperty("renewal").GetProperty("state").GetString() switch
+                    {
+                        "needs_review" => "Check needed", "completed" => "Scheduled", "closed" => "Closed",
+                        _ => throw new InvalidDataException()
+                    }
+                    : statuses[i] switch
+                    {
+                        "approved" => "Awaiting order", "executing" => "Awaiting an update",
+                        "executed" => "Completed", "failed" => "Failed", "cancelled" => "Withdrawn",
+                        "rejected" => "Rejected", _ => "Waiting for approval"
+                    };
+            Assert.Equal(label, row.GetProperty("outcome").GetString());
+        }
+        Assert.Equal("Rejected", rows[9].GetProperty("outcome").GetString());
+        Assert.Equal("Could not complete", rows[10].GetProperty("outcome").GetString());
+        Assert.Equal("Scheduled", rows[13].GetProperty("outcome").GetString());
+        Assert.Equal("2024-05-01", rows[13].GetProperty("renewalDate").GetString());
+        Assert.Equal(JsonValueKind.Null, rows[13].GetProperty("completedAt").ValueKind);
+        Assert.Empty(host.PartnerCenter.Calls);
+    }
+
+    [Fact]
+    public async Task Partly_failed_batches_count_individual_successes_and_unreadable_details_warn()
+    {
+        var sync = DateTimeOffset.UtcNow.AddDays(-3);
+        var id = (await host.AddCustomerAsync(configure: c =>
+        {
+            c.LicensesLastSyncSuccessAt = sync;
+            c.LicensesLastSyncStatus = "failed";
+        })).Customer.Id;
+        using var admin = await host.AddPartnerAsync();
+        await host.UseDatabaseAsync(db =>
+        {
+            void Event(string action, string result, string detail, DateTimeOffset? at = null) =>
+                db.AuditEvents.Add(new() { CustomerId = id, Action = "autopilot." + action, Result = result,
+                    Detail = detail, CreatedAt = at ?? new DateTimeOffset(2024, 3, 15, 0, 0, 0, TimeSpan.Zero) });
+            Event("partner_center_sync.completed", "success", "{}", sync);
+            Event("partner_center_sync.failed", "failure", "{}", sync.AddHours(1));
+            Event("upload.result", "failure", """{"Succeeded":49,"Failed":1}""");
+            Event("upload.result", "success", """{"Succeeded":2,"Failed":0}""");
+            Event("partner_center.devices.removed", "requested", "{}");
+            Event("partner_center.devices.removed", "failure", """{"succeededCount":8,"failedCount":4}""");
+            Event("partner_center.devices.removed", "success", """{"succeededCount":10}""");
+            Event("move.device_result", "success", "{}");
+            Event("move.device_result", "failure", "{}");
+            return db.SaveChangesAsync(Token);
+        });
+        var data = await Read(admin, id);
+        var devices = data.GetProperty("devices");
+        Assert.False(devices.GetProperty("incomplete").GetBoolean());
+        Assert.Equal(0, devices.GetProperty("count").GetInt32());
+        foreach (var section in new[] { "devices", "licenses" })
+        {
+            Assert.True(data.GetProperty(section).GetProperty("stale").GetBoolean());
+            Assert.True(data.GetProperty(section).GetProperty("syncFailed").GetBoolean());
+        }
+        var totals = devices.GetProperty("changes").EnumerateArray().ToDictionary(c => c.GetProperty("kind").GetString()!,
+            c => c.GetProperty("count").GetInt32());
+        Assert.Equal(51, totals["Devices registered"]);
+        Assert.Equal(18, totals["Devices removed"]);
+        Assert.Equal(1, totals["Devices moved"]);
+        await host.UseDatabaseAsync(db =>
+        {
+            db.AuditEvents.Add(new() { CustomerId = id, Action = "autopilot.upload.result", Result = "failure",
+                Detail = """{"Succeeded":"private"}""", CreatedAt = new(2024, 3, 17, 0, 0, 0, TimeSpan.Zero) });
+            return db.SaveChangesAsync(Token);
+        });
+        Assert.True((await Read(admin, id)).GetProperty("devices").GetProperty("incomplete").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Billing_without_licenses_keeps_the_customer_estimate_and_distinguishes_term_end_states()
+    {
+        var sync = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var id = (await host.AddCustomerAsync(configure: c =>
+        {
+            c.AllowedModules = ["costs"];
+            c.LicensesLastSyncSuccessAt = sync;
+        })).Customer.Id;
+        using var admin = await host.AddPartnerAsync();
+        await host.UseDatabaseAsync(db =>
+        {
+            void Add(string name, bool? renew, DateTimeOffset? end) =>
+                db.LicenseSubscriptions.Add(new() { CustomerId = id, PartnerCenterSubscriptionId = name, FriendlyName = name,
+                    AutoRenewEnabled = renew, CommitmentEndAt = end, Status = "active", LastSeenAt = sync });
+            Add("Off", false, sync.AddMonths(1));
+            Add("Past", true, sync.AddMonths(-1));
+            Add("Unknown", null, null);
+            Add("Unlimited", true, new(9999, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            return db.SaveChangesAsync(Token);
+        });
+        var data = await Read(admin, id);
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("seats").ValueKind);
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("requests").ValueKind);
+        var licenses = data.GetProperty("licenses");
+        Assert.True(licenses.GetProperty("showPrices").GetBoolean());
+        Assert.False(licenses.GetProperty("stale").GetBoolean());
+        var lines = licenses.GetProperty("items").EnumerateArray().ToDictionary(row => row.GetProperty("name").GetString()!);
+        Assert.All(lines.Values, row => Assert.Equal(JsonValueKind.Null, row.GetProperty("renewal").ValueKind));
+        Assert.False(lines["Off"].GetProperty("autoRenew").GetBoolean());
+        Assert.Equal(sync.AddMonths(1).ToString("yyyy-MM-dd"), lines["Off"].GetProperty("termEnd").GetString());
+        Assert.True(lines["Past"].GetProperty("renewalUnknown").GetBoolean());
+        Assert.True(lines["Unknown"].GetProperty("renewalUnknown").GetBoolean());
+        Assert.True(lines["Unlimited"].GetProperty("noEndDate").GetBoolean());
     }
 }

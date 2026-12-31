@@ -19,6 +19,9 @@
   color: var(--muted-foreground);
   font-size: var(--font-size-label);
 }
+.sender { flex-basis: 100%; }
+.sender input { flex: 1 1 16rem; min-width: 0; }
+.sender input,
 .controls select {
   max-width: 100%;
   min-height: 36px;
@@ -62,15 +65,22 @@
 .sheet th:first-child,
 .sheet td:first-child { text-align: left; }
 .sheet td span { display: none; }
+.sheet td:not(:first-child) div,
+.amount { white-space: nowrap; overflow-wrap: normal; }
+.sheet footer {
+  margin-top: var(--space-6);
+  color: var(--muted-foreground);
+  font-size: var(--font-size-label);
+  break-before: avoid;
+}
 
 @media screen and (max-width: 760px) {
   .page { padding: var(--space-4) var(--space-3); }
   .sheet { padding: var(--space-4); }
   .controls a { flex-basis: 100%; }
+  .sender input,
   .controls select,
   .controls button { min-height: 44px; }
-}
-@media screen and (max-width: 600px) {
   .sheet thead {
     position: absolute;
     width: 1px;
@@ -84,13 +94,15 @@
   .sheet tr { padding: var(--space-2) 0; border-top: 1px solid var(--table-row-border); }
   .sheet td,
   .sheet td:first-child {
-    display: grid;
-    grid-template-columns: 2fr 3fr;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
     gap: var(--space-2);
     border: 0;
     padding: var(--space-1) 0;
     text-align: right;
   }
+  .sheet td:first-child > div { flex: 1 1 50%; min-width: 0; }
   .sheet td span { display: block; text-align: left; color: var(--muted-foreground); }
 }
 
@@ -106,6 +118,8 @@
   .page > p { display: none; }
   .page,
   .sheet { padding: 0; margin: 0; border: 0; max-width: none; }
+  .sheet table { font-size: var(--font-size-label); }
+  .sheet th, .sheet td { padding: var(--space-1); }
   .sheet header, .sheet tr { break-inside: avoid; }
   .sheet h2, .sheet p, .sheet thead { break-after: avoid; }
   .sheet thead { display: table-header-group; }

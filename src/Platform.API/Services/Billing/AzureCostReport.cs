@@ -30,6 +30,12 @@ internal static class AzureCostReport
         }).ToArray();
     }
 
+    internal static async Task<bool> IsStaleAsync(PlatformDbContext db, bool keptEarlierData, CancellationToken token)
+    {
+        var success = await db.Set<Platform.Core.Entities.AzureCostSync>().Select(x => x.LastSuccessAt).SingleAsync(token);
+        return keptEarlierData || success == null || success < DateTimeOffset.UtcNow.AddHours(-48);
+    }
+
     internal static async Task<IResult> ReadAsync(PlatformDbContext db, Guid customerId, string? month, string? subscriptionId, bool partner, CancellationToken token)
     {
         if (month != null && !DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture,
@@ -61,8 +67,7 @@ internal static class AzureCostReport
             selectedId = id;
             selected = own.Where(x => x.AzureSubscriptionId == id);
         }
-        var success = await db.Set<Platform.Core.Entities.AzureCostSync>().Select(x => x.LastSuccessAt).SingleAsync(token);
-        var stale = snapshot.KeptEarlierData || success == null || success < DateTimeOffset.UtcNow.AddHours(-48);
+        var stale = await IsStaleAsync(db, snapshot.KeptEarlierData, token);
         var previous = snapshots.ElementAtOrDefault(index + 1);
         decimal? previousCost = null;
         if (previous != null && previous.Month.AddMonths(1) == snapshot.Month && previous.Currency == snapshot.Currency)

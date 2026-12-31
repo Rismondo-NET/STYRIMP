@@ -313,23 +313,35 @@ The result contains `customer` (display name), `month`, `asOf` (UTC) and the nul
 below. A section outside the customer’s effective modules is null. Unknown numbers and dates
 are null. All reads use one database snapshot.
 
-- `seats` (licenses) has `beforeAt`, `readAt` and `items` of `name`, `before`, `after`, `change`.
-  Each row compares one active seat subscription between the previous and selected months’
-  last saved readings. Absence from a complete reading counts as zero. Missing readings
-  leave the corresponding quantity and net change unknown.
-- `licenses` (licenses or costs) has `readAt`, `syncFailed`, `showPrices`, `listMonth` and `items`
-  of `name`, `quantity`, `cycle`, `renewal`, `renewalUnknown`, `currency`, `sellingPrice`.
-  These are the latest active non-Azure subscriptions. Upcoming dates use the auto-renew
-  setting. Only `costs` enables current estimated selling totals per subscription and billing
-  cycle before tax, currency and list month. The store’s `prices` switch alone does not.
-- `requests` lists `createdAt`, `kind` and current `outcome` for saved requests opened that
-  month in enabled areas (`licenses`, `azure`, `change-requests`). No free-text notes or people.
-- `devices` (autopilot) has the latest `readAt`, `count` and monthly `changes` of `kind` and
-  `count` for successful upload operations, individual moves and removal operations in STYRIMP.
-  These events cannot establish historical device counts.
-- `azure` (azure-costs) has `readAt`, `dataThrough`, `currency` and estimated selling `amount`
-  before tax for this customer’s billed usage that month. Without a billed snapshot containing
-  this customer, all four are null. Current provisional exports never supply a billed amount.
+- `seats` (licenses) has `beforeAt`, `readAt`, `beforeUnreadable`, `unreadable` and `items`
+  of `name`, `before`, `after`, `change`. As in Compare monthly seats, each row compares a
+  product across the last saved readings of the previous and selected months. Replacing
+  a subscription for the same product does not create an extra change. Missing or unreadable
+  readings leave the corresponding quantity and net change unknown. An unreadable reading
+  sets the matching flag and leaves the other sections available.
+- `licenses` (licenses or costs) has `readAt`, `syncFailed`, `stale`, `showPrices`, `listMonth` and
+  `items` of `name`, `quantity`, `cycle`, `renewal`, `renewalUnknown`, `termEnd`, `noEndDate`,
+  `autoRenew`, `currency`, `sellingPrice`. These are the latest active non-Azure subscriptions.
+  Only future or current term dates with auto-renew on appear in `renewal`. Only `costs`
+  enables current estimated totals per subscription and billing cycle before tax, currency
+  and list month. The store’s `prices` switch alone does not.
+- `requests` lists `createdAt`, `kind`, current `outcome` and nullable `product`, `quantity`,
+  `seatDelta`, `renewalDate` and `completedAt` for saved requests opened that month in enabled
+  areas (`licenses`, `azure`, `change-requests`). The latest decision distinguishes **Could not
+  complete** from **Rejected**. A change marked complete at renewal shows **Scheduled**
+  with the requested renewal date. For immediate changes `completedAt` records completion
+  in STYRIMP. No free-text notes or people are included.
+- `devices` (autopilot) has the latest `readAt`, `count`, `syncFailed`, `stale`, `incomplete` and
+  monthly `changes` of `kind` and `count`. Counts include successful device registrations,
+  moves and removals, including successes within partly failed batches. Unreadable results
+  set `incomplete`. These events cannot establish historical device counts. Both inventories
+  set `stale` for a missing read, a future read or a read older than 48 hours.
+- `azure` (azure-costs) has `readAt`, `dataThrough`, `currency` and estimated `amount` before tax
+  for this customer’s billed usage that month, excluding reservations and savings plans.
+  Without a billed snapshot containing this customer, all four are null. Current provisional
+  exports never supply a billed amount. With a snapshot, `stale` follows the Azure costs page.
+
+The optional **Prepared by** text stays in the browser and is never part of this API.
 
 ## Provider error handling
 
