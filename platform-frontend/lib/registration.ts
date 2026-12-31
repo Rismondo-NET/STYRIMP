@@ -57,6 +57,11 @@ function identity(row: Row) {
   return ""
 }
 
+// An empty row, an automatic group selection or typing and erasing a value loses nothing.
+export function hasDeviceDetails(rows: Row[], name: string) {
+  return Boolean(name.trim()) || rows.some(row => row.edited && columns.some(field => row[field].trim()))
+}
+
 export function validate(rows: Row[]) {
   const keys = rows.map(identity)
   const counts = new Map<string, number>()

@@ -1,11 +1,13 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react"
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react"
 import { CheckCircle2, ChevronDown, Expand, Minimize2, Plus, ScanLine, Undo2, Upload } from "lucide-react"
 import Modal from "@/components/ui/modal"
 import { Button } from "@/components/ui/button"
+import { useLeaveGuard } from "@/components/ui/useLeaveGuard"
+import { requestLeave } from "@/lib/leave"
 import { useBusy } from "@/lib/busy"
 import { formatDateTime } from "@/lib/datetime"
 import { notConfirmed, retrySeconds } from "@/lib/autopilot-operations"
-import { blank, decodeCsv, editRow, insertRows, maxBytes, maxRows, refusals, registrationCsv, validate, type Field, type Mode, type Row } from "@/lib/registration"
+import { blank, decodeCsv, editRow, hasDeviceDetails, insertRows, maxBytes, maxRows, refusals, registrationCsv, validate, type Field, type Mode, type Row } from "@/lib/registration"
 import type { ApiErrorResponse, AutopilotDeviceGroup, AutopilotTrackedWriteResponse } from "@/types/autopilot"
 import { RegistrationGrid } from "./RegistrationGrid"
 import styles from "./registration.module.css"
@@ -25,15 +27,26 @@ type Props = {
   refresh: () => Promise<boolean | undefined>
   uncertain: () => void
   operations?: (id: string) => void
-  resume: (label: string) => void
 }
 const modes = { serial: "Serial + manufacturer + model", hardwareHash: "Hardware hash", windowsProductId: "Windows product ID" }
 const initial = () => [blank("serial")]
 
-export function Registration({ ref, groups, customer, create, upload, enabled, loading, request, base, refresh, uncertain, operations, resume }: Props) {
-  const [open, setOpen] = useState(false)
+export function Registration({ ref, ...props }: Props) {
+  const [target, setTarget] = useState<string>()
+  const close = useCallback(() => setTarget(undefined), [])
+  useImperativeHandle(ref, () => ({
+    open(id) {
+      setTarget(current => current ?? id ?? (props.upload && props.groups.length === 1 ? props.groups[0].deviceGroupId : ""))
+    },
+  }))
+  return target === undefined ? null : <Editor {...props} initialTarget={target} close={close} />
+}
+
+// Unmounting the editor releases the rows, file input, undo history and any pending confirmation.
+function Editor({ initialTarget, close, groups, customer, create, upload, enabled, loading, request, base, refresh, uncertain, operations }:
+    Omit<Props, "ref"> & { initialTarget: string; close: () => void }) {
   const [wide, setWide] = useState(false)
-  const [target, setTarget] = useState("")
+  const [target, setTarget] = useState(initialTarget)
   const [name, setName] = useState("")
   const [pending, setPending] = useState<string>()
   const [clear, setClear] = useState(false)
@@ -48,6 +61,12 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
   const [notice, setNotice] = useState("")
   const [unknown, setUnknown] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [reading, setReading] = useState(false)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [result, setResult] = useState<{ id: string; summary: string; completed: boolean }>()
   const [templates, setTemplates] = useState(false)
   const file = useRef<HTMLInputElement>(null)
@@ -57,8 +76,9 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
   const checks = useMemo(() => validate(rows), [rows])
   const complete = checks.filter(check => check?.message === "").length
   const fix = checks.filter(check => check?.message).length
-  const hasRows = Boolean(complete + fix)
-  const dirty = Boolean(hasRows || name || undo || unknown)
+  const dirty = reading || unknown || hasDeviceDetails(rows, name)
+  const { dialog, rememberField, keep, discard } = useLeaveGuard(dirty, busy, close)
+  const leave = () => requestLeave(close)
   const creating = target === NEW_GROUP
   const groupName = name.trim()
   const duplicate = creating && groupName && groups.some(group =>
@@ -66,20 +86,13 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
   const group = groups.find(item => item.deviceGroupId === target)
   const destination = creating ? groupName || "New device group" : group?.deviceGroupName || "Choose a group"
   const valid = creating ? create && Boolean(groupName) && !duplicate : upload && Boolean(group)
-  const ready = !retryAt && enabled && valid && complete > 0 && !fix && !busy && !unknown
+  const ready = !retryAt && enabled && valid && complete > 0 && !fix && !busy && !reading && !unknown
 
   useEffect(() => {
     if (!retryAt) return
     const timer = window.setTimeout(() => setRetryAt(0), Math.max(0, retryAt - Date.now()))
     return () => window.clearTimeout(timer)
   }, [retryAt])
-
-  useEffect(() => {
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true }
-    window.addEventListener("beforeunload", warn)
-    return () => window.removeEventListener("beforeunload", warn)
-  }, [dirty])
 
   function reset() {
     setRows(initial()); setUndo(undefined); setName(""); setMode("serial"); setTarget(""); setReuse(true); setWide(false)
@@ -88,24 +101,8 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
 
   function choose(id: string) {
     if (id === target) return
-    if (hasRows || undo || name) setPending(id)
+    if (dirty || undo) setPending(id)
     else { setTarget(id); setError("") }
-  }
-
-  useImperativeHandle(ref, () => ({
-    open(id) {
-      if (!dirty) {
-        reset()
-        setTarget(id ?? (upload && groups.length === 1 ? groups[0].deviceGroupId : ""))
-      } else if (id !== undefined && !unknown) choose(id)
-      setOpen(true)
-    },
-  }))
-
-  function close() {
-    if (busy) return
-    setOpen(false); setResult(undefined); setPending(undefined); setClear(false); setTemplates(false)
-    resume(dirty ? destination : "")
   }
 
   function replace(next: Row[], label = "") {
@@ -136,13 +133,14 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
     if (!input || locked.current || unknown) return
     if (!/\.csv$/i.test(input.name)) { setError("Choose a CSV file. For Excel, copy the cells and paste them into the list."); return }
     locked.current = true
-    setBusy(true)
+    setReading(true)
     try {
       const bytes = await input.arrayBuffer().catch(() => null)
+      if (!mounted.current) return
       if (!bytes) setError("Could not read the file. Save it as UTF-8 CSV and try again.")
       else insert(decodeCsv(bytes))
     } catch (reason) { setError((reason as Error).message) }
-    finally { locked.current = false; setBusy(false) }
+    finally { locked.current = false; setReading(false) }
   }
 
   async function submit() {
@@ -160,6 +158,7 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
     try {
       const response = await request(base + "/device-groups" + (creating ? "" : "/" + encodeURIComponent(target) + "/devices/upload"), { method: "POST", body })
       const data: ApiErrorResponse & Partial<AutopilotTrackedWriteResponse> = await response.json().catch(() => null) ?? {}
+      if (!mounted.current) return
       if (!data || notConfirmed(response.status, data) || data.error?.code === "PARTNER_CENTER_RESULT_UNKNOWN") throw new Error()
       if (!response.ok) {
         if (response.status === 429) {
@@ -178,8 +177,8 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
       }
       if (!data.operationId && !["accepted", "success", "completed"].includes(data.status ?? "")) throw new Error()
       setResult({ completed: data.status === "completed" || data.status === "success", id: data.operationId ?? "", summary: destination + " · " + complete + (complete === 1 ? " device" : " devices") })
-      reset(); resume(""); refresh()
-    } catch { setUnknown(true); uncertain() }
+      reset(); refresh()
+    } catch { if (mounted.current) { setUnknown(true); uncertain() } }
     finally { locked.current = false; setBusy(false) }
   }
 
@@ -188,17 +187,26 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
     const refreshed = await refresh()
     setBusy(false)
     if (refreshed) { setUnknown(false); setError("") }
-    else setError("Could not refresh all device groups. Keep the draft locked and check again.")
+    else setError("Could not refresh all device groups. Keep the form locked and check again.")
   }
 
-  if (!open) return null
   const action = !complete ? "Register devices" : (creating ? "Create group and register " : "Register ") + complete + (complete === 1 ? " device" : " devices")
   const confirming = pending !== undefined || clear
   const nextName = groups.find(item => item.deviceGroupId === pending)?.deviceGroupName || "a new device group"
-  return <Modal title={result ? result.completed ? "Registration checked" : "Request accepted" : creating ? "Create device group" : "Register devices"}
+  return <>
+    <dialog ref={dialog} className={styles.discard} role="alertdialog" aria-labelledby="discard-device-title"
+      aria-describedby="discard-device-description" onCancel={event => { event.preventDefault(); keep() }}>
+      <h3 id="discard-device-title">Discard the device details?</h3>
+      <p id="discard-device-description">{unknown ? "The registration result is unknown. Check Operations and Partner Center before registering again." : "You will lose the details you entered or imported."}</p>
+      <div>
+        <Button autoFocus variant="outline" onClick={keep}>Keep editing</Button>
+        <Button variant="destructive" onClick={discard}>Discard details</Button>
+      </div>
+    </dialog>
+  <Modal title={result ? result.completed ? "Registration checked" : "Request accepted" : creating ? "Create device group" : "Register devices"}
     description={[customer, "Windows Autopilot"].filter(Boolean).join(" · ")}
     className={styles.dialog + (wide && !result && !confirming ? " " + styles.wide : "")}
-    onClose={close} isBusy={busy} dirty={dirty || undefined} dismissible
+    onClose={leave} isBusy={busy} dirty={false} dismissible
     headerAction={!result && !confirming && <Button variant="ghost" size="sm" onMouseDown={event => event.preventDefault()} onClick={() => setWide(!wide)}>
             {wide ? <><Minimize2 />Modal</> : <><Expand />Expand</>}
           </Button>}
@@ -213,28 +221,30 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
           replace(rows.map(row => ({ ...row, refusal: undefined })))
           if (pending !== NEW_GROUP) setName("")
           setTarget(pending!); setPending(undefined)
-        }}>Move draft</Button>
+        }}>Keep details</Button>
       </>}
     </> : <>
       <div className={styles.summary}><strong>{destination}</strong><span>{complete} complete · {fix} to fix</span></div>
-      <Button className={styles.closeDraft} variant="ghost" disabled={busy} onClick={close}>Close draft</Button>
-      <Button disabled={!ready} onClick={submit}>{busy ? "Working…" : action}</Button>
+      <Button className={styles.closeEditor} variant="ghost" disabled={busy} onClick={leave}>Close registration</Button>
+      <Button disabled={!ready} onClick={submit}>{busy ? "Working…" : reading ? "Reading file…" : action}</Button>
     </>}>
     {result ? <div className={styles.result}><CheckCircle2 size={32} /><h3>{result.completed ? "Check finished" : "Accepted, not yet registered"}</h3>
       <p>{result.summary}</p><p>{operations && result.id ? "Check Operations for each device’s result." : "Check Partner Center for the final registration results."}</p></div>
     : confirming ? <div className={styles.question}>
       <h3>{clear ? "Clear all rows?" : "Keep these devices?"}</h3>
-      <p>{clear ? "You can undo this before editing again." : `Move the draft${target && (creating || group) ? " from " + destination : ""} to ${nextName}, or discard the draft and start empty.`}</p>
-    </div> : <div className={styles.editor} onDragOver={event => event.preventDefault()} onDrop={event => {
+      <p>{clear ? "You can undo this before editing again." : `Use these device details for ${nextName}, or start with an empty list.`}</p>
+    </div> : <div className={styles.editor} data-allow-commands onFocusCapture={event => rememberField(event.target)}
+      onDragOver={event => event.preventDefault()} onDrop={event => {
       event.preventDefault()
       if (event.dataTransfer.files.length > 1) setError("Import one CSV file at a time.")
       else void importFile(event.dataTransfer.files[0])
     }}>
       {unknown && <div className="notice-banner notice-banner-warning" role="alert">
-        <p>Registration outcome unknown. Check Partner Center and Operations before sending again. This draft is locked to prevent a duplicate request.</p>
-        <Button variant="outline" disabled={busy || loading} onClick={unlock}>I checked both · unlock draft</Button>
+        <p>Registration outcome unknown. Check Partner Center and Operations before sending again. This form is locked to prevent a duplicate request.</p>
+        <Button variant="outline" disabled={busy || loading} onClick={unlock}>I checked both · unlock form</Button>
       </div>}
-      <fieldset disabled={busy || unknown} className={styles.controls}>
+      {busy && !unknown && <p role="status">Sending registration. Stay on this page until it finishes. If interrupted, check Operations before trying again.</p>}
+      <fieldset disabled={busy || reading || unknown} className={styles.controls}>
         <div className={styles.pair}>
           <label>Device group<select className="ui-input" id="add-device-group" value={group || creating ? target : ""} onChange={event => choose(event.target.value)}>
             <option value="" disabled>Choose a group</option>
@@ -302,4 +312,5 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
       </fieldset>
     </div>}
   </Modal>
+  </>
 }
