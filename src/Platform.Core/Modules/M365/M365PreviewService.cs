@@ -65,7 +65,11 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
     private const string HashVersion = "m365-preview-1";
     private static readonly string[] Kinds = ["assign_license", "disable_user", "create_user"];
 
-    public async Task<M365PreviewSnapshot> PreviewAsync(M365PreviewRequest request, CancellationToken cancellationToken)
+    public Task<M365PreviewSnapshot> PreviewAsync(M365PreviewRequest request, CancellationToken cancellationToken) =>
+        EvaluateAsync(request, null, cancellationToken);
+
+    // The offline changes check only their own kind. Keep enable_user out of the general preview.
+    internal async Task<M365PreviewSnapshot> EvaluateAsync(M365PreviewRequest request, string? requiredKind, CancellationToken cancellationToken)
     {
         // The oldest moment the data can come from, so the age check never flatters a slow read.
         var readAt = (clock ?? TimeProvider.System).GetUtcNow();
@@ -73,7 +77,7 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
         var tenantOk = Guid.TryParse(request.TenantId, out var tenant) && tenant != Guid.Empty;
         var state = new Evaluation(tenantOk ? tenant.ToString("D") : request.TenantId.Trim().ToLowerInvariant(), cancellationToken);
 
-        if (!Kinds.Contains(request.Kind, StringComparer.Ordinal))
+        if (requiredKind is null ? !Kinds.Contains(request.Kind, StringComparer.Ordinal) : request.Kind != requiredKind)
             state.Refuse("kind_not_supported", "STYRIMP cannot preview this kind of change yet.");
         if (!tenantOk) state.Refuse("tenant_invalid", "The customer's Microsoft 365 tenant is not known. Check the customer record.");
         if (request.CustomerId == Guid.Empty) state.Refuse("customer_invalid", "The customer is not known.");
@@ -90,8 +94,9 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
             switch (request.Kind)
             {
                 case "assign_license": await AssignLicenseAsync(state, request, address); break;
-                case "disable_user": await DisableUserAsync(state, request, address); break;
-                default: await CreateUserAsync(state, address, name!); break;
+                case "disable_user" or "enable_user": await SignInAsync(state, request, address); break;
+                case "create_user": await CreateUserAsync(state, address, name!); break;
+                default: state.Refuse("kind_not_supported", "STYRIMP cannot preview this kind of change yet."); break;
             }
         }
 
@@ -190,12 +195,15 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
         s.Impact = $"Assigns one {sku.Label} seat to {address}. {free} of {sku.Enabled} seats free before, {free - 1} after. Nothing is bought.";
     }
 
-    private async Task DisableUserAsync(Evaluation s, M365PreviewRequest r, string address)
+    private async Task SignInAsync(Evaluation s, M365PreviewRequest r, string address)
     {
         var userId = await s.Read(t => provider.FindUserAsync(s.Tenant, address, t));
         if (s.Failed) return;
         if (userId == Guid.Empty) { s.Unusable(); return; }
-        s.Impact = $"{address} cannot sign in to this customer's tenant afterwards. Apps that are already open can keep working for a while. Mailbox, files and licenses stay. Undo: unblock.";
+        var unblock = r.Kind == "enable_user";
+        s.Impact = unblock
+            ? $"{address} can sign in to this customer's tenant again. Mailbox, files and licenses stay."
+            : $"{address} cannot sign in to this customer's tenant afterwards. Apps that are already open can keep working for a while. Mailbox, files and licenses stay. Undo: unblock.";
         if (userId is not { } user)
         {
             s.Refuse("user_not_found", "This address is not a user of the customer's Microsoft 365 tenant.");
@@ -205,19 +213,29 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
 
         var details = await s.Read(t => provider.GetUserStateAsync(s.Tenant, user, t));
         if (s.Failed) return;
+        if (unblock)
+        {
+            var type = details?.UserType ?? M365UserType.Unknown;
+            s.Facts["user_type"] = type.ToString();
+            if (type == M365UserType.Guest) s.Refuse("user_is_guest", "Only members of this customer's directory can be unblocked here.");
+            else if (type != M365UserType.Member) s.Refuse("user_type_unknown", "Microsoft did not say whether the user is a member or a guest.");
+        }
         if (details?.AccountEnabled is not { } enabled)
             s.Refuse("account_state_unknown", "Microsoft did not say whether the account is enabled.");
         else
         {
             s.Facts["account_enabled"] = Yes(enabled);
-            if (!enabled) s.Refuse("already_disabled", "The account is already blocked from signing in.");
+            if (unblock && enabled) s.Refuse("already_enabled", "The account is already enabled for sign-in.");
+            if (!unblock && !enabled) s.Refuse("already_disabled", "The account is already blocked from signing in.");
         }
         if (details?.OnPremisesSynced is not { } synced)
             s.Refuse("sync_state_unknown", "Microsoft did not say whether the account is synchronised from an on-premises directory.");
         else
         {
             s.Facts["synced"] = Yes(synced);
-            if (synced) s.Refuse("synced_from_onprem", "The account is managed in the customer's on-premises directory. Block it there.");
+            if (synced) s.Refuse("synced_from_onprem", unblock
+                ? "The account is managed in the customer's on-premises directory. Unblock it there."
+                : "The account is managed in the customer's on-premises directory. Block it there.");
         }
 
         var roles = await s.Read(t => provider.GetDirectRolesAsync(s.Tenant, user, t));
@@ -226,7 +244,9 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
         else
         {
             s.Facts["roles"] = JsonSerializer.Serialize(roles.Order(StringComparer.Ordinal).ToArray());
-            if (roles.Count > 0) s.Refuse("has_directory_role", "The user holds a directory role. Blocking an administrator needs a person with the right to do so in Microsoft 365.");
+            if (roles.Count > 0) s.Refuse("has_directory_role", unblock
+                ? "The user holds a directory role. Ask an authorised administrator to review access in Microsoft 365."
+                : "The user holds a directory role. Blocking an administrator needs a person with the right to do so in Microsoft 365.");
         }
 
         var groups = await s.Read(t => provider.GetRoleAssignableGroupsAsync(s.Tenant, user, t));
@@ -237,6 +257,8 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
             s.Facts["role_groups"] = JsonSerializer.Serialize(groups.Order(StringComparer.Ordinal).ToArray());
             if (groups.Count > 0) s.Refuse("in_role_assignable_group", "The user belongs to a group that grants directory roles.");
         }
+
+        if (unblock) return;
 
         if (r.AuthorObjectId is not { } author || author == Guid.Empty)
             s.Refuse("author_unknown", "STYRIMP cannot tell which account wrote this request, so it cannot rule out blocking its author.");

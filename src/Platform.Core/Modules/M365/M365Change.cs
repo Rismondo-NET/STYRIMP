@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Platform.Core.Modules.M365;
 
 /// <summary>
@@ -18,26 +20,64 @@ public interface IM365Writer
 }
 
 /// <summary>A confirmed change, the tenant that confirmed it and, for a new user, the object ID.</summary>
-public sealed record M365Written(string TenantId, Guid? ObjectId = null, string? RequestId = null);
-
-/// <summary>The initial password must be changed at the first sign-in. It never appears in text output of this record.</summary>
-public sealed record M365NewUser(string Address, string DisplayName, string InitialPassword)
+public sealed record M365Written(string TenantId, Guid? ObjectId = null, string? RequestId = null)
 {
-    public override string ToString() => $"{nameof(M365NewUser)} {{ Address = {Address} }}";
+    // The primary write succeeded. Never retry a block because its second step was not confirmed.
+    public bool RevocationUnconfirmed { get; init; }
+    public string? Warning => RevocationUnconfirmed ? BlockSignInChange.RevocationWarning : null;
+
+    // Only the immediate caller receives this handle. Never journal it or reconstruct it on readback.
+    [JsonIgnore] public M365OneTimePassword? InitialPassword { get; internal init; }
+}
+
+/// <summary>The writer takes the initial password once and must require a change at the first sign-in.</summary>
+public sealed class M365NewUser(string address, string displayName, string initialPassword)
+{
+    public string Address { get; } = address;
+    public string DisplayName { get; } = displayName;
+    public bool ForceChangePasswordNextSignIn => true;
+    [JsonIgnore] public M365OneTimePassword InitialPassword { get; } = new(initialPassword);
+}
+
+/// <summary>Separate handles for the writer and the confirmed handover. No readable property for structured logging.</summary>
+public sealed class M365OneTimePassword
+{
+    private readonly object gate = new();
+    private string? value;
+
+    internal M365OneTimePassword(string password) => value = password;
+
+    public string? Take()
+    {
+        lock (gate)
+        {
+            var password = value;
+            value = null;
+            return password;
+        }
+    }
+
+    public override string ToString() => "[redacted]";
 }
 
 /// <summary>Only <c>Unconfirmed</c> leaves open whether the change happened. It must be read back and never repeated blindly.</summary>
 public enum M365WriteFault { Unconfirmed = 0, Throttled, Forbidden, ConsentMissing, NoFreeSeat, Rejected }
 
-public sealed class M365WriteException(M365WriteFault fault, TimeSpan? retryAfter = null)
-    : Exception($"Microsoft 365 change failed: {fault}.")
+public sealed class M365WriteException : Exception
 {
-    public M365WriteFault Fault { get; } = fault;
-    public TimeSpan? RetryAfter { get; } = retryAfter;
+    public M365WriteException(M365WriteFault fault, TimeSpan? retryAfter = null)
+        : base($"Microsoft 365 change failed: {fault}.") => (Fault, RetryAfter) = (fault, retryAfter);
+
+    private M365WriteException() : base(CreateUserChange.PasswordLostMessage) => Fault = M365WriteFault.Unconfirmed;
+
+    internal static M365WriteException UnconfirmedCreation() => new();
+
+    public M365WriteFault Fault { get; }
+    public TimeSpan? RetryAfter { get; }
 }
 
 /// <summary>What a read after the change shows. <c>Unknown</c> covers a failed, incomplete or contradictory read.</summary>
-public enum M365ReadBack { Unknown = 0, Done, NotDone }
+public enum M365ReadBack { Unknown = 0, Done, NotDone, BlockedRevocationUnconfirmed }
 
 /// <summary>
 /// One kind of change. The runner owns order, freshness, duplicates, the journal and results. A change knows only how to
