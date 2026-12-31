@@ -57,6 +57,8 @@ type LinePrice = {
 const empty: LinePrice = { unit: null, total: null }
 const loading: LinePrice = { ...empty, loading: true }
 const failed: LinePrice = { ...empty, unit: "Price unavailable", failed: true }
+// Reloading cannot help here. The line counts as unpriced.
+const unknown: LinePrice = { ...empty, unit: "Price on request", amount: null }
 const formatTotal = (amount: RecurringPrice) => amount ? `${money(amount.amount, amount.currency)} per ${amount.period}` : null
 
 /** For both the prerequisite read and the price read, undefined means pending and null means failed. */
@@ -65,7 +67,7 @@ export function cartLinePrice(line: CartLine): LinePrice {
     if (line.trial === undefined) return loading
     if (line.trial === null) return failed
     if (line.trial) return { ...empty, unit: "Free trial" }
-    if (!line.offer) return failed
+    if (!line.offer) return unknown
     if (!validQuantity(line.offer.quantity)) return empty
     if (line.prices === undefined) return loading
     if (line.prices === null) return failed
@@ -77,7 +79,8 @@ export function cartLinePrice(line: CartLine): LinePrice {
   if (action === "cancel") return { ...empty, unit: noSaving }
   if (action !== "change_quantity" || !validQuantity(quantity)) return empty
   if (item === undefined) return loading
-  if (!item?.quantity || item.quantity < 1) return failed
+  if (item === null) return failed
+  if (!item.quantity || item.quantity < 1) return unknown
   if (quantity < item.quantity) return { ...empty, unit: noSaving }
   const selection = seatSelection(action, quantity, item)
   if (!selection) return empty
