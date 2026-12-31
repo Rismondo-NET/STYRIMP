@@ -12,6 +12,8 @@ internal sealed class NotificationMail
 {
     public SmtpPasswordStore Passwords { get; }
     public const string MissingKey = "Configure CLIENT_SECRETS_ENCRYPTION_KEY on the API host before using email.";
+    /// <summary>Saved with a delivery. Connection status tells it apart from a mail server or login that does not work.</summary>
+    public const string RecipientRefused = "The mail server refused a recipient address. Check the address.";
     public bool JobsEnabled { get; }
     public Uri? PublicUrl { get; }
 
@@ -107,7 +109,7 @@ internal sealed record NotificationMessage(string Subject, NotificationContent C
     public string Body => Content.ToText();
     public string Html => NotificationHtml.Render(Content, Brand);
 }
-internal enum MailResult { Accepted, TemporaryFailure, Rejected, Unconfirmed }
+internal enum MailResult { Accepted, TemporaryFailure, Rejected, RecipientRefused, Unconfirmed }
 
 internal interface INotificationSender
 {
@@ -135,6 +137,11 @@ internal sealed class SmtpNotificationSender(NotificationMail settings) : INotif
                 or SocketError.HostNotFound or SocketError.TryAgain or SocketError.NetworkUnreachable })
         {
             return MailResult.TemporaryFailure;
+        }
+        // The server took the connection, the login and the sender, and turned down only this address.
+        catch (SmtpFailedRecipientException ex) when ((int)ex.StatusCode is >= 500 and < 600)
+        {
+            return MailResult.RecipientRefused;
         }
         catch (SmtpException ex) when ((int)ex.StatusCode is >= 500 and < 600)
         {

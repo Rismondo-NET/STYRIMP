@@ -128,6 +128,44 @@ public sealed class NotificationTests
         Assert.Contains(Convert.ToBase64String(NotificationHtml.Logo), flat);
     }
 
+    [Theory]
+    [InlineData("RCPT", 550, "RecipientRefused")]
+    [InlineData("RCPT", 450, "TemporaryFailure")]
+    [InlineData("MAIL", 550, "Rejected")]
+    public async Task Only_a_permanently_refused_recipient_counts_as_an_address_problem(string refused, int code, string expected)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = new NotificationSettings
+        {
+            Host = "127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+            Security = "none", From = "mail@example.test"
+        };
+        var refusing = Task.Run(async () =>
+        {
+            using var socket = await listener.AcceptTcpClientAsync(token);
+            await using var stream = socket.GetStream();
+            using var reader = new StreamReader(stream);
+            await using var writer = new StreamWriter(stream, Encoding.ASCII) { AutoFlush = true, NewLine = "\r\n" };
+            await writer.WriteLineAsync("220 smtp.example.test ready");
+            while (await reader.ReadLineAsync(token) is string command)
+            {
+                if (command == "QUIT") { await writer.WriteLineAsync("221 Bye"); break; }
+                await writer.WriteLineAsync(command.StartsWith(refused) ? $"{code} Refused" : "250 OK");
+            }
+        }, token);
+        var result = await new SmtpNotificationSender(Mail).SendAsync(server, "orders@example.test",
+            NotificationJob.TestMessage(new Uri("https://console.example.test")), token);
+        Assert.Equal(expected, result.ToString());
+        listener.Stop();
+        // The client may drop the connection without saying goodbye.
+        try { await refusing; }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
+    }
+
     [Fact]
     public void Designed_mail_encodes_customer_text_and_loads_nothing_from_the_network()
     {
@@ -215,6 +253,30 @@ public sealed class NotificationDatabaseTests(DatabaseFactory host) : IClassFixt
             host.Factory.Services.GetRequiredService<CertificateExchange>(), config).RunAsync(Token);
         return true;
     });
+
+    [Fact]
+    public async Task A_refused_recipient_is_saved_as_an_address_problem_and_not_tried_again()
+    {
+        var batch = Guid.NewGuid();
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.NotificationOutbox.ExecuteDeleteAsync(Token);
+            db.NotificationOutbox.AddRange(NotificationDelivery.CreateBatch(["gone@example.test"], batch, DateTimeOffset.UtcNow));
+            return await db.SaveChangesAsync(Token);
+        });
+        await host.UseDatabaseAsync(async db =>
+        {
+            var settings = await db.NotificationSettings.SingleAsync(Token);
+            (settings.Host, settings.From) = ("smtp.example.test", "mail@example.test");
+            return await db.SaveChangesAsync(Token);
+        });
+        await RunAsync(new Sender(MailResult.RecipientRefused));
+        var row = await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(x => x.BatchId == batch, Token));
+        Assert.Equal("failed", row.Status);
+        Assert.Null(row.DueAt);
+        Assert.Equal(NotificationMail.RecipientRefused, row.UserErrorReason);
+        Assert.DoesNotContain("@", row.UserErrorReason);
+    }
 
     [Fact]
     public async Task Deleting_a_request_during_delivery_cascades_and_the_worker_finishes_normally()

@@ -117,6 +117,10 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
                     delay = retry.Delta ?? retry.Date - DateTimeOffset.UtcNow;
                 // Discard all changes from a failed publication, including tracked inserts.
                 db.ChangeTracker.Clear();
+                // Read and write under one row lock. The daily reset does not advance the revision, so one that
+                // lands between the two would otherwise be overwritten with the list of failures read before it.
+                await using var tx = await db.Database.BeginTransactionAsync(token);
+                await Lock(db, token);
                 var current = await db.Set<PartnerInvoiceSync>().SingleAsync(token);
                 var failed = DateTimeOffset.UtcNow;
                 if (delay > TimeSpan.Zero) current.PollAt = failed + delay;
@@ -134,7 +138,8 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
                     current.LastAttemptAt = now;
                     current.NextAttemptAt = current.PollAt > failed ? current.PollAt : failed.AddMinutes(15);
                 }
-                await Save(current, "failed", token, failure);
+                await Record(current, "failed", token, failure);
+                await tx.CommitAsync(token);
             }
         }, token);
     }
@@ -148,14 +153,18 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             if (state.PollAt != null)
                 await db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, state.PollAt), token);
         }
-        else if (failure != null)
-            await audit.WriteAsync(null, null, "billing.partner_invoice.failed", "partner_invoice", null,
-                "failure", new { failure.Problem, stage = failure.Stage, reason = failure.Reason }, token);
         else
-            await audit.WriteAsync(null, null, action == "waiting" ? "billing.partner_invoice.waiting" : "billing.partner_invoice.checked",
-                "partner_invoice", null, "success", new { Problem = state.Problem == null ? null : PartnerInvoiceFailure.Read(state.Problem).Problem }, token);
+            await Record(state, action, token, failure);
         await tx.CommitAsync(token);
     }
+
+    // Writes the audit event, which also saves the tracked sync row. The caller holds the row lock.
+    private Task Record(PartnerInvoiceSync state, string action, CancellationToken token, PartnerInvoiceFailure? failure) =>
+        failure != null
+            ? audit.WriteAsync(null, null, "billing.partner_invoice.failed", "partner_invoice", null,
+                "failure", new { failure.Problem, stage = failure.Stage, reason = failure.Reason }, token)
+            : audit.WriteAsync(null, null, action == "waiting" ? "billing.partner_invoice.waiting" : "billing.partner_invoice.checked",
+                "partner_invoice", null, "success", new { Problem = state.Problem == null ? null : PartnerInvoiceFailure.Read(state.Problem).Problem }, token);
 
     private async Task<bool> Select(PartnerInvoiceSync state, DateTimeOffset now, CancellationToken token)
     {

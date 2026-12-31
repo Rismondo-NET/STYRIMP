@@ -166,6 +166,46 @@ public sealed class AttentionInventoryTests(DatabaseFactory host) : IClassFixtur
         }
     }
 
+    private sealed class Commands : DbCommandInterceptor
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Texts = new();
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Texts.Enqueue(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task Saved_tenant_IDs_are_loaded_only_for_administrators_and_only_for_the_customer_asked_about()
+    {
+        var commands = new Commands();
+        using var app = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(commands))));
+        var owner = await host.AddCustomerAsync();
+        var customerRoute = $"/api/v1/customers/{owner.Customer.Id}/attention";
+        // The statements that load the tenant ID of customers to match sign-in accounts. The customer sign-in
+        // lookup reads them with named columns, runs before any route and is not part of the alerts.
+        async Task<string[]> Loads(HttpClient user, string route)
+        {
+            using var client = app.CreateClient();
+            client.DefaultRequestHeaders.Authorization = user.DefaultRequestHeaders.Authorization;
+            commands.Texts.Clear();
+            (await client.GetAsync(route, Token)).EnsureSuccessStatusCode();
+            return commands.Texts.Where(sql => System.Text.RegularExpressions.Regex.IsMatch(sql,
+                @"^SELECT (\w+)\.id, \1\.tenant_id\s+FROM customers")).ToArray();
+        }
+        using var admin = await host.AddPartnerAsync();
+        using var operators = await host.AddPartnerAsync("Partner.DeviceOperator");
+
+        Assert.NotEmpty(await Loads(admin, Route));
+        Assert.Empty(await Loads(operators, Route));
+        Assert.Empty(await Loads(operators, customerRoute));
+        Assert.Empty(await Loads(owner.Client, customerRoute));
+        Assert.All(await Loads(admin, customerRoute), sql => Assert.Contains("WHERE", sql));
+    }
+
     [Fact]
     public async Task Mixed_inventories_share_reads_and_newer_sync_replaces_previous_evidence()
     {

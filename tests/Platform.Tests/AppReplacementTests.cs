@@ -542,7 +542,14 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
             if (state != "prepared")
                 result = await service.ChangeAppAsync(Partner, "switch", result.Metadata.Credentials[1].Revision!.Value, actor, Token);
             if (state == "finished")
-                await service.ChangeAppAsync(Partner, "finish", result.Metadata.Credentials[1].Revision!.Value, actor, Token);
+            {
+                var finished = await service.ChangeAppAsync(Partner, "finish", result.Metadata.Credentials[1].Revision!.Value, actor, Token);
+                var refused = await Assert.ThrowsAsync<ClientSecretException>(() => service.ChangeAppAsync(Partner, "prepare",
+                    finished.Metadata.Credentials[1].Revision!.Value, actor, Token,
+                    Guid.Parse(f.Configuration["PartnerCenter:ClientId"]!), "synthetic-again", DateTimeOffset.UtcNow.AddDays(30)));
+                Assert.Equal("CREDENTIAL_CLIENT_ID_INVALID", refused.Code);
+                Assert.Contains("original app", refused.Message);
+            }
             var error = await Assert.ThrowsAsync<ClientSecretException>(() => service.ClearAsync(Partner, "Recovery", Token));
             Assert.Contains("clear-app", error.Message);
             for (var i = 0; i < 2; i++)

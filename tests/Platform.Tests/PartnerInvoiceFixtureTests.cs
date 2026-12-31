@@ -1,13 +1,18 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Platform.API.Services.Billing;
 using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
 
 namespace Platform.Tests;
 
@@ -467,6 +472,83 @@ public sealed partial class PartnerInvoiceTests
         var state = await ImportState();
         await ConfigureImport(false);
         Assert.Null(state.InvoiceNumber);
+        Assert.Empty(state.FailedInvoices);
+    }
+
+    /// <summary>Runs something once, right after the job has read its sync row to record a failure.</summary>
+    private sealed class AfterFailureRead(Func<Task> run) : DbCommandInterceptor
+    {
+        public bool Armed;
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (Armed && command.CommandText.Contains("FROM partner_invoice_sync") && !command.CommandText.Contains("EXISTS"))
+            {
+                Armed = false;
+                await run();
+            }
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task Daily_reset_while_a_failed_import_is_recorded_is_not_undone()
+    {
+        const string number = "RESET-RACE";
+        await ConfigureImport(true, "OTHER");
+        await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.InvoiceNumber, number).SetProperty(x => x.InvoiceDate, Regions.Month)
+            .SetProperty(x => x.Currency, "EUR"), Token));
+        var connection = await host.UseDatabaseAsync(db => Task.FromResult(db.Database.GetConnectionString()!));
+
+        Task? reset = null;
+        var hook = new AfterFailureRead(async () =>
+        {
+            reset = host.UseDatabaseAsync(async other =>
+            {
+                await new PartnerInvoiceJob(other, null!, null!, null!, new AuditService(other),
+                    NullLogger<PartnerInvoiceJob>.Instance).Retain(DateTimeOffset.UtcNow, Token);
+                return true;
+            });
+            // Go on only once the reset is committed or visibly waits for the row. No timing decides the order.
+            var limit = DateTime.UtcNow.AddSeconds(10);
+            while (!reset.IsCompleted && !await host.UseDatabaseAsync(db => db.Database.SqlQueryRaw<bool>("""
+                SELECT EXISTS (SELECT FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock') AS "Value"
+                """).SingleAsync(Token)))
+            {
+                Assert.True(DateTime.UtcNow < limit, "The daily reset neither finished nor waited for the row.");
+                await Task.Delay(10, Token);
+            }
+        });
+        using var fake = new Fake(async _ =>
+        {
+            await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s =>
+                s.SetProperty(x => x.LastMaintenance, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1)), Token));
+            hook.Armed = true;
+            return new(HttpStatusCode.BadRequest);
+        });
+        using var adapter = Listed(number, Regions.Month, "EUR", 1);
+        await using (var db = new PlatformDbContext(new DbContextOptionsBuilder<PlatformDbContext>()
+            .UseNpgsql(connection).AddInterceptors(hook).Options))
+        {
+            using var http = new HttpClient(fake, false);
+            using var cache = new PartnerCenterTokenCache();
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build();
+            await Due();
+            await new PartnerInvoiceJob(db, new(http, config, fake, cache), new(() => adapter), config, new AuditService(db),
+                NullLogger<PartnerInvoiceJob>.Instance).RunAsync(Token);
+        }
+
+        Assert.NotNull(reset);
+        await reset;
+        var state = await ImportState();
+        await ConfigureImport(false);
+        Assert.NotNull(state.Problem);
+        Assert.Null(state.InvoiceNumber);
+        Assert.Equal(DateOnly.FromDateTime(DateTime.UtcNow), state.LastMaintenance);
         Assert.Empty(state.FailedInvoices);
     }
 
