@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
-export async function checkRegistration({ evaluate, wait, send, visit, resize, scheme }) {
+function driver({ evaluate, wait, visit }) {
   const button = name => `[...document.querySelectorAll("button")].find(b => b.textContent.trim() === ${JSON.stringify(name)})`
   async function click(name) {
     await wait(button(name) + " && !" + button(name) + ".disabled")
@@ -23,6 +23,12 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
     ${first}.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }))
   })()`)
   const sample = "EX-0001\tFabrikam\tAtlas 14\nEX-0002\tFabrikam\tAtlas 14"
+  return { button, click, group, first, choose, start, paste, sample }
+}
+
+export async function checkRegistration(tab, newTab) {
+  const { evaluate, wait, send, visit, resize, scheme } = tab
+  const { button, click, group, first, choose, start, paste, sample } = driver({ evaluate, wait, visit })
   async function capture(name) {
     const dir = process.env.REGISTRATION_SCREENSHOTS
     if (!dir) return
@@ -226,6 +232,13 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
     await click("Start empty")
     await click("Close draft")
   }
+  await checkRegistrationSessions(tab, newTab)
+}
+
+export async function checkRegistrationSessions(tab, newTab, { signOuts = 1 } = {}) {
+  const { evaluate, wait, visit, resize } = tab
+  const { button, click, first, choose, paste, sample } = driver(tab)
+
   // A request in progress belongs to the draft: an editor opened again can neither unlock nor send it a second time.
   await resize(1440)
   const name = 'document.querySelector(".customer-switcher-name").textContent'
@@ -292,17 +305,103 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   await wait(name + ` === ${JSON.stringify(own)} && ` + button("Open Operations"))
   await click("Done")
 
-  // Sign-out drops the draft also when the page stays, as after a cancelled unload warning. The late answer changes nothing.
+  const signOut = () => evaluate('document.querySelector(".portal-signout-button").click()')
+  const resume = button("Resume draft · Office laptops")
+  const emptyEditor = async () => {
+    await click("Register devices")
+    await wait(first + '.value === ""')
+    assert.ok(!await evaluate(button("Open Operations") + " || " + button("I checked both · unlock draft") + " || " + button("Sending…")))
+    await click("Close draft")
+  }
+
+  for (let run = 0; run < signOuts; run++) {
+    // Sign-out drops the draft also when the page stays, as after a cancelled unload warning. The late answer changes nothing.
+    own = await hold()
+    await move("back", own)
+    await move("forward", own)
+    assert.equal(await unloads(), false)
+    await signOut()
+    await wait("!" + resume)
+    assert.equal(await unloads(), true)
+    await answer()
+    await emptyEditor()
+  }
+
+  // Without an answer in time the outcome is unknown. A late answer still counts while the draft is locked.
+  const limit = 6 * 60_000
   own = await hold()
   await move("back", own)
-  await move("forward", own)
-  assert.equal(await unloads(), false)
-  await evaluate('document.querySelector(".portal-signout-button").click()')
-  await wait('!' + button("Resume draft · Office laptops"))
-  assert.equal(await unloads(), true)
+  await evaluate(`(() => {
+    const real = window.setTimeout.bind(window)
+    window.setTimeout = (run, ms, ...rest) => ms === ${limit} ? (window.expire = run, 0) : real(run, ms, ...rest)
+  })()`)
+  // The clock has to be in place before the request starts.
+  await evaluate("history.forward()")
+  await wait(name + ` === ${JSON.stringify(own)}`)
+  await click("Resume draft · Office laptops")
   await answer()
+  await click("Done")
   await click("Register devices")
-  await wait(first + '.value === ""')
-  assert.ok(!await evaluate(button("Open Operations") + " || " + button("I checked both · unlock draft")))
+  await choose("preview-office")
+  await paste(sample)
+  await click("Register 2 devices")
+  await wait(button("Sending…"))
+  await evaluate("window.expire()")
+  await wait(button("I checked both · unlock draft"))
+  assert.ok(await evaluate(`!(${button("Sending…")}) && ${button("Register 2 devices")}.disabled`), "locked, not sent again")
+  assert.equal(await sends(), 2)
+  await answer()
+  await wait(button("Open Operations"))
+  assert.equal(await sends(), 2)
+  await click("Done")
+
+  // An ended sign-in hides the draft until the server names the same person again.
+  own = await hold()
+  await answer()
+  await click("Done")
+  await click("Register devices")
+  await choose("preview-office")
+  await paste(sample)
   await click("Close draft")
+  await evaluate('window.dispatchEvent(new Event("styrimp:sign-in-ended"))')
+  await wait("!" + resume)
+  await wait('document.querySelector(".session-ended[open]")?.innerText.includes("Your unsent device registration is hidden.")')
+  await evaluate('document.querySelector(".session-ended").close()')
+  await evaluate(`(() => {
+    const real = window.fetch.bind(window)
+    window.fetch = (input, init) => input === "/api/me" ? Promise.resolve(Response.json({ userId: window.me })) : real(input, init)
+    window.me = "user-preview-admin"
+    window.dispatchEvent(new Event("focus"))
+  })()`)
+  await click("Resume draft · Office laptops")
+  await wait(first + '.value === "EX-0001"')
+  await choose("preview-field")
+  await click("Start empty")
+  await click("Close draft")
+
+  // Signing out in another tab drops this tab's draft and request.
+  if (!newTab) return
+  const other = await newTab()
+  await other.visit("admin-devices")
+  for (const pending of [false, true]) {
+    await tab.send("Page.bringToFront")
+    own = await hold()
+    if (!pending) {
+      await answer()
+      await click("Done")
+      await click("Register devices")
+      await choose("preview-office")
+      await paste(sample)
+      await click("Close draft")
+      await wait(resume)
+    }
+    assert.equal(await unloads(), false)
+    await other.send("Page.bringToFront")
+    await other.evaluate('document.querySelector(".portal-signout-button").click()')
+    await tab.send("Page.bringToFront")
+    await wait(`!(${resume}) && !document.querySelector(".modal-card")`)
+    assert.equal(await unloads(), true)
+    if (pending) await answer()
+    await emptyEditor()
+  }
 }

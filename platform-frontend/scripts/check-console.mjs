@@ -303,7 +303,7 @@ await withPreview(async newTab => {
   await checkInventory(other)
   await checkLongLists(other)
   await checkListActions(other)
-  await checkRegistration(other)
+  await checkRegistration(other, newTab)
   await checkAutopilotLists(other)
   await checkCustomerRequests(other)
   await checkChangeRequests(other)

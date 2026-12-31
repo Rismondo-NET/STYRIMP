@@ -56,6 +56,8 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
   const [templates, setTemplates] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const locked = useRef(false)
+  // A sign-out or an ended sign-in starts a new session. The store refuses what this editor writes after that.
+  const [session] = useState(registrationDrafts.session)
   // The store owns a request in progress, so an editor that was opened again knows about it too.
   const entry = useSyncExternalStore(registrationDrafts.subscribe, () => registrationDrafts.get(draftKey), () => undefined)
   const sending = Boolean(entry?.sending)
@@ -86,7 +88,7 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
   // Right after a switch the groups are still loading. The button keeps the name it had meanwhile.
   const label = target && !creating && !group ? kept()?.label ?? destination : destination
   const draft = { label, target, name, mode, reuse, rows, undo, unknown, retryAt }
-  useEffect(() => registrationDrafts.keep(draftKey, dirty ? draft : undefined))
+  useEffect(() => registrationDrafts.keep(session, draftKey, dirty ? draft : undefined))
 
   function reset() {
     setRows(initial()); setUndo(undefined); setName(""); setMode("serial"); setTarget(""); setReuse(true); setWide(false)
@@ -109,7 +111,7 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
   }
   useEffect(() => {
     if (!answer) return
-    registrationDrafts.read(draftKey)
+    registrationDrafts.read(session, draftKey)
     if (answer.draft?.unknown) uncertain()
     else if (!answer.draft) void refresh()
   })
@@ -184,7 +186,8 @@ export function Registration({ ref, draftKey, groups, customer, create, upload, 
     }
     setError(""); setNotice("")
     // Whoever shows this draft when the answer arrives applies it. This editor may be gone by then.
-    const settle = registrationDrafts.send(draftKey, draft)
+    const settle = registrationDrafts.send(session, draftKey, draft)
+    if (!settle) { setError("Sign in again before registering devices."); return }
     try {
       const response = await request(base + "/device-groups" + (creating ? "" : "/" + encodeURIComponent(target) + "/devices/upload"), { method: "POST", body })
       const data: ApiErrorResponse & Partial<AutopilotTrackedWriteResponse> = await response.json().catch(() => null) ?? {}
