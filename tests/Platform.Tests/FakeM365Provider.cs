@@ -36,7 +36,7 @@ public sealed class FakeM365Provider : IM365Provider
     private sealed class Entry(string address, FakeUser? user, int hidden)
     {
         public readonly string Address = address;
-        public readonly FakeUser? User = user;
+        public FakeUser? User = user;
         public int Hidden = hidden;
 
         /// <summary>True when a lookup for this address sees the entry now. A hidden entry counts down instead.</summary>
@@ -164,6 +164,19 @@ public sealed class FakeM365Provider : IM365Provider
 
     public Task<M365Read<IReadOnlyList<string>?>> GetVerifiedDomainsAsync(string tenantId, CancellationToken cancellationToken) =>
         Run<IReadOnlyList<string>?>(tenantId, FakeOperation.Domains, cancellationToken, t => t.DomainsUnknown ? null : t.Domains.ToArray());
+
+    // Test setup and commits by the separate fake writer. These make no scripted provider reads.
+    internal FakeUser CurrentUser(string tenantId, Guid id) => User(Tenant(tenantId), id);
+
+    internal void ReplaceUser(string tenantId, FakeUser user) =>
+        Tenant(tenantId).Entries.Single(e => e.User?.Id == user.Id).User = user;
+
+    internal void UpdateSku(string tenantId, Guid skuId, Func<M365Sku, M365Sku> update)
+    {
+        var skus = Tenant(tenantId).Skus;
+        var sku = skus.Single(x => x.SkuId == skuId);
+        skus[skus.IndexOf(sku)] = update(sku);
+    }
 
     private FakeTenant Tenant(string tenantId)
     {

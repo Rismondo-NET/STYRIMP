@@ -552,13 +552,12 @@ public sealed class M365PreviewTests
     public async Task An_invalid_address_refuses_every_kind_without_reading(string address)
     {
         var provider = Tenant();
-        foreach (var kind in new[] { "assign_license", "disable_user", "create_user" })
+        foreach (var kind in new[] { "assign_license", "remove_license", "disable_user", "create_user" })
             Refused(await Preview(provider, new M365PreviewRequest(CustomerA, TenantA, kind, address, SkuE3, Bo, [Cy], "New Person")), "address_invalid");
         Assert.Empty(provider.Calls);
     }
 
     [Theory]
-    [InlineData("remove_license")]
     [InlineData("enable_user")]
     [InlineData("add_group_member")]
     [InlineData("")]

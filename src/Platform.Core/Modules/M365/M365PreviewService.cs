@@ -15,7 +15,7 @@ namespace Platform.Core.Modules.M365;
 /// An empty list is an answer; null, or a list with an empty ID, means unknown (disable_user only).
 /// <c>DisplayName</c> is the name of the new user (create_user only).
 /// </summary>
-public sealed record M365PreviewRequest(Guid CustomerId, string TenantId, string Kind, string TargetAddress,
+public sealed partial record M365PreviewRequest(Guid CustomerId, string TenantId, string Kind, string TargetAddress,
     Guid? SkuId = null, Guid? AuthorObjectId = null, IReadOnlyList<Guid>? ApprovedAdminObjectIds = null, string? DisplayName = null);
 
 /// <summary>A reason not to run. The code is stable and the message is a fixed text: it never contains tenant or provider data.</summary>
@@ -55,15 +55,15 @@ public sealed record M365PreviewSnapshot(Guid CustomerId, string TenantId, strin
 }
 
 /// <summary>
-/// Read-only eligibility check and impact text for assign_license, disable_user and create_user. It keeps no state between
+/// Read-only eligibility check and impact text for license and user changes. It keeps no state between
 /// calls: every preview reads the one tenant it was asked about and refuses answers from any other tenant. Missing or
 /// unreadable data refuses with its own reason; it is never assumed to be fine. Refusal texts are fixed; only the impact
 /// text of an allowed preview names the person and the product.
 /// </summary>
-public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clock = null)
+public sealed partial class M365PreviewService(IM365Provider provider, TimeProvider? clock = null)
 {
     private const string HashVersion = "m365-preview-1";
-    private static readonly string[] Kinds = ["assign_license", "disable_user", "create_user"];
+    private static readonly string[] Kinds = ["assign_license", "remove_license", "disable_user", "create_user"];
 
     public async Task<M365PreviewSnapshot> PreviewAsync(M365PreviewRequest request, CancellationToken cancellationToken)
     {
@@ -90,6 +90,7 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
             switch (request.Kind)
             {
                 case "assign_license": await AssignLicenseAsync(state, request, address); break;
+                case "remove_license": await RemoveLicenseAsync(state, request, address); break;
                 case "disable_user": await DisableUserAsync(state, request, address); break;
                 default: await CreateUserAsync(state, address, name!); break;
             }
