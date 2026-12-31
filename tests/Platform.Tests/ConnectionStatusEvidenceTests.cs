@@ -139,7 +139,8 @@ public sealed class ConnectionStatusEvidenceTests(DatabaseFactory host) : IClass
         // Initialize the packaged storage in the disposable test database only. Never start a worker.
         await host.UseDatabaseAsync(db =>
         {
-            var options = new PostgreSqlStorageOptions();
+            // Fail at once with the real error instead of retrying for a minute and going on without storage.
+            var options = new PostgreSqlStorageOptions { StartupConnectionMaxRetries = 0, AllowDegradedModeWithoutStorage = false };
             var factory = new Hangfire.PostgreSql.Factories.NpgsqlConnectionFactory(db.Database.GetConnectionString()!, options, null);
             var storage = new PostgreSqlStorage(factory, options);
             using var connection = storage.GetConnection();
